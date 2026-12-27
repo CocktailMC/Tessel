@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tessel · 图检查器</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#192a37;--muted:#5c7080;--green:#007967;--purple:#7251b3;--line:#d9e1e6}
+body{margin:0;background:#f4f7f8;color:var(--ink);font:14px/1.6 system-ui,sans-serif}
+header,.bar,.line,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{background:#152d39;color:white;padding:16px 3%}
+header b{letter-spacing:2px;font-size:17px}
+.logo{display:flex;align-items:center;gap:0}
+.logo i{border:3px solid #6befc6;border-radius:9px;width:15px;height:15px}
+.logo:before{content:"";width:16px;height:3px;background:#6befc6;order:1}
+.logo i+i{order:2}
+.mode{font-size:12px;border:1px solid #65858c;padding:2px 10px;border-radius:16px}
+main{max-width:1800px;margin:22px auto;padding:0 2%}
+button,select,.file{color:inherit;background:white;border:1px solid #c9d5db;cursor:pointer;border-radius:7px;font:inherit;padding:6px 12px}
+button:hover:not(:disabled),.file:hover,button.active{background:#e0f6ef;border-color:#289b81;color:#006451}
+button:disabled,select:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--green);color:white;border-color:transparent}
+button:focus-visible,.node:focus-visible{outline:3px solid #2298e0}
+#slider{flex:1;min-width:80px;accent-color:var(--green)}
+.bar{margin-bottom:17px}
+.space{margin-left:auto}
+.grid{display:grid;grid-template-columns:220px minmax(0,1fr) 292px;gap:14px;align-items:start}
+section{background:white;border-radius:12px;border:1px solid var(--line);overflow:hidden}
+h2{font-size:14px;margin:0;padding:14px 16px;border-bottom:1px solid var(--line)}
+.pad{padding:15px}
+small,.hint{color:var(--muted);font-size:12px}
+#rows{display:grid;gap:8px;padding:14px}
+#rows button{text-align:left;overflow-wrap:anywhere}
+#rows .value{font:600 25px/1.2 ui-monospace,monospace}
+h3{margin:12px 0 5px;font-size:13px}
+#rows .control{background:#e9f6f3;color:#006c5e;border-color:#b0dbcf;text-align:center}
+#rows .control:hover{background:#c6ece2}
+code,.mono{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.legend{font-size:12px;color:var(--muted);padding:10px 16px}
+.legend i{display:inline-block;width:22px;height:0;border-top:2px solid var(--green);vertical-align:middle}
+.legend .events{border-top:2px dashed var(--purple)}
+#canvas{background:radial-gradient(#d6dfe4 1px,transparent 1px) 0 0/18px 18px,#f8fafb;overflow:auto;border-block:1px solid var(--line)}
+svg{display:block}
+.node,.wire{cursor:pointer}
+.node:hover rect,.node:focus rect{stroke:#17826d;stroke-width:2}
+.trace{padding:10px;max-height:240px;overflow:auto;display:flex;gap:5px;flex-wrap:wrap}
+.trace button{font:12px/1.4 ui-monospace,monospace;overflow-wrap:anywhere;max-width:100%}
+select{max-width:100%;width:100%;margin:3px 0 8px;font:12px/1.5 ui-monospace,monospace}
+hr{border:none;border-top:1px solid var(--line);margin:15px 0}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green)}
+#message.error{color:#b33928}
+#details{overflow-wrap:anywhere}
+.slot{background:#f5f8f9;padding:7px 9px;border-radius:6px;margin:7px 0}
+.slot b{color:var(--green)}
+#stats{font-variant-numeric:tabular-nums}
+#edit label{font-size:12px;color:var(--muted)}
+@media(max-width:1100px){.grid{grid-template-columns:190px minmax(0,1fr)}aside{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:12px}aside hr{display:none}}
+@media(max-width:650px){.grid,aside{display:block}section{margin-top:12px}#rows{grid-template-columns:1fr 1fr}header{gap:8px}#stats{width:100%}}
+</style>
+<header><span class="logo"><i></i><i></i></span><b>TESSEL</b> 图检查器 <span id="mode" class="mode"></span><span id="stats" class="space"></span></header>
+<main>
+<div class="bar">
+<button id="prev">← 上一帧</button><strong id="frame"></strong>
+<input type="range" id="slider" min="0" aria-label="帧历史">
+<button id="next">下一帧 →</button><button id="latest">最新</button><button id="step">推进一批</button>
+<label class="file">打开快照<input hidden type="file" id="load" accept=".json,.jsonl,.ndjson"></label><button id="save">导出历史</button>
+</div>
+<div class="grid">
+<section><h2>界面与输入</h2><div id="rows"></div><div class="pad hint" id="rowhint"></div></section>
+<div>
+<section>
+<h2 class="line">数据流图 <small id="counts"></small><button id="expand" class="space">展开模块</button></h2>
+<div class="legend"><span><i></i> 值</span><span><i class="events"></i> 事件</span><span>粗线为本帧投递</span><span class="space">选择节点或连线查看详情</span></div>
+<div id="canvas"><svg id="graph"></svg></div>
+<div class="legend"><span id="diagnostics"></span></div>
+</section>
+<section style="margin-top:14px"><h2 class="line">投递顺序 <small id="tracecount"></small><button class="space" id="back">←</button><button id="forward">→</button></h2><div id="trace" class="trace"></div></section>
+</div>
+<aside>
+<section><h2>槽与节点</h2><div id="details" class="pad"></div></section>
+<hr>
+<section><h2>热重连</h2><div id="edit" class="pad">
+<label>目标输入<select id="wire"></select></label>
+<label>新来源<select id="source"></select></label>
+<label>传播策略<select id="policy"><option>Immediate</option><option>Batched</option><option>Deferred</option></select></label>
+<div class="line"><button id="preview">预检</button><button class="primary" id="apply" disabled>提交</button></div>
+<p id="message" class="hint" role="status"></p>
+</div></section>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+const boot=/*BOOT*/null;
+const $=id=>document.getElementById(id), put=(id,v)=>$(id).textContent=v;
+let historyData=boot?.history||[], token=boot?.token||'', index=historyData.length-1, expanded=false;
+let selected='left/count', edge=null, order=-1, verified='', busy=false;
+const policies=['Immediate','Batched','Deferred'], current=()=>historyData[index];
+const live=()=>Boolean(token)&&index===historyData.length-1&&!busy;
+const nodeOf=path=>path.slice(0,path.lastIndexOf('.'));
+function elem(parent,tag,text,cls=''){
+ const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el
+}
+function svg(parent,tag,attrs,text){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+ if(text!==undefined)el.textContent=text;
+ parent.append(el);return el
+}
+function tell(msg,error=false){$('message').className=error?'error':'hint';put('message',msg)}
+function slots(d){return new Map(d.nodes.flatMap(n=>n.slots.map(s=>[s.path,s])))}
+function choose(key){
+ selected=key;edge=null;order=-1;
+ draw();details()
+}
+function selectWire(id,idx=-1){
+ edge=id;order=idx;
+ const w=current().wires.find(x=>x.id===id);if(!w)return;
+ selected=nodeOf(w.to);
+ if(Array.from($('wire').options).some(o=>o.value===String(id))){$('wire').value=id;bindings()}
+ draw();details();trace()
+}
+function draw(){
+ const d=current(),slot=slots(d),root=$('graph');root.replaceChildren();
+ const group=n=>!expanded&&n.scope?'@'+n.scope:n.key;
+ const nodes=new Map(),names=new Map();
+ for(const n of d.nodes){
+  const k=group(n);names.set(n.key,k);
+  if(!nodes.has(k))nodes.set(k,{k,items:[],layer:0});
+  nodes.get(k).items.push(n)
+ }
+ const links=d.wires.map(w=>({w,a:nodes.get(names.get(nodeOf(w.from))),b:nodes.get(names.get(nodeOf(w.to)))}))
+  .filter(l=>l.a&&l.b&&l.a!==l.b);
+ for(let i=0;i<nodes.size;i++){
+  let changed=false;
+  for(const {a,b} of links)if(b.layer<=a.layer&&b.items[0].op!=='delay'&&b.items[0].op!=='delayEvent'){
+   b.layer=Math.min(a.layer+1,nodes.size-1);changed=true
+  }
+  if(!changed)break;
+ }
+ const layers=[];
+ for(const n of nodes.values())(layers[n.layer]??=[]).push(n);
+ const tall=Math.max(1,...layers.map(l=>l?.length||0)),H=Math.max(345,tall*92+48);
+ const W=Math.max($('canvas').clientWidth, layers.length*160+16);
+ root.setAttribute('width',W);root.setAttribute('height',H);
+ layers.forEach((l,i)=>l.forEach((n,j)=>{n.x=22+i*(W-178)/Math.max(1,layers.length-1);n.y=(j+.5)*H/l.length-29}));
+ const defs=svg(root,'defs',{});
+ for(const [k,c] of [['val','#008976'],['evt','#8155bc'],['sel','#d26a20']]){
+  const marker=svg(defs,'marker',{id:k,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:5,markerHeight:5,orient:'auto'});
+  svg(marker,'path',{d:'M0 0L10 5L0 10Z',fill:c})
+ }
+ for(const {w,a,b} of links){
+  const x=a.x+134,y=a.y+29,z=b.x,v=b.y+29, mid=(x+z)/2;
+  const event=slot.get(w.from)?.kind==='event',on=edge===w.id;
+  const p='M'+x+' '+y+' C'+mid+' '+y+' '+mid+' '+v+' '+z+' '+v;
+  const line=svg(root,'g',{class:'wire'});
+  svg(line,'title',{},w.from+' → '+w.to+' · '+policies[w.policy]);
+  svg(line,'path',{d:p,fill:'none',stroke:'transparent','stroke-width':16});
+  svg(line,'path',{d:p,fill:'none',stroke:on?'#d26a20':event?'#8155bc':'#008976','stroke-width':on?4:d.trace.includes(w.id)?3:1.6,'stroke-dasharray':event?'6 3':'','marker-end':'url(#'+(on?'sel':event?'evt':'val')+')'});
+  line.onclick=()=>selectWire(w.id);
+ }
+ for(const {k,x,y,items} of nodes.values()){
+  const module=k.startsWith('@'),active=items.some(n=>n.key===selected);
+  const n=items[0],label=module?k.slice(1,-1):k.slice(n.scope.length);
+  const box=svg(root,'g',{class:'node',tabindex:0,role:'button','aria-label':k});
+  svg(box,'title',{},k);
+  svg(box,'rect',{x,y,width:134,height:58,rx:9,fill:active?'#e0f6ef':module?'#eaf0fa':'white',stroke:active?'#007967':'#aac1cb','stroke-width':active?2:1});
+  const value=items.flatMap(i=>i.slots).find(s=>s.public&&s.dir==='out'&&s.value!==undefined);
+  svg(box,'text',{x:x+10,y:y+23,fill:'#142e39','font-size':13,'font-weight':650},label.length>17?label.slice(0,15)+'…':label);
+  const caption=module?'模块 · '+items.length+' 节点':n.op;
+  svg(box,'text',{x:x+10,y:y+43,fill:'#526d7e','font-size':11},caption+(value?'  = '+value.value.slice(0,6):''));
+  for(const dx of [0,134])svg(box,'circle',{cx:x+dx,cy:y+29,r:3.6,fill:'#3b5969'});
+  box.onclick=()=>{if(module)expanded=true;choose(items.find(i=>i.op==='fold')?.key||n.key);put('expand',expanded?'折叠模块':'展开模块')};
+  box.onkeydown=e=>{if(e.key==='Enter')box.onclick()};
+  if(active&&expanded&&($('canvas').scrollWidth>$('canvas').clientWidth))$('canvas').scrollLeft=Math.max(0,x-150);
+ }
+ const fan=new Map();
+ for(const w of d.wires)fan.set(w.from,(fan.get(w.from)||0)+1);
+ const dead=Array.from(slot.values()).filter(s=>s.kind==='event'&&s.dir==='out'&&!fan.has(s.path));
+ put('diagnostics','队列 '+d.queued+' · 最大扇出 '+Math.max(0,...fan.values())+' · 未连接事件输出 '+(dead.map(s=>s.path).join(', ')||'无'));
+}
+function details(){
+ const d=current(),box=$('details');box.replaceChildren();
+ const wire=d.wires.find(w=>w.id===edge);
+ if(wire){
+  elem(box,'strong','#'+wire.id+' · '+policies[wire.policy]);
+  elem(box,'div',wire.from+' → '+wire.to,'mono');
+  elem(box,'small','本帧 '+d.trace.filter(x=>x===wire.id).length+' 次 · 待交付 '+wire.pending+' 次');
+ }
+ const n=d.nodes.find(n=>n.key===selected);
+ if(!n){elem(box,'span',selected+' · 静态布局行');return}
+ elem(box,'h3',n.key,'mono');elem(box,'small',n.op+' · 拓扑序 '+n.rank);
+ for(const s of n.slots){
+  const card=elem(box,'div','','slot');
+  elem(card,'b',s.dir==='out'?'OUT · ':'IN · ');
+  elem(card,'code',s.kind+' <'+s.type+'>');
+  elem(card,'div',s.path,'mono');
+  if(s.kind==='value')elem(card,'small','v'+s.version+' · 帧 '+s.changed+' · '+(s.value??'已隐藏'));
+ }
+}
+function trace(){
+ const d=current(),box=$('trace');box.replaceChildren();
+ put('tracecount',d.trace.length+' 次');$('back').disabled=order<=0;$('forward').disabled=order>=d.trace.length-1;
+ d.trace.forEach((id,i)=>{
+  const w=d.wires.find(w=>w.id===id);if(!w)return;
+  const b=elem(box,'button',(i+1)+'  '+w.to,order===i?'active':'');b.onclick=()=>selectWire(id,i)
+ });
+ if(!d.trace.length)elem(box,'small','当前帧没有投递');
+}
+function bindings(){
+ verified='';$('apply').disabled=true;
+ const d=current(),map=slots(d),w=d.wires.find(w=>String(w.id)===$('wire').value);
+ $('source').replaceChildren();
+ if(w){
+  const target=map.get(w.to);
+  for(const s of map.values())if(s.public&&s.dir==='out'&&s.kind===target.kind&&s.type===target.type)
+   $('source').add(new Option(s.path,s.path,false,s.path===w.from));
+  $('policy').selectedIndex=w.policy
+ }
+ for(const key of ['wire','source','policy','preview'])$(key).disabled=!live()||!w;
+ tell(!token?'离线轨迹可逐帧查看。启动本地检查器后可提交改线。':!live()?'回到最新帧可修改连线。':'选择新来源或策略，预检后提交。')
+}
+function render(){
+ const d=current();if(!d)return;
+ put('mode',token?'本地会话':'离线轨迹');put('frame','帧 '+d.frame);put('stats','图版本 '+d.revision+'  /  历史 '+(index+1)+' · '+historyData.length);
+ put('counts',d.nodes.length+' 节点 · '+d.wires.length+' 线');
+ $('slider').max=historyData.length-1;$('slider').value=index;
+ $('prev').disabled=!index;$('next').disabled=$('latest').disabled=index===historyData.length-1;$('step').disabled=!live();
+ const list=$('rows');list.replaceChildren();
+ for(const r of d.rows){
+  if(r.role===2){
+   const b=elem(list,'button',r.text||r.key,'control');b.disabled=!r.invoke;
+   b.onclick=()=>{choose(r.key);if(live())send('invoke '+JSON.stringify(r.key))}
+  }else if(r.role===1){
+   const b=elem(list,'button',r.text??'—','value');b.title=r.key;b.onclick=()=>choose(r.key);
+   if(r.key==='monitor')elem(list,'small','监测值 · '+r.key)
+  }else elem(list,'h3',r.text||r.key)
+ }
+ put('rowhint',live()?'点击按钮向运行中的图发出事件。点击数值定位显示节点。':'点击数值或按钮定位节点。');
+ const map=slots(d);$('wire').replaceChildren();
+ for(const w of d.wires)if(map.get(w.from)?.public&&map.get(w.to)?.public)
+  $('wire').add(new Option('#'+w.id+'  '+w.to,w.id,false,w.to==='monitor.in'));
+ draw();details();trace();bindings()
+}
+function editCmd(){return [current().revision,$('wire').value,$('policy').selectedIndex,JSON.stringify($('source').value)].join(' ')}
+async function send(command){
+ if(!live())return;
+ busy=true;
+ try {
+  const res=await fetch('/command',{method:'POST',headers:{'X-Tessel':token},body:command});
+  if(!res.ok)throw Error(await res.text());
+  const d=await res.json();
+  if(command.startsWith('preview ')){
+   if(command!=='preview '+editCmd())return;
+   verified=editCmd();$('apply').disabled=false;
+   const w=current().wires.find(w=>w.id===Number($('wire').value));
+   tell('预检通过。'+w.from+' → '+$('source').value+'，目标 '+w.to+'，'+policies[$('policy').selectedIndex]);return
+  }
+  historyData.push(d);if(historyData.length>128)historyData.shift();
+  busy=false;go(historyData.length-1);
+  if(command.startsWith('apply '))tell('已提交，图版本 '+d.revision)
+ }catch(e){tell(e.message,true)}finally{busy=false}
+}
+function go(i){if(busy)return;index=i;order=-1;edge=null;render()}
+$('prev').onclick=()=>go(index-1);$('next').onclick=()=>go(index+1);$('latest').onclick=()=>go(historyData.length-1);
+$('slider').oninput=e=>go(+e.target.value);$('step').onclick=()=>send('step');
+$('expand').onclick=()=>{expanded=!expanded;put('expand',expanded?'折叠模块':'展开模块');draw()};
+$('back').onclick=()=>selectWire(current().trace[order-1],order-1);
+$('forward').onclick=()=>selectWire(current().trace[order+1],order+1);
+$('wire').onchange=()=>selectWire(+$('wire').value);
+$('source').onchange=$('policy').onchange=()=>{verified='';$('apply').disabled=true;tell('请预检新配置。')};
+$('preview').onclick=()=>send('preview '+editCmd());
+$('apply').onclick=()=>{if(verified===editCmd())send('apply '+verified)};
+$('save').onclick=()=>{
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(historyData)]));
+ link.download='tessel-history.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
+};
+$('load').onchange=async e=>{
+ try{
+  const text=await e.target.files[0].text();let frames;
+  try {frames=JSON.parse(text);if(!Array.isArray(frames))frames=[frames]}catch{frames=text.trim().split('\n').map(v=>JSON.parse(v))}
+  if(!frames.length||!frames.every(d=>d.version===1&&[d.nodes,d.wires,d.trace].every(Array.isArray)))throw Error('无效的图快照');
+  frames.forEach(d=>d.rows??=[]);token='';historyData=frames;go(frames.length-1)
+ } catch(e){tell(e.message,true)}
+};
+window.onresize=()=>{if(current())draw()};
+render();
+</script>
+</html>

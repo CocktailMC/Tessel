@@ -1,0 +1,216 @@
+#include <tessel/graph.h>
+#include <tessel/counter_panel.hpp>
+#include <tessel/paint.hpp>
+#ifdef CTG_GUI
+#include <tessel/native.hpp>
+#endif
+#include <atomic>
+#include <cstdio>
+#include <cmath>
+#include <unordered_map>
+#include <variant>
+
+using namespace tessel;
+namespace {
+using VI=ValueIn<std::int64_t>;
+using VO=ValueOut<std::int64_t>;
+using EI=EventIn<Unit>;
+using EO=EventOut<Unit>;
+using Handle=std::variant<VI,VO,EI,EO,Scope>;
+thread_local char lastError[1024];
+std::atomic<std::uint64_t> serial{1};
+struct Failure { int code; const char* reason; };
+template<class T> T& require(T* p) {
+    if (!p) throw Failure{CTG_ARGUMENT,"null argument"};
+    return *p;
+}
+const char* stringArg(const char* text) {
+    require(text);
+    return text;
+}
+bool flag(uint32_t i) {
+    if (i>1) throw Failure{CTG_ARGUMENT,"invalid flag"};
+    return i!=0;
+}
+Policy policy(uint32_t i) {
+    if (i>CTG_DEFERRED) throw Failure{CTG_ARGUMENT,"invalid wire policy"};
+    return Policy(i);
+}
+template<class F> ctg_status call(F f) noexcept {
+    lastError[0]=0;
+    auto fail=[](int code,const char* s) {
+        std::snprintf(lastError,sizeof lastError,"%s",s);
+        return code;
+    };
+    try { f(); return CTG_OK; }
+    catch (Failure e) { return fail(e.code,e.reason); }
+    catch (const std::invalid_argument& e) { return fail(CTG_INVALID,e.what()); }
+    catch (const std::logic_error& e) { return fail(CTG_STATE,e.what()); }
+    catch (const std::exception& e) { return fail(CTG_RUNTIME,e.what()); }
+    catch (...) { return fail(CTG_RUNTIME,"unknown runtime error"); }
+}
+}
+struct ctg_graph {
+    Graph graph;
+    Column ui{graph,{24,10}};
+    std::unordered_map<uint64_t,Handle> handles;
+    std::string scratch;
+    uint64_t keep(Handle h) {
+        auto id=serial.fetch_add(1,std::memory_order_relaxed);
+        handles.emplace(id,std::move(h));
+        return id;
+    }
+    template<class T,class H> T get(H h) const {
+        auto i=handles.find(h.id);
+        if (i==handles.end() || !std::holds_alternative<T>(i->second))
+            throw Failure{CTG_HANDLE,"foreign or mismatched handle"};
+        return std::get<T>(i->second);
+    }
+    ctg_bytes bytes(std::string s) {
+        scratch=std::move(s);
+        return {scratch.data(),scratch.size()};
+    }
+};
+
+uint32_t ctg_abi_version() { return CTG_ABI_V1; }
+const char* ctg_error() { return lastError; }
+ctg_status ctg_create(uint32_t abi,ctg_graph** out) {
+    return call([&] {
+        require(out)=nullptr;
+        if (abi!=CTG_ABI_V1) throw Failure{CTG_VERSION,"unsupported graph ABI"};
+        *out=new ctg_graph;
+    });
+}
+void ctg_destroy(ctg_graph* g) { delete g; }
+
+namespace {
+template<class F> int with(ctg_graph* g,F fn) { return call([&]{ fn(require(g)); }); }
+template<class T,class F> int result(ctg_graph* g,T* target,F fn) {
+    return with(g,[&](ctg_graph& c){ auto& out=require(target); out=fn(c); });
+}
+}
+ctg_status ctg_source(ctg_graph* g,const char* key,int64_t value,ctg_value_out* out) {
+    return result(g,out,[&](auto& c){ return ctg_value_out{c.keep(c.graph.source(stringArg(key),value))}; });
+}
+ctg_status ctg_events(ctg_graph* g,const char* key,ctg_event_out* out) {
+    return result(g,out,[&](auto& c){ return ctg_event_out{c.keep(c.graph.events(stringArg(key)))}; });
+}
+ctg_status ctg_counter(ctg_graph* g,const char* key,int64_t value,ctg_counter_ports* out) {
+    return result(g,out,[&](auto& c){
+        auto n=c.graph.counter(stringArg(key),value);
+        return ctg_counter_ports{{c.keep(n.inc)},{c.keep(n.value)}};
+    });
+}
+ctg_status ctg_sum(ctg_graph* g,const char* key,ctg_sum_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.combine<int64_t,int64_t,int64_t>(stringArg(key),[](int64_t x,int64_t y){
+            if ((y>0 && x>INT64_MAX-y) || (y<0 && x<INT64_MIN-y)) throw std::overflow_error("sum overflow");
+            return x+y;
+        });
+        return ctg_sum_ports{{c.keep(n.left)},{c.keep(n.right)},{c.keep(n.out)}};
+    });
+}
+ctg_status ctg_delay(ctg_graph* g,const char* key,int64_t initial,ctg_delay_ports* out) {
+    return result(g,out,[&](auto& c){
+        auto n=c.graph.delay(stringArg(key),initial);
+        return ctg_delay_ports{{c.keep(n.in)},{c.keep(n.out)}};
+    });
+}
+ctg_status ctg_merge(ctg_graph* g,const char* key,ctg_merge_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.merge<Unit>(stringArg(key));
+        return ctg_merge_ports{{c.keep(n.left)},{c.keep(n.right)},{c.keep(n.out)}};
+    });
+}
+ctg_status ctg_number(ctg_graph* g,const char* key,const char* name,ctg_value_in* out) {
+    return result(g,out,[&](auto& c){ return ctg_value_in{c.keep(c.ui.number(stringArg(key),stringArg(name)).value)}; });
+}
+ctg_status ctg_button(ctg_graph* g,const char* key,const char* label,ctg_event_out* out) {
+    return result(g,out,[&](auto& c){ return ctg_event_out{c.keep(c.ui.button(stringArg(key),stringArg(label)).activate)}; });
+}
+ctg_status ctg_panel(ctg_graph* g,const char* key,const char* title,int64_t initial,ctg_panel_ports* out) {
+    return result(g,out,[&](auto& c){
+        auto n=c.ui.mount(stringArg(key),CounterPanel{stringArg(title),initial});
+        return ctg_panel_ports{{c.keep(n.scope)},{c.keep(n.ports.reset)},{c.keep(n.ports.value)}};
+    });
+}
+ctg_status ctg_wire_value(ctg_graph* g,ctg_value_out src,ctg_value_in dst,uint32_t p,uint64_t* id) {
+    return with(g,[&](ctg_graph& c){
+        auto w=c.graph.wire(c.get<VO>(src),c.get<VI>(dst),policy(p));
+        if (id) *id=w;
+    });
+}
+ctg_status ctg_wire_event(ctg_graph* g,ctg_event_out src,ctg_event_in dst,uint32_t p,uint64_t* id) {
+    return with(g,[&](ctg_graph& c){
+        auto w=c.graph.wire(c.get<EO>(src),c.get<EI>(dst),policy(p));
+        if (id) *id=w;
+    });
+}
+ctg_status ctg_validate(ctg_graph* g) { return with(g,[](auto& c){ c.graph.validate(); }); }
+ctg_status ctg_set(ctg_graph* g,ctg_value_out h,int64_t v) {
+    return with(g,[&](ctg_graph& c){ c.graph.set(c.get<VO>(h),v); });
+}
+ctg_status ctg_emit(ctg_graph* g,ctg_event_out h) {
+    return with(g,[&](ctg_graph& c){ c.graph.emit(c.get<EO>(h)); });
+}
+ctg_status ctg_read(ctg_graph* g,ctg_value_out h,int64_t* out) {
+    return result(g,out,[&](ctg_graph& c){ return c.graph.read(c.get<VO>(h)); });
+}
+ctg_status ctg_tick(ctg_graph* g) { return with(g,[](auto& c){ c.graph.tick(); }); }
+ctg_status ctg_get_state(ctg_graph* g,ctg_state* out) {
+    return result(g,out,[](auto& c){ return ctg_state{c.graph.frame(),c.graph.revision(),c.graph.pending(),0}; });
+}
+ctg_status ctg_route(ctg_graph* g,uint32_t k,float x,float y,uint32_t flags) {
+    return with(g,[&](auto& c){
+        if (k>CTG_CANCEL || flags>3 || !std::isfinite(x) || !std::isfinite(y))
+            throw Failure{CTG_ARGUMENT,"invalid input"};
+        c.ui.route({InputKind(k),x,y,bool(flags&CTG_SHIFT),bool(flags&CTG_REPEAT)});
+    });
+}
+ctg_status ctg_invoke(ctg_graph* g,const char* key) {
+    return with(g,[&](auto& c){
+        if (!c.ui.invoke(stringArg(key))) throw Failure{CTG_INVALID,"not an actionable row"};
+    });
+}
+ctg_status ctg_update(ctg_graph* g,int32_t w,int32_t h) {
+    return with(g,[&](auto& c){ c.ui.update(w,h,"SVG"); });
+}
+ctg_status ctg_unmount(ctg_graph* g,ctg_scope h) {
+    return with(g,[&](ctg_graph& c){ c.ui.edit([&]{ c.graph.unmount(c.get<Scope>(h)); }); });
+}
+ctg_status ctg_push_focus(ctg_graph* g,ctg_scope h) {
+    return with(g,[&](ctg_graph& c){ c.ui.pushFocus(c.get<Scope>(h)); });
+}
+ctg_status ctg_pop_focus(ctg_graph* g) { return with(g,[](auto& c){ c.ui.popFocus(); }); }
+ctg_status ctg_rewire(ctg_graph* g,uint64_t rev,uint64_t w,const char* path,uint32_t p,uint32_t dry,uint64_t* out) {
+    return result(g,out,[&](auto& c){
+        if (w>SIZE_MAX) throw Failure{CTG_ARGUMENT,"wire out of range"};
+        return c.graph.rewire(rev,w,stringArg(path),policy(p),flag(dry));
+    });
+}
+ctg_status ctg_inspect(ctg_graph* g,uint32_t values,ctg_bytes* out) {
+    return result(g,out,[&](auto& c){ return c.bytes(c.ui.inspect(flag(values))); });
+}
+ctg_status ctg_svg(ctg_graph* g,ctg_bytes* out) {
+    return result(g,out,[](auto& c){ return c.bytes(svg(c.ui.snapshot())); });
+}
+ctg_status ctg_record(ctg_graph* g,uint32_t payloads) {
+    return with(g,[&](auto& c){ c.ui.record(flag(payloads)); });
+}
+ctg_status ctg_stop(ctg_graph* g,ctg_bytes* out) {
+    return result(g,out,[](auto& c){ return c.bytes(c.graph.stopRecording()); });
+}
+ctg_status ctg_replay(ctg_graph* g,const char* data,size_t n) {
+    return with(g,[&](auto& c){
+        if (!data || n>64*1024*1024) throw Failure{CTG_ARGUMENT,"invalid recording"};
+        c.ui.replay(std::string(data,n));
+    });
+}
+ctg_status ctg_run(ctg_graph* g,const char* title,int32_t w,int32_t h,const char* font) {
+#ifdef CTG_GUI
+    return with(g,[&](auto& c){ run(stringArg(title),w,h,stringArg(font),c.ui); });
+#else
+    (void)g; (void)title; (void)w; (void)h; (void)font;
+    return call([]{ throw Failure{CTG_UNAVAILABLE,"compiled without native GUI"}; });
+#endif
+}

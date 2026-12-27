@@ -1,0 +1,14 @@
+[package]
+name = "cocktail-tessel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+links = "tessel"
+
+[features]
+default = ["native"]
+native = []
+
+[[example]]
+name = "counter"
+required-features = ["native"]

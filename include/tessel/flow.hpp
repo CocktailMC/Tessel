@@ -1,0 +1,69 @@
+#pragma once
+#include "graph.h"
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace tessel::flow {
+struct Error : std::runtime_error {
+    ctg_status status;
+    explicit Error(ctg_status code) : std::runtime_error(ctg_error()), status(code) {}
+};
+enum class Policy : uint32_t { Immediate=CTG_IMMEDIATE, Batched=CTG_BATCHED, Deferred=CTG_DEFERRED };
+
+// RAII facade over the versioned C ABI. No C++ runtime objects cross the DLL.
+class Graph {
+    std::unique_ptr<ctg_graph,decltype(&ctg_destroy)> g{nullptr,ctg_destroy};
+    static void check(ctg_status rc) { if (rc) throw Error(rc); }
+    template<class T,class F,class... A> T get(F f,A... args) const {
+        T out{};
+        check(f(g.get(),args...,&out));
+        return out;
+    }
+    static std::string copy(ctg_bytes b) { return {b.data,b.size}; }
+public:
+    Graph() {
+        ctg_graph* raw=nullptr;
+        check(ctg_create(CTG_ABI_V1,&raw));
+        g.reset(raw);
+    }
+    auto source(const char* key,int64_t initial) { return get<ctg_value_out>(ctg_source,key,initial); }
+    auto events(const char* key) { return get<ctg_event_out>(ctg_events,key); }
+    auto counter(const char* key,int64_t initial=0) { return get<ctg_counter_ports>(ctg_counter,key,initial); }
+    auto sum(const char* key) { return get<ctg_sum_ports>(ctg_sum,key); }
+    auto delay(const char* key,int64_t initial) { return get<ctg_delay_ports>(ctg_delay,key,initial); }
+    auto merge(const char* key) { return get<ctg_merge_ports>(ctg_merge,key); }
+    auto panel(const char* key,const char* title,int64_t initial=0) {
+        return get<ctg_panel_ports>(ctg_panel,key,title,initial);
+    }
+    auto button(const char* key,const char* title) { return get<ctg_event_out>(ctg_button,key,title); }
+    auto number(const char* key,const char* name) { return get<ctg_value_in>(ctg_number,key,name); }
+    uint64_t wire(ctg_event_out a,ctg_event_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_event,a,b,uint32_t(p));
+    }
+    uint64_t wire(ctg_value_out a,ctg_value_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_value,a,b,uint32_t(p));
+    }
+    void validate() { check(ctg_validate(g.get())); }
+    void set(ctg_value_out v,int64_t n) { check(ctg_set(g.get(),v,n)); }
+    void emit(ctg_event_out e) { check(ctg_emit(g.get(),e)); }
+    int64_t read(ctg_value_out v) const { return get<int64_t>(ctg_read,v); }
+    ctg_state state() const { return get<ctg_state>(ctg_get_state); }
+    void tick() { check(ctg_tick(g.get())); }
+    void update(int w,int h) { check(ctg_update(g.get(),w,h)); }
+    void invoke(const char* key) { check(ctg_invoke(g.get(),key)); }
+    void route(uint32_t kind,float x=0,float y=0,uint32_t flags=0) { check(ctg_route(g.get(),kind,x,y,flags)); }
+    void unmount(ctg_scope s) { check(ctg_unmount(g.get(),s)); }
+    void pushFocus(ctg_scope s) { check(ctg_push_focus(g.get(),s)); }
+    void popFocus() { check(ctg_pop_focus(g.get())); }
+    uint64_t rewire(uint64_t revision,uint64_t id,const char* path,Policy p,bool preview=false) {
+        return get<uint64_t>(ctg_rewire,revision,id,path,uint32_t(p),uint32_t(preview));
+    }
+    std::string inspect(bool values=false) const { return copy(get<ctg_bytes>(ctg_inspect,uint32_t(values))); }
+    std::string svg() const { return copy(get<ctg_bytes>(ctg_svg)); }
+    void record(bool payloads=false) { check(ctg_record(g.get(),payloads)); }
+    std::string stop() { return copy(get<ctg_bytes>(ctg_stop)); }
+    void replay(const std::string& tape) { check(ctg_replay(g.get(),tape.data(),tape.size())); }
+    void run(const char* title,int w,int h,const char* font) { check(ctg_run(g.get(),title,w,h,font)); }
+};
+}

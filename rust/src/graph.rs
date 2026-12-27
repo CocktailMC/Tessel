@@ -1,0 +1,348 @@
+//! Ownership and typed ports for the v1 graph ABI. All returned buffers are copied.
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::mem::MaybeUninit;
+use std::ptr::NonNull;
+
+type Raw = *mut c_void;
+const ABI: u32 = 0x0001_0000;
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub struct Error {
+    pub code: i32,
+    pub message: String,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Error {}
+fn check(status: i32) -> Result<()> {
+    if status == 0 {
+        return Ok(());
+    }
+    let message = unsafe { CStr::from_ptr(ctg_error()) }
+        .to_string_lossy()
+        .into_owned();
+    Err(Error {
+        code: status,
+        message,
+    })
+}
+fn string(s: &str) -> Result<CString> {
+    CString::new(s).map_err(|e| Error {
+        code: 1,
+        message: e.to_string(),
+    })
+}
+macro_rules! handles {
+    ($($t:ident),*)=>{$(
+        #[repr(C)]
+        #[derive(Debug,Clone,Copy)]
+        pub struct $t { id:u64 }
+    )*};
+}
+handles!(ValueIn, ValueOut, EventIn, EventOut, Scope);
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Panel {
+    pub scope: Scope,
+    pub reset: EventIn,
+    pub value: ValueOut,
+}
+#[repr(C)]
+pub struct Counter {
+    pub inc: EventIn,
+    pub value: ValueOut,
+}
+#[repr(C)]
+pub struct Sum {
+    pub left: ValueIn,
+    pub right: ValueIn,
+    pub out: ValueOut,
+}
+#[repr(C)]
+pub struct Delay {
+    pub input: ValueIn,
+    pub out: ValueOut,
+}
+#[repr(C)]
+pub struct Merge {
+    pub left: EventIn,
+    pub right: EventIn,
+    pub out: EventOut,
+}
+#[repr(C)]
+pub struct State {
+    pub frame: u64,
+    pub revision: u64,
+    pub pending: u32,
+    reserved: u32,
+}
+#[repr(u32)]
+#[derive(Clone, Copy, Default)]
+pub enum Policy {
+    Immediate = 0,
+    #[default]
+    Batched = 1,
+    Deferred = 2,
+}
+#[repr(u32)]
+pub enum Input {
+    Move,
+    Down,
+    Up,
+    Leave,
+    Blur,
+    Tab,
+    Enter,
+    Space,
+    Cancel,
+}
+#[repr(C)]
+struct Bytes {
+    data: *const c_char,
+    size: usize,
+}
+impl Bytes {
+    fn copy(self) -> Vec<u8> {
+        // The private Bytes descriptor is consumed before any other graph call.
+        unsafe { std::slice::from_raw_parts(self.data.cast(), self.size) }.to_vec()
+    }
+    fn text(self) -> Result<String> {
+        String::from_utf8(self.copy()).map_err(|e| Error {
+            code: 6,
+            message: e.to_string(),
+        })
+    }
+}
+unsafe extern "C" {
+    fn ctg_create(abi: u32, out: *mut Raw) -> i32;
+    fn ctg_destroy(g: Raw);
+    fn ctg_error() -> *const c_char;
+    fn ctg_panel(g: Raw, k: *const c_char, t: *const c_char, n: i64, out: *mut Panel) -> i32;
+    fn ctg_button(g: Raw, k: *const c_char, t: *const c_char, out: *mut EventOut) -> i32;
+    fn ctg_number(g: Raw, k: *const c_char, t: *const c_char, out: *mut ValueIn) -> i32;
+    fn ctg_events(g: Raw, k: *const c_char, out: *mut EventOut) -> i32;
+    fn ctg_source(g: Raw, k: *const c_char, n: i64, out: *mut ValueOut) -> i32;
+    fn ctg_counter(g: Raw, k: *const c_char, n: i64, out: *mut Counter) -> i32;
+    fn ctg_sum(g: Raw, k: *const c_char, out: *mut Sum) -> i32;
+    fn ctg_delay(g: Raw, k: *const c_char, n: i64, out: *mut Delay) -> i32;
+    fn ctg_merge(g: Raw, k: *const c_char, out: *mut Merge) -> i32;
+    fn ctg_wire_event(g: Raw, a: EventOut, b: EventIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_wire_value(g: Raw, a: ValueOut, b: ValueIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_get_state(g: Raw, out: *mut State) -> i32;
+    fn ctg_validate(g: Raw) -> i32;
+    fn ctg_set(g: Raw, h: ValueOut, v: i64) -> i32;
+    fn ctg_read(g: Raw, h: ValueOut, out: *mut i64) -> i32;
+    fn ctg_emit(g: Raw, h: EventOut) -> i32;
+    fn ctg_tick(g: Raw) -> i32;
+    fn ctg_route(g: Raw, kind: u32, x: f32, y: f32, flags: u32) -> i32;
+    fn ctg_update(g: Raw, w: i32, h: i32) -> i32;
+    fn ctg_invoke(g: Raw, k: *const c_char) -> i32;
+    fn ctg_push_focus(g: Raw, s: Scope) -> i32;
+    fn ctg_pop_focus(g: Raw) -> i32;
+    fn ctg_unmount(g: Raw, s: Scope) -> i32;
+    fn ctg_rewire(
+        g: Raw,
+        revision: u64,
+        wire: u64,
+        source: *const c_char,
+        policy: u32,
+        preview: u32,
+        out: *mut u64,
+    ) -> i32;
+    fn ctg_inspect(g: Raw, values: u32, out: *mut Bytes) -> i32;
+    fn ctg_svg(g: Raw, out: *mut Bytes) -> i32;
+    fn ctg_record(g: Raw, payloads: u32) -> i32;
+    fn ctg_stop(g: Raw, out: *mut Bytes) -> i32;
+    fn ctg_replay(g: Raw, tape: *const c_char, n: usize) -> i32;
+    fn ctg_run(g: Raw, title: *const c_char, w: i32, h: i32, font: *const c_char) -> i32;
+}
+
+// FFI out-parameters are initialized exactly on success.
+macro_rules! get {
+    ($f:ident,$($arg:expr),+) => {{
+        let mut output=MaybeUninit::uninit();
+        unsafe {
+            check($f($($arg,)+output.as_mut_ptr()))?;
+            Ok(output.assume_init())
+        }
+    }}
+}
+pub struct Graph(NonNull<c_void>);
+impl Drop for Graph {
+    fn drop(&mut self) {
+        unsafe { ctg_destroy(self.0.as_ptr()) }
+    }
+}
+impl Graph {
+    pub fn new() -> Result<Self> {
+        let raw: Result<Raw> = get!(ctg_create, ABI);
+        Ok(Self(NonNull::new(raw?).expect("ctg_create returned null")))
+    }
+    fn ptr(&self) -> Raw {
+        self.0.as_ptr()
+    }
+    pub fn panel(&mut self, k: &str, title: &str, n: i64) -> Result<Panel> {
+        get!(
+            ctg_panel,
+            self.ptr(),
+            string(k)?.as_ptr(),
+            string(title)?.as_ptr(),
+            n
+        )
+    }
+    pub fn button(&mut self, k: &str, title: &str) -> Result<EventOut> {
+        get!(
+            ctg_button,
+            self.ptr(),
+            string(k)?.as_ptr(),
+            string(title)?.as_ptr()
+        )
+    }
+    pub fn number(&mut self, k: &str, title: &str) -> Result<ValueIn> {
+        get!(
+            ctg_number,
+            self.ptr(),
+            string(k)?.as_ptr(),
+            string(title)?.as_ptr()
+        )
+    }
+    pub fn events(&mut self, k: &str) -> Result<EventOut> {
+        get!(ctg_events, self.ptr(), string(k)?.as_ptr())
+    }
+    pub fn source(&mut self, k: &str, n: i64) -> Result<ValueOut> {
+        get!(ctg_source, self.ptr(), string(k)?.as_ptr(), n)
+    }
+    pub fn counter(&mut self, k: &str, n: i64) -> Result<Counter> {
+        get!(ctg_counter, self.ptr(), string(k)?.as_ptr(), n)
+    }
+    pub fn sum(&mut self, k: &str) -> Result<Sum> {
+        get!(ctg_sum, self.ptr(), string(k)?.as_ptr())
+    }
+    pub fn delay(&mut self, k: &str, n: i64) -> Result<Delay> {
+        get!(ctg_delay, self.ptr(), string(k)?.as_ptr(), n)
+    }
+    pub fn merge(&mut self, k: &str) -> Result<Merge> {
+        get!(ctg_merge, self.ptr(), string(k)?.as_ptr())
+    }
+    pub fn wire_event(&mut self, a: EventOut, b: EventIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_event, self.ptr(), a, b, p as u32)
+    }
+    pub fn wire_value(&mut self, a: ValueOut, b: ValueIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_value, self.ptr(), a, b, p as u32)
+    }
+    pub fn read(&self, v: ValueOut) -> Result<i64> {
+        get!(ctg_read, self.ptr(), v)
+    }
+    pub fn state(&self) -> Result<State> {
+        get!(ctg_get_state, self.ptr())
+    }
+    pub fn validate(&mut self) -> Result<()> {
+        check(unsafe { ctg_validate(self.ptr()) })
+    }
+    pub fn emit(&mut self, e: EventOut) -> Result<()> {
+        check(unsafe { ctg_emit(self.ptr(), e) })
+    }
+    pub fn set(&mut self, v: ValueOut, n: i64) -> Result<()> {
+        check(unsafe { ctg_set(self.ptr(), v, n) })
+    }
+    pub fn tick(&mut self) -> Result<()> {
+        check(unsafe { ctg_tick(self.ptr()) })
+    }
+    pub fn update(&mut self, w: i32, h: i32) -> Result<()> {
+        check(unsafe { ctg_update(self.ptr(), w, h) })
+    }
+    pub fn invoke(&mut self, key: &str) -> Result<()> {
+        check(unsafe { ctg_invoke(self.ptr(), string(key)?.as_ptr()) })
+    }
+    pub fn route(&mut self, k: Input, x: f32, y: f32, shift: bool, repeat: bool) -> Result<()> {
+        check(unsafe {
+            ctg_route(
+                self.ptr(),
+                k as u32,
+                x,
+                y,
+                shift as u32 | (repeat as u32) << 1,
+            )
+        })
+    }
+    pub fn push_focus(&mut self, s: Scope) -> Result<()> {
+        check(unsafe { ctg_push_focus(self.ptr(), s) })
+    }
+    pub fn pop_focus(&mut self) -> Result<()> {
+        check(unsafe { ctg_pop_focus(self.ptr()) })
+    }
+    pub fn unmount(&mut self, s: Scope) -> Result<()> {
+        check(unsafe { ctg_unmount(self.ptr(), s) })
+    }
+    pub fn rewire(
+        &mut self,
+        rev: u64,
+        wire: u64,
+        src: &str,
+        p: Policy,
+        preview: bool,
+    ) -> Result<u64> {
+        get!(
+            ctg_rewire,
+            self.ptr(),
+            rev,
+            wire,
+            string(src)?.as_ptr(),
+            p as u32,
+            preview as u32
+        )
+    }
+    pub fn inspect(&self, values: bool) -> Result<String> {
+        let b: Result<Bytes> = get!(ctg_inspect, self.ptr(), values as u32);
+        b?.text()
+    }
+    pub fn svg(&self) -> Result<String> {
+        let b: Result<Bytes> = get!(ctg_svg, self.ptr());
+        b?.text()
+    }
+    pub fn record(&mut self, payloads: bool) -> Result<()> {
+        check(unsafe { ctg_record(self.ptr(), payloads as u32) })
+    }
+    pub fn stop(&mut self) -> Result<Vec<u8>> {
+        let b: Result<Bytes> = get!(ctg_stop, self.ptr());
+        Ok(b?.copy())
+    }
+    pub fn replay(&mut self, tape: &[u8]) -> Result<()> {
+        check(unsafe { ctg_replay(self.ptr(), tape.as_ptr().cast(), tape.len()) })
+    }
+    pub fn run(&mut self, title: &str, w: i32, h: i32, font: &str) -> Result<()> {
+        check(unsafe {
+            ctg_run(
+                self.ptr(),
+                string(title)?.as_ptr(),
+                w,
+                h,
+                string(font)?.as_ptr(),
+            )
+        })
+    }
+}
+
+#[test]
+fn safe_handles_and_rewire() -> Result<()> {
+    let mut g = Graph::new()?;
+    let x = g.source("x", 2)?;
+    let y = g.source("y", 3)?;
+    let sum = g.sum("sum")?;
+    let w = g.wire_value(x, sum.left, Policy::Batched)?;
+    g.wire_value(y, sum.right, Policy::Batched)?;
+    g.validate()?;
+    assert_eq!(g.read(sum.out)?, 5);
+    assert!(g.rewire(0, w, "sum.out", Policy::Batched, false).is_err());
+    assert_eq!(g.state()?.revision, 0);
+    g.rewire(0, w, "y.out", Policy::Batched, false)?;
+    assert_eq!(g.read(sum.out)?, 6);
+    let mut other = Graph::new()?;
+    assert!(other.events("bad\0key").is_err());
+    assert_eq!(other.read(x).unwrap_err().code, 3);
+    Ok(())
+}

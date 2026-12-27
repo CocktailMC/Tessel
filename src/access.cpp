@@ -1,0 +1,235 @@
+#include "access.hpp"
+#ifdef TESSEL_ATSPI
+#include "sd_bus.hpp"
+#include <algorithm>
+#include <string_view>
+
+namespace tessel::detail {
+namespace {
+using Msg = sd_bus_message;
+constexpr auto root = "/org/a11y/atspi/accessible/root";
+constexpr auto window = "/org/a11y/atspi/accessible/window";
+constexpr auto registry = "org.a11y.atspi.Registry";
+constexpr auto accessible = "org.a11y.atspi.Accessible";
+constexpr auto application = "org.a11y.atspi.Application";
+constexpr auto action = "org.a11y.atspi.Action";
+constexpr auto component = "org.a11y.atspi.Component";
+constexpr auto objectEvent = "org.a11y.atspi.Event.Object";
+constexpr auto cache = "/org/a11y/atspi/cache";
+constexpr auto itemType = "((so)(so)(so)iiassusau)";
+struct Bus {
+    sd_bus* ptr = nullptr;
+    ~Bus() { sd_bus_flush_close_unref(ptr); }
+};
+struct Message {
+    Msg* ptr = nullptr;
+    ~Message() { sd_bus_message_unref(ptr); }
+};
+struct Object {
+    std::string path, name, key;
+    unsigned role, states;
+    int index, children;
+    std::uint64_t id;
+    ct_rect rect;
+    bool button() const { return role == 43; }
+    const char* parent() const { return role == 75 || role == 23 ? root : window; }
+    const char* roleName() const {
+        switch (role) {
+        case 75: return "application";
+        case 23: return "frame";
+        case 43: return "push button";
+        default: return "label";
+        }
+    }
+    void interfaces(Msg* m) const {
+        sd_bus_message_open_container(m,'a',"s");
+        sd_bus_message_append(m,"s",accessible);
+        sd_bus_message_append(m,"s",role == 75 ? application : component);
+        if (button()) sd_bus_message_append(m,"s",action);
+        sd_bus_message_close_container(m);
+    }
+};
+class Atspi final : public Accessibility {
+    Column& ui;
+    std::string title, name, desktop = registry;
+    std::vector<Object> objects;
+    Bus bus;
+    int appId = 0;
+    bool registered = false;
+
+    static int handle(Msg* m,void* data,sd_bus_error*) noexcept {
+        unsigned char type = 0;
+        if (sd_bus_message_get_type(m,&type)<0 || type!=1 || !sd_bus_message_get_interface(m)) return 0;
+        try { return static_cast<Atspi*>(data)->request(m); }
+        catch (...) {
+            return sd_bus_reply_method_errorf(m,"org.freedesktop.DBus.Error.Failed","Tessel request failed");
+        }
+    }
+    int request(Msg* m) {
+        std::string_view path = sd_bus_message_get_path(m);
+        std::string_view iface = sd_bus_message_get_interface(m);
+        std::string_view method = sd_bus_message_get_member(m);
+        auto array = [&](auto fill) {
+            Message reply;
+            if (sd_bus_message_new_method_return(m,&reply.ptr)<0) return -1;
+            fill(reply.ptr);
+            return sd_bus_send(bus.ptr,reply.ptr,nullptr);
+        };
+        auto self = name.c_str();
+        if (path == cache && iface == "org.a11y.atspi.Cache" && method == "GetItems") {
+            return array([&](Msg* out){
+                sd_bus_message_open_container(out,'a',itemType);
+                for (auto& o : objects) {
+                    sd_bus_message_open_container(out,'r',"(so)(so)(so)iiassusau");
+                    sd_bus_message_append(out,"(so)(so)(so)ii",self,o.path.c_str(),self,root,
+                        o.role==75 ? desktop.c_str() : self,o.parent(),o.index,o.children);
+                    o.interfaces(out);
+                    sd_bus_message_append(out,"susau",o.name.c_str(),o.role,"",2,o.states,0u);
+                    sd_bus_message_close_container(out);
+                }
+                sd_bus_message_close_container(out);
+            });
+        }
+        auto pos = std::ranges::find(objects,path,&Object::path);
+        if (pos == objects.end()) return 0;
+        auto& o = *pos;
+        if (iface == "org.freedesktop.DBus.Properties") {
+            const char *api,*field;
+            if (sd_bus_message_read(m,"ss",&api,&field)<=0) return 0;
+            std::string_view prop = field;
+            if (method=="Set" && prop=="Id" && o.role==75) {
+                if (sd_bus_message_read(m,"v","i",&appId)<=0) return 0;
+                return sd_bus_reply_method_return(m,"");
+            }
+            if (method!="Get") return 0;
+            auto text = [&](const char* v){ return sd_bus_reply_method_return(m,"v","s",v); };
+            if (prop=="Name") return text(o.name.c_str());
+            if (prop=="AccessibleId") return text(o.key.c_str());
+            if (prop=="Description" || prop=="HelpText" || prop=="Locale") return text("");
+            if (prop=="ChildCount") return sd_bus_reply_method_return(m,"v","i",o.children);
+            if (prop=="Parent") return sd_bus_reply_method_return(m,"v","(so)",o.role==75 ? desktop.c_str() : self,o.parent());
+            if (prop=="NActions") return sd_bus_reply_method_return(m,"v","i",int(o.button()));
+            if (prop=="ToolkitName") return text("Tessel");
+            if (prop=="ToolkitVersion" || prop=="Version") return text("0.1");
+            if (prop=="AtspiVersion") return text("2.1");
+            if (prop=="Id") return sd_bus_reply_method_return(m,"v","i",appId);
+            if (prop=="version") return sd_bus_reply_method_return(m,"v","u",1u);
+        }
+        if (iface==accessible) {
+            if (method=="GetRole") return sd_bus_reply_method_return(m,"u",o.role);
+            if (method=="GetRoleName" || method=="GetLocalizedRoleName")
+                return sd_bus_reply_method_return(m,"s",o.roleName());
+            if (method=="GetState") return sd_bus_reply_method_return(m,"au",2,o.states,0u);
+            if (method=="GetApplication") return sd_bus_reply_method_return(m,"(so)",self,root);
+            if (method=="GetIndexInParent") return sd_bus_reply_method_return(m,"i",o.index);
+            if (method=="GetInterfaces") return array([&](Msg* out){o.interfaces(out);});
+            if (method=="GetAttributes") return sd_bus_reply_method_return(m,"a{ss}",0);
+            if (method=="GetRelationSet") return sd_bus_reply_method_return(m,"a(ua(so))",0);
+            if (method=="GetChildren") return array([&](Msg* out){
+                sd_bus_message_open_container(out,'a',"(so)");
+                for (int i=0;i<o.children;++i) sd_bus_message_append(out,"(so)",self,pos[i+1].path.c_str());
+                sd_bus_message_close_container(out);
+            });
+            if (method=="GetChildAtIndex") {
+                int i;
+                if (sd_bus_message_read(m,"i",&i)<=0 || i<0 || i>=o.children)
+                    return sd_bus_reply_method_return(m,"(so)","","/org/a11y/atspi/null");
+                return sd_bus_reply_method_return(m,"(so)",self,pos[i+1].path.c_str());
+            }
+        }
+        if (iface==action && o.button()) {
+            if (method=="GetActions") return sd_bus_reply_method_return(m,"a(sss)",1,"click","","Space");
+            int i;
+            if (sd_bus_message_read(m,"i",&i)<=0) return 0;
+            if (method=="DoAction") return sd_bus_reply_method_return(m,"b",int(i==0 && ui.invoke(o.id)));
+            if (method=="GetName" || method=="GetLocalizedName") return sd_bus_reply_method_return(m,"s","click");
+            if (method=="GetKeyBinding") return sd_bus_reply_method_return(m,"s","Space");
+            if (method=="GetDescription") return sd_bus_reply_method_return(m,"s","");
+        }
+        if (iface==component) {
+            if (method=="GrabFocus") return sd_bus_reply_method_return(m,"b",int(ui.focus(o.id)));
+            if (method=="GetExtents") return sd_bus_reply_method_return(m,"(iiii)",
+                int(o.rect.x),int(o.rect.y),int(o.rect.w),int(o.rect.h));
+            if (method=="GetSize") return sd_bus_reply_method_return(m,"ii",int(o.rect.w),int(o.rect.h));
+        }
+        return 0;
+    }
+public:
+    Atspi(Column& c,const char* t) : ui(c),title(t) {}
+    bool connect() {
+        Bus session;
+        Message answer;
+        const char *address,*unique;
+        if (sd_bus_open_user(&session.ptr)<0 ||
+            sd_bus_call_method(session.ptr,"org.a11y.Bus","/org/a11y/bus","org.a11y.Bus","GetAddress",
+                               nullptr,&answer.ptr,"")<0 ||
+            sd_bus_message_read(answer.ptr,"s",&address)<=0 || sd_bus_new(&bus.ptr)<0 ||
+            sd_bus_set_address(bus.ptr,address)<0 || sd_bus_set_bus_client(bus.ptr,1)<0 ||
+            sd_bus_start(bus.ptr)<0 || sd_bus_get_unique_name(bus.ptr,&unique)<0 ||
+            sd_bus_add_filter(bus.ptr,nullptr,handle,this)<0) return false;
+        name = unique;
+        return true;
+    }
+    void publish(const Snapshot& view) override {
+        std::vector<Object> next;
+        constexpr unsigned visible = (1u<<30)|(1u<<25), enabled = (1u<<8)|(1u<<24);
+        next.push_back({root,title,"app",75,visible|enabled,-1,1,0,{}});
+        next.push_back({window,title,"window",23,visible|enabled,0,int(view.rows.size()),0,
+                        {0,0,float(view.width),float(view.height)}});
+        for (auto& r : view.rows) {
+            unsigned states = r.enabled ? enabled : 0;
+            if (r.bounds.w>0 && r.bounds.h>0) states |= visible;
+            if (r.canInvoke()) states |= 1u<<11;
+            if (r.focused) states |= 1u<<12;
+            if (r.pressed) states |= 1u<<20;
+            auto label = r.role==Role::Number ? r.name+" "+r.text : r.name;
+            next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
+                std::move(label),r.key,r.role==Role::Button ? 43u : 29u,states,int(next.size())-2,0,r.id,r.bounds});
+        }
+        if (!registered) {
+            objects.swap(next);
+            Message reply;
+            const char *parent,*path;
+            if (sd_bus_call_method(bus.ptr,registry,root,"org.a11y.atspi.Socket","Embed",nullptr,
+                &reply.ptr,"(so)",name.c_str(),root)>=0 && sd_bus_message_read(reply.ptr,"(so)",&parent,&path)>0) {
+                desktop = parent;
+                registered = true;
+            }
+            return;
+        }
+        for (auto& old : objects) if (std::ranges::find(next,old.path,&Object::path)==next.end())
+            sd_bus_emit_signal(bus.ptr,window,objectEvent,"ChildrenChanged","siiva{sv}","remove",old.index,0,
+                               "(so)",name.c_str(),old.path.c_str(),0);
+        for (auto& o : next) {
+            auto prev = std::ranges::find(objects,o.path,&Object::path);
+            if (prev==objects.end()) {
+                sd_bus_emit_signal(bus.ptr,window,objectEvent,"ChildrenChanged","siiva{sv}","add",o.index,0,
+                                   "(so)",name.c_str(),o.path.c_str(),0);
+                continue;
+            }
+            if (o.name != prev->name)
+                sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"PropertyChange","siiva{sv}",
+                                   "accessible-name",0,0,"s",o.name.c_str(),0);
+            for (auto [bit,state] : {std::pair{12,"focused"},{8,"enabled"},{20,"pressed"},{25,"showing"}})
+                if ((o.states^prev->states)&(1u<<bit))
+                    sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"StateChanged","siiva{sv}",
+                                       state,int(bool(o.states&(1u<<bit))),0,"i",0,0);
+        }
+        objects.swap(next);
+    }
+    void process() override {
+        for (int i=0;i<64 && sd_bus_process(bus.ptr,nullptr)>0;++i) {}
+    }
+};
+}
+std::unique_ptr<Accessibility> accessibility(Column& c,SDL_Window*,const char* title) {
+    auto bridge = std::make_unique<Atspi>(c,title);
+    if (!bridge->connect()) return {};
+    return bridge;
+}
+}
+#elif !defined(_WIN32)
+namespace tessel::detail {
+std::unique_ptr<Accessibility> accessibility(Column&,SDL_Window*,const char*) { return {}; }
+}
+#endif

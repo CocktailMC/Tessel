@@ -1,0 +1,85 @@
+#ifndef TESSEL_GRAPH_H
+#define TESSEL_GRAPH_H
+#include <stdint.h>
+#include <stddef.h>
+#if defined(_WIN32)
+# if defined(CTG_BUILD)
+#  define CTG_API __declspec(dllexport)
+# else
+#  define CTG_API __declspec(dllimport)
+# endif
+#else
+# define CTG_API __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// v1. Frozen C layouts, fixed-width discriminants. Single owner thread per graph.
+// Input strings are copied UTF-8. Keys and captions are NUL terminated.
+// A graph owns all its nodes, slots and returned bytes. No cross-allocator frees.
+#define CTG_ABI_V1 UINT32_C(0x00010000)
+typedef struct ctg_graph ctg_graph;
+typedef int32_t ctg_status;
+enum { CTG_OK=0, CTG_ARGUMENT=1, CTG_VERSION=2, CTG_HANDLE=3, CTG_INVALID=4,
+       CTG_STATE=5, CTG_RUNTIME=6, CTG_UNAVAILABLE=7 };
+enum { CTG_IMMEDIATE=0, CTG_BATCHED=1, CTG_DEFERRED=2 };
+enum { CTG_UNIT_V1=1, CTG_I64_V1=2 };
+enum { CTG_MOVE=0, CTG_DOWN, CTG_UP, CTG_LEAVE, CTG_BLUR, CTG_TAB, CTG_ENTER, CTG_SPACE, CTG_CANCEL };
+enum { CTG_SHIFT=1, CTG_REPEAT=2 };
+typedef struct { uint64_t id; } ctg_value_in;   // i64 v1
+typedef struct { uint64_t id; } ctg_value_out;
+typedef struct { uint64_t id; } ctg_event_in;   // unit v1
+typedef struct { uint64_t id; } ctg_event_out;
+typedef struct { uint64_t id; } ctg_scope;
+typedef struct { ctg_event_in inc; ctg_value_out value; } ctg_counter_ports;
+typedef struct { ctg_scope scope; ctg_event_in reset; ctg_value_out value; } ctg_panel_ports;
+typedef struct { ctg_value_in left,right; ctg_value_out out; } ctg_sum_ports;
+typedef struct { ctg_value_in in; ctg_value_out out; } ctg_delay_ports;
+typedef struct { ctg_event_in left,right; ctg_event_out out; } ctg_merge_ports;
+typedef struct { const char *data; size_t size; } ctg_bytes;
+typedef struct { uint64_t frame,revision; uint32_t pending,reserved; } ctg_state;
+
+CTG_API uint32_t ctg_abi_version(void);
+// Error string is thread-local, valid until the next status-returning call.
+CTG_API const char *ctg_error(void);
+CTG_API ctg_status ctg_create(uint32_t abi,ctg_graph **out);
+CTG_API void ctg_destroy(ctg_graph *g);
+CTG_API ctg_status ctg_source(ctg_graph*,const char*,int64_t,ctg_value_out*);
+CTG_API ctg_status ctg_events(ctg_graph*,const char*,ctg_event_out*);
+CTG_API ctg_status ctg_counter(ctg_graph*,const char*,int64_t,ctg_counter_ports*);
+CTG_API ctg_status ctg_sum(ctg_graph*,const char*,ctg_sum_ports*);
+CTG_API ctg_status ctg_delay(ctg_graph*,const char*,int64_t,ctg_delay_ports*);
+CTG_API ctg_status ctg_merge(ctg_graph*,const char*,ctg_merge_ports*);
+CTG_API ctg_status ctg_number(ctg_graph*,const char*,const char*,ctg_value_in*);
+CTG_API ctg_status ctg_button(ctg_graph*,const char*,const char*,ctg_event_out*);
+CTG_API ctg_status ctg_panel(ctg_graph*,const char*,const char*,int64_t,ctg_panel_ports*);
+// Wire serials are local to this graph. Output serial pointer may be NULL.
+CTG_API ctg_status ctg_wire_value(ctg_graph*,ctg_value_out,ctg_value_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_wire_event(ctg_graph*,ctg_event_out,ctg_event_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_validate(ctg_graph*);
+CTG_API ctg_status ctg_set(ctg_graph*,ctg_value_out,int64_t);
+CTG_API ctg_status ctg_emit(ctg_graph*,ctg_event_out);
+CTG_API ctg_status ctg_read(ctg_graph*,ctg_value_out,int64_t*);
+CTG_API ctg_status ctg_tick(ctg_graph*);
+CTG_API ctg_status ctg_get_state(ctg_graph*,ctg_state*);
+CTG_API ctg_status ctg_route(ctg_graph*,uint32_t kind,float x,float y,uint32_t flags);
+CTG_API ctg_status ctg_invoke(ctg_graph*,const char* key);
+CTG_API ctg_status ctg_update(ctg_graph*,int32_t width,int32_t height);
+CTG_API ctg_status ctg_unmount(ctg_graph*,ctg_scope);
+CTG_API ctg_status ctg_push_focus(ctg_graph*,ctg_scope);
+CTG_API ctg_status ctg_pop_focus(ctg_graph*);
+// Replaces a wire's source by public endpoint path. Preview never publishes.
+CTG_API ctg_status ctg_rewire(ctg_graph*,uint64_t revision,uint64_t wire,const char* source,
+                             uint32_t policy,uint32_t preview,uint64_t* result);
+// Bytes remain valid until the next bytes-producing call or graph destruction.
+CTG_API ctg_status ctg_inspect(ctg_graph*,uint32_t include_values,ctg_bytes*);
+CTG_API ctg_status ctg_svg(ctg_graph*,ctg_bytes*);
+CTG_API ctg_status ctg_record(ctg_graph*,uint32_t include_payloads);
+CTG_API ctg_status ctg_stop(ctg_graph*,ctg_bytes*);
+CTG_API ctg_status ctg_replay(ctg_graph*,const char*,size_t);
+CTG_API ctg_status ctg_run(ctg_graph*,const char* title,int32_t width,int32_t height,const char* font);
+#ifdef __cplusplus
+}
+#endif
+#endif

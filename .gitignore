@@ -1,0 +1,9 @@
+/build*/
+/rust/target/
+/codex
+
+/agents
+/trae
+
+
+/aws
