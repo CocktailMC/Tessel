@@ -32,6 +32,34 @@ int main() {
 }
 ```
 
+## 搜索应用
+
+[search_list](../examples/search_list.cpp) 默认生成十万条中文条目。启动后搜索框自动获取焦点。输入 `42` 可看到 3970 条结果，按 Tab 再按回车可选中原始行 42。也可以用滚轮和鼠标选择。搜索区分大小写，按 UTF-8 子串匹配。结果集变化时滚动位置回到顶部。已选行号保持不变，即使筛选后该行已不可见。
+
+完成 [GUI 构建](../README.md#linux-快速开始)后，在仓库根目录运行以下命令。第二个例子用当前仓库的文件清单作为真实数据源。
+
+```sh
+cmake --build build --target search_list -j2
+FONT="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
+./build/search_list "$FONT"
+git -c core.quotepath=false ls-files > build/files.txt
+./build/search_list "$FONT" build/files.txt
+```
+
+自定义文件采用 UTF-8，每行一个条目，行号从 1 开始，允许重复标签。程序一次读入文件，按匹配位置共享原始数据，只为可见项生成绘制命令。每次查询会在 UI 线程扫描原始数据。
+
+用 `--record` 录制真实操作，正常关闭窗口后写入文件。输入、候选文本、可见行和选择都可能出现在录制中。回放时保留完全相同的输入文件和行顺序，省略数据文件则使用内置示例。以下示例使用两个构建目录，回放和 `--verify` 不依赖桌面会话。
+
+```sh
+./build/search_list --record build/search.tape "$FONT" build/files.txt
+cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
+cmake --build build-graph --target search_list -j2
+./build-graph/search_list --replay build/search.tape build/files.txt > build/search.svg
+./build-graph/search_list --verify
+```
+
+Linux 的 AT-SPI 会话可运行 `/usr/bin/python3 tests/atspi.py ./build/search_list "$FONT"`，验证输入框角色、结果激活和焦点恢复。
+
 ## 端口和时序
 
 | 端口 | 类型 | 何时产生输出 |

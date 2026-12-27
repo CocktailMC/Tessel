@@ -1,7 +1,8 @@
-"""Run with panels FONT or a Flow example --list FONT in an AT-SPI session."""
+"""Run with panels FONT, search_list FONT or a Flow example --list FONT in an AT-SPI session."""
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import gi
 gi.require_version("Atspi", "2.0")
@@ -73,15 +74,34 @@ def verify_list(rows):
     print("AT-SPI virtual list focus and activation passed")
 
 
+def verify_search(rows):
+    query = rows["query"]
+    assert query.get_role() == Atspi.Role.ENTRY
+    assert query.get_state_set().contains(Atspi.StateType.EDITABLE)
+    assert query.get_state_set().contains(Atspi.StateType.SINGLE_LINE)
+    assert query.get_state_set().contains(Atspi.StateType.FOCUSABLE)
+    assert rows["matches"].get_name() == "匹配行数 100000"
+    assert rows["items/2"].grab_focus()
+    wait_for(lambda: rows["items/2"].get_state_set().contains(Atspi.StateType.FOCUSED))
+    assert rows["items/2"].do_action(0)
+    wait_for(lambda: rows["chosen"].get_name() == "已选行号 2")
+    assert query.grab_focus()
+    wait_for(lambda: query.get_state_set().contains(Atspi.StateType.FOCUSED))
+    print("AT-SPI text entry, list selection and focus return passed")
+
+
 is_list = sys.argv[2:3] == ["--list"]
+is_search = Path(sys.argv[1]).name == "search_list"
 process = subprocess.Popen(sys.argv[1:])
 try:
     app = wait_for(find_app)
-    assert app.get_name() == ("Tessel List" if is_list else "Tessel Panels")
+    assert app.get_name() == ("Tessel Search" if is_search else "Tessel List" if is_list else "Tessel Panels")
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
-    if is_list:
+    if is_search:
+        verify_search(rows)
+    elif is_list:
         verify_list(rows)
     else:
         verify_panels(rows)

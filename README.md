@@ -19,6 +19,8 @@
 
 在 [百万行列表](examples/virtual_list.cpp) 中，事件槽传递滚动与激活操作，值槽控制首个可见索引。完成 GUI 构建后运行 `./build/virtual_list "$FONT"`。无窗口构建可运行 `./build-graph/scale_test`，检查局部重连、可见行生成、命令复用和模块资源回收。
 
+运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。应用支持中文输入法组合、实时筛选、选中原始行号和跨后端回放。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
+
 ## Vulkan 后端
 
 - [绘制接口](src/renderer.hpp) 将窗口运行时和 GPU 资源分开。Vulkan 路径自行管理实例、物理设备选择、图形队列、交换链、命令缓冲区、管线和同步对象。
