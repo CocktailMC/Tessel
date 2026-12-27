@@ -8,6 +8,7 @@
 | --- | --- |
 | 图模式 | [C++20 窗口入口](include/tessel/native.hpp) 使用[列布局与输入路由](include/tessel/column.hpp)，从已提交的图快照绘制 |
 | 大图与长列表 | [P4 规模化指南](docs/scale.md)介绍增量调度、列表虚拟化、[可更新列表与筛选](docs/scale.md#可更新列表与筛选)、绘制命令缓存和 C++20 布局与绘制扩展 |
+| 文本输入 | [C++20 单行输入框](docs/text-input.md)支持中文预编辑、选区、提交事件、即时筛选和无窗口回放 |
 | 即时模式 | [C23](include/tessel/tessel.h)、[C++20/23](include/tessel/tessel.hpp) 与 [Rust 2024](rust/src/lib.rs)，使用同步的即时模式绘制回调 |
 | 语言边界 | [C ABI](include/tessel/tessel.h)，窗口和字体资源由库持有，回调结束后不可保存帧指针 |
 | 文字排版 | [独立排版器](src/layout.cpp) 接收字形度量函数，输出每行的码点、横坐标及行宽，可脱离窗口测试 |

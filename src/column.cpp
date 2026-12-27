@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "debug_text.hpp"
 #include "drawing.hpp"
+#include "editor.hpp"
 #include <cmath>
 #include <map>
 #include <unordered_map>
@@ -16,7 +17,7 @@ bool sameVisual(const RowSnapshot& a, const RowSnapshot& b) {
     auto x = a.bounds, y = b.bounds;
     return x.x==y.x && x.y==y.y && x.w==y.w && x.h==y.h && a.text==b.text &&
            a.name==b.name && a.pixels==b.pixels && a.color==b.color && a.enabled==b.enabled &&
-           a.hovered==b.hovered && a.pressed==b.pressed && a.focused==b.focused;
+           a.hovered==b.hovered && a.pressed==b.pressed && a.focused==b.focused && a.editor==b.editor;
 }
 bool contains(ct_rect r, float x, float y) {
     if (x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h) return false;
@@ -47,6 +48,11 @@ bool ListModel::operator==(const ListModel& other) const {
 }
 
 struct Column::State {
+    struct Field {
+        EventOut<TextEdit> input;
+        ValueOut<detail::Editor> state;
+        EventOut<Unit> submit;
+    };
     struct List {
         std::int64_t count;
         std::size_t limit;
@@ -67,6 +73,7 @@ struct Column::State {
         std::uint64_t id;
         std::optional<List> list{};
         RowPaint custom{};
+        std::optional<Field> field{};
     };
     Graph& graph;
     ColumnStyle style;
@@ -76,7 +83,7 @@ struct Column::State {
     ViewStats stats{};
     Arrange arrange;
     std::vector<ct_rect> boxes;
-    std::vector<std::size_t> buttons;
+    std::vector<std::size_t> targets;
     std::vector<std::pair<std::size_t,float>> constraints;
     std::vector<std::pair<std::size_t,std::uint64_t>> listSizes;
     bool layoutDirty = true, paintDirty = false, building = false;
@@ -136,6 +143,11 @@ struct Column::State {
     const Row& target(std::size_t i) const { return owner(view.rows[i].id); }
     using Target = std::optional<std::size_t>;
     Target focus, capture;
+    TextView composition;
+    void setFocus(Target next) {
+        if (focus!=next) composition={};
+        focus=next;
+    }
     struct Domain { Scope scope; std::optional<std::uint64_t> restore; };
     std::vector<Domain> domains;
     std::uint64_t revision = 0, nextId = 1;
@@ -143,14 +155,14 @@ struct Column::State {
         return domains.empty() || graph.within(row.scope,domains.back().scope);
     }
     void refreshDomain(std::optional<std::uint64_t> restore = {}) {
-        focus.reset();
+        setFocus({});
         if (capture && !allowed(target(*capture))) cancel();
         for (std::size_t i=0;i<view.rows.size();++i) {
             auto& item = view.rows[i];
             bool enabled = allowed(target(i));
             if (item.enabled!=enabled) paintDirty = true;
             item.enabled = enabled;
-            if (item.id == restore && item.canInvoke()) focus = i;
+            if (item.id == restore && item.canFocus()) focus = i;
         }
         if (!focus) tab(false);
         interactionDirty = true;
@@ -187,17 +199,18 @@ struct Column::State {
         rows.push_back(std::move(row));
     }
     Target hit() const {
-        for (auto it=buttons.rbegin(); it!=buttons.rend(); ++it) {
+        for (auto it=targets.rbegin(); it!=targets.rend(); ++it) {
             auto& row = view.rows[*it];
-            if (row.canInvoke() && contains(row.bounds,x,y)) return *it;
+            if (row.canFocus() && contains(row.bounds,x,y)) return *it;
         }
         return {};
     }
-    void indexButtons() {
-        buttons.clear();
+    void indexTargets() {
+        targets.clear();
         for (std::size_t i=0; i<view.rows.size(); ++i) {
             auto& row = view.rows[i];
-            if (row.role==Role::Button && row.bounds.w>0 && row.bounds.h>0) buttons.push_back(i);
+            if ((row.role==Role::Button || row.role==Role::TextField) && row.bounds.w>0 && row.bounds.h>0)
+                targets.push_back(i);
         }
     }
     void send(std::size_t i, Action a) {
@@ -215,9 +228,9 @@ struct Column::State {
         auto n = view.rows.size();
         for (std::size_t step=0; step<n; ++step) {
             auto i = reverse ? (focus.value_or(n)+n-1-step)%n : (focus ? *focus+1+step : step)%n;
-            if (view.rows[i].canInvoke()) { focus = i; return; }
+            if (view.rows[i].canFocus()) { setFocus(i); return; }
         }
-        focus.reset();
+        setFocus({});
     }
 };
 
@@ -249,6 +262,26 @@ Button Column::button(std::string key, std::string label, RowStyle style) {
     g.wire(route, recognize.in, Policy::Immediate);
     state->add({state->graph.qualify(key), std::move(label), style, Role::Button, false, {}, route, {},g.scope(),state->nextId++});
     return {recognize.out};
+}
+TextField Column::textField(std::string key,std::string label,std::string initial,RowStyle style) {
+    state->check(key,style);
+    int end=detail::validateText(initial);
+    auto& g=graph();
+    auto input=g.events<TextEdit>(key+"/edit");
+    auto editor=g.fold<TextEdit>(key+"/state",detail::Editor{std::move(initial),end,end},detail::reduceEdit);
+    auto text=g.map<detail::Editor,std::string>(key+"/value",[](const auto& s){return s.value;});
+    auto inserted=g.filterMap<TextEdit,std::string>(key+"/insert",[](const TextEdit& e)->std::optional<std::string>{
+        if (e.kind==EditKind::Insert) return e.text;
+        return {};
+    });
+    auto submit=g.events<Unit>(key+"/submit");
+    g.wire(input,editor.in,Policy::Immediate);
+    g.wire(input,inserted.in,Policy::Immediate);
+    g.wire(editor.value,text.in);
+    State::Row row{g.qualify(key),std::move(label),style,Role::TextField,false,{},{},{},g.scope(),state->nextId++};
+    row.field=State::Field{input,editor.value,submit};
+    state->add(std::move(row));
+    return {text.out,inserted.out,submit};
 }
 ListPorts Column::virtualList(std::string key, std::int64_t count,
         std::function<std::string(std::int64_t)> label, RowStyle style, std::size_t maxRows) {
@@ -345,13 +378,14 @@ void Column::synchronize() const {
             [&](auto& r){ return !s.graph.alive(s.owner(r.id).scope); });
     };
     auto lost = s.focus && !s.graph.alive(s.target(*s.focus).scope);
+    if (lost) s.composition={};
     std::size_t survivingBefore = 0;
     if (lost) survivingBefore = std::count_if(s.view.rows.begin(),s.view.rows.begin()+*s.focus,
         [&](auto& r){ return s.graph.alive(s.owner(r.id).scope); });
     remap(s.focus);
     remap(s.capture);
     std::erase_if(s.view.rows,[&](auto& r){ return !s.graph.alive(s.owner(r.id).scope); });
-    s.indexButtons();
+    s.indexTargets();
     if (std::erase_if(s.rows,[&](auto& row){ return !s.graph.alive(row.scope); })) {
         s.keys.clear();
         for (std::size_t i=0;i<s.rows.size();++i) s.keys.emplace(s.rows[i].key,i);
@@ -393,13 +427,43 @@ bool Column::focus(std::uint64_t id) {
     synchronize();
     auto& s = *state;
     for (std::size_t i=0;i<s.view.rows.size();++i)
-        if (s.view.rows[i].id == id && s.view.rows[i].canInvoke()) {
+        if (s.view.rows[i].id == id && s.view.rows[i].canFocus()) {
             if (graph().recording()) graph().note("focus "+std::to_string(id));
-            s.focus = i;
+            s.setFocus(i);
             s.interactionDirty = true;
             return true;
         }
     return false;
+}
+const RowSnapshot* Column::focusedField() const {
+    synchronize();
+    auto& s=*state;
+    if (!s.focus) return nullptr;
+    const auto& row=s.view.rows[*s.focus];
+    return row.editor && row.canFocus() ? &row : nullptr;
+}
+bool Column::editText(TextEdit e) {
+    using enum EditKind;
+    if (!focusedField()) return false;
+    auto& s=*state;
+    if (e.kind<Insert || e.kind>Compose || (e.kind!=Insert && e.kind!=Compose && !e.text.empty()))
+        throw std::invalid_argument("invalid edit");
+    if (e.kind!=Compose && e.kind!=Insert && !s.composition.preedit.empty()) return false;
+    if (e.kind==Insert && e.text.empty()) return false;
+    int count=detail::validateText(e.text);
+    if (graph().recording()) {
+        graph().note("text "+std::to_string(int(e.kind))+" "+std::to_string(e.start)+" "+
+                     std::to_string(e.length)+" "+std::to_string(e.extend)+" "+detail::field(e.text));
+    }
+    s.interactionDirty=true;
+    if (e.kind==Compose) {
+        int start=e.start<0 ? count : std::min(e.start,count);
+        s.composition={0,0,std::move(e.text),start,std::clamp(e.length,0,count-start)};
+    } else {
+        s.composition={};
+        graph().internalSend(s.target(*s.focus).field->input.erase(),std::move(e));
+    }
+    return true;
 }
 void Column::route(Input in) {
     synchronize();
@@ -415,9 +479,9 @@ void Column::route(Input in) {
     if (in.kind == Move && !s.interactionDirty) {
         s.x = in.x;
         s.y = in.y;
-        s.interactionDirty = std::ranges::any_of(s.buttons,[&](auto i) {
+        s.interactionDirty = std::ranges::any_of(s.targets,[&](auto i) {
             auto& row = s.view.rows[i];
-            return row.hovered != (row.canInvoke() && contains(row.bounds,s.x,s.y));
+            return row.hovered != (row.canFocus() && contains(row.bounds,s.x,s.y));
         });
         return;
     }
@@ -432,7 +496,7 @@ void Column::route(Input in) {
                 auto b = s.boxes[i-1];
                 if (!s.allowed(r) || in.x<b.x || in.x>=b.x+b.w || in.y<b.y || in.y>=b.y+b.h) continue;
                 if (r.list) s.graph.internalSend(r.list->scroll.erase(),std::int64_t(in.lines));
-                if (r.role == Role::Button) break;
+                if (r.role == Role::Button || r.field) break;
             }
         }
         break;
@@ -440,7 +504,8 @@ void Column::route(Input in) {
         s.x = in.x;
         s.y = in.y;
         if (in.kind == Down && !s.capture) {
-            s.focus = s.capture = s.hit();
+            s.setFocus(s.hit());
+            if (s.focus && s.view.rows[*s.focus].canInvoke()) s.capture=s.focus;
             if (s.capture) s.send(*s.capture, Action::Press);
         } else if (in.kind == Up && s.capture) {
             s.send(*s.capture, s.hit() == s.capture ? Action::ReleaseInside : Action::ReleaseOutside);
@@ -449,13 +514,19 @@ void Column::route(Input in) {
         break;
     case Blur:
         s.cancel();
-        s.focus.reset();
+        s.setFocus({});
         [[fallthrough]];
     case Leave: s.x = s.y = -1; break;
-    case Cancel: s.cancel(); break;
+    case Cancel: s.cancel(); s.composition={}; break;
     case Tab: if (!in.repeat) s.tab(in.shift); break;
     case Enter: case Space:
-        if (s.focus && !in.repeat) s.send(*s.focus, Action::Keyboard);
+        if (s.focus && !in.repeat) {
+            auto& r=s.target(*s.focus);
+            if (r.field) {
+                if (in.kind==Enter && s.composition.preedit.empty())
+                    s.graph.internalSend(r.field->submit.erase(),Unit{});
+            } else s.send(*s.focus, Action::Keyboard);
+        }
         break;
     }
 }
@@ -535,7 +606,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 if (previous<s.view.rows.size() && s.view.rows[previous].id==id) prior = previous;
             }
             const RowSnapshot* old = prior<s.view.rows.size() ? &s.view.rows[prior] : nullptr;
-            bool active = enabled && r.role==Role::Button && rect.w>0 && rect.h>0;
+            bool active = enabled && (r.role==Role::Button || r.field) && rect.w>0 && rect.h>0;
             bool held = active && old && s.capture==prior;
             bool selected = active && old && s.focus==prior;
             if (held) capture = next.rows.size();
@@ -555,6 +626,13 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             auto key = r.list ? r.key+"/"+std::to_string(index) : r.key;
             RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
                             r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};
+            if (r.field) {
+                const auto& editor=std::any_cast<const detail::Editor&>(s.graph.internalRead(r.field->state.erase()));
+                row.text=editor.value;
+                row.editor=selected ? s.composition : TextView{};
+                row.editor->caret=editor.caret;
+                row.editor->anchor=editor.anchor;
+            }
             if (rect.w>0 && rect.h>0) {
                 if (old && old->drawing && !s.paintDirty && sameVisual(row,*old)) {
                     row.drawing = old->drawing;
@@ -584,10 +662,11 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
         }
     }
     if (s.capture && !capture) s.cancel();
+    if (!focus) s.composition={};
     s.focus = focus;
     s.capture = capture;
     s.view = std::move(next);
-    s.indexButtons();
+    s.indexTargets();
     s.stats = stats;
     s.layoutDirty = s.paintDirty = false;
     s.backendName = std::move(backend);
@@ -626,6 +705,11 @@ std::string Column::rowsJson(bool values) const {
             << ",\"bounds\":[" << b.x << ',' << b.y << ',' << b.w << ',' << b.h << ']'
             << ",\"focus\":" << int(row.focused) << ",\"invoke\":" << int(row.canInvoke());
         if (values) out << ",\"text\":" << quote(row.text);
+        if (values && row.editor) {
+            auto& e=*row.editor;
+            out << ",\"caret\":" << e.caret << ",\"anchor\":" << e.anchor
+                << ",\"preedit\":" << quote(e.preedit) << ",\"start\":" << e.start << ",\"length\":" << e.length;
+        }
         out << '}';
     }
     out << "]}";

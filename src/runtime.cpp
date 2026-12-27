@@ -199,6 +199,11 @@ void probeInk(ct_frame* f, SDL_Rect area, int* ink) {
 }
 #endif
 
+int tessel::detail::glyphAdvance(ct_frame* f,int px,char32_t before,char32_t current) {
+    auto& font=f->fonts.try_emplace(px,f->path.c_str(),px).first->second;
+    return font.measure(before,current).advance;
+}
+
 void ct_text(ct_frame* f,ct_rect r,const char* text,int px,uint32_t rgb,int align) {
     if (!text || !visible(r)) return;
     f->protect([&] {

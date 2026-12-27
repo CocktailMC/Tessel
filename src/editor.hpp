@@ -1,0 +1,26 @@
+#pragma once
+#include <tessel/paint.hpp>
+#include <string_view>
+
+namespace tessel::detail {
+struct Editor {
+    std::string value;
+    int anchor, caret;
+    bool operator==(const Editor&) const = default;
+};
+int validateText(std::string_view);
+Editor reduceEdit(Editor, const TextEdit&);
+
+using Advance = std::function<int(int pixels, char32_t previous, char32_t current)>;
+struct FieldLayout {
+    ct_rect line;
+    std::string visible;
+    std::vector<float> stops;
+    int first, caret, anchor, begin, end;
+    float x(int offset) const;
+    int hit(float x) const;
+};
+FieldLayout layoutField(const RowSnapshot&, const Advance&);
+void paintField(Painter&, const RowSnapshot&, const Advance&);
+void paintMeasured(Painter&, const Snapshot&, const Advance&);
+}

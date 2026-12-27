@@ -22,6 +22,24 @@ struct RowStyle {
 };
 struct Button { EventOut<Unit> activate; };
 struct Number { ValueIn<std::int64_t> value; };
+enum class EditKind { Insert, Backspace, DeleteForward, Left, Right, Home, End, SelectAll, Place, Compose };
+struct TextEdit {
+    EditKind kind;
+    std::string text{};
+    int start = -1, length = 0; // Unicode scalar offsets, -1 for unspecified IME position
+    bool extend = false;
+};
+struct TextField {
+    ValueOut<std::string> value; // committed text only
+    EventOut<std::string> inserted;
+    EventOut<Unit> submit;
+};
+struct TextView {
+    int anchor = 0, caret = 0;
+    std::string preedit{};
+    int start = 0, length = 0;
+    bool operator==(const TextView&) const = default;
+};
 struct ListPorts {
     ValueIn<std::int64_t> first;
     EventOut<std::int64_t> scroll, activate; // relative lines, absolute item index
@@ -60,7 +78,7 @@ struct KeyedListPorts {
 };
 struct Painter;
 namespace detail { struct Drawing; }
-enum class Role { Text, Number, Button };
+enum class Role { Text, Number, Button, TextField };
 struct RowSnapshot {
     std::string key, name, text;
     Role role;
@@ -71,7 +89,9 @@ struct RowSnapshot {
     std::uint64_t id = 0;
     bool enabled = true;
     std::shared_ptr<const detail::Drawing> drawing{};
+    std::optional<TextView> editor{};
     bool canInvoke() const { return enabled && role == Role::Button && bounds.w > 0 && bounds.h > 0; }
+    bool canFocus() const { return canInvoke() || (enabled && role==Role::TextField && bounds.w>0 && bounds.h>0); }
 };
 using RowPaint = std::function<void(Painter&, const RowSnapshot&)>;
 using Arrange = std::function<void(int width, int height, std::span<ct_rect>)>;
@@ -116,6 +136,10 @@ public:
     void backend(std::string key, RowStyle = {});
     Number number(std::string key, std::string name = "计数", RowStyle = {64,40});
     Button button(std::string key, std::string label, RowStyle = {48,16});
+    TextField textField(std::string key, std::string label, std::string initial = {}, RowStyle = {42,16});
+    // Routed to the current keyboard focus. Composition is transient and never inserts text.
+    bool editText(TextEdit);
+    const RowSnapshot* focusedField() const;
     // One layout box, stable index-based identities, only visible labels are materialized.
     ListPorts virtualList(std::string key, std::int64_t count,
         std::function<std::string(std::int64_t)> label, RowStyle = {}, std::size_t maxRows = 0);

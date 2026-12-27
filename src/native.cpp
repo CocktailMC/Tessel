@@ -2,6 +2,7 @@
 #include <tessel/paint.hpp>
 #include "window.hpp"
 #include "access.hpp"
+#include "editor.hpp"
 #ifdef TESSEL_TESTING
 #include "native_test.hpp"
 #endif
@@ -9,6 +10,11 @@
 #include <cmath>
 
 namespace tessel {
+static detail::Advance metrics(ct_frame* raw) {
+    return [raw](int pixels,char32_t before,char32_t cp) {
+        return detail::glyphAdvance(raw,pixels,before,cp);
+    };
+}
 void paint(Frame f, const Snapshot& view) {
     struct Native final : Painter {
         Frame frame;
@@ -20,7 +26,7 @@ void paint(Frame f, const Snapshot& view) {
             frame.text(r,label,pixels,color,center ? Align::center : Align::left);
         }
     } target(f);
-    paint(target,view);
+    detail::paintMeasured(target,view,metrics(f.raw));
 }
 
 namespace {
@@ -31,7 +37,7 @@ struct Client {
     void* data = nullptr;
 #endif
 };
-bool dispatch(Column& c, const SDL_Event& e) {
+bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
     using enum InputKind;
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: c.route({Move,e.motion.x,e.motion.y}); break;
@@ -46,10 +52,29 @@ bool dispatch(Column& c, const SDL_Event& e) {
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         c.route({e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? Down : Up,e.button.x,e.button.y});
+        if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (auto row=c.focusedField()) {
+                auto hit=detail::layoutField(*row,metrics(raw)).hit(e.button.x);
+                c.editText({EditKind::Place,{},hit,0,bool(SDL_GetModState()&SDL_KMOD_SHIFT)});
+            }
+        }
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: c.route({Leave}); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
     case SDL_EVENT_WINDOW_MINIMIZED: c.route({Blur}); break;
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING: {
+        if (!c.focusedField()) return false;
+        TextEdit edit{EditKind::Insert};
+        if (e.type==SDL_EVENT_TEXT_EDITING)
+            edit={EditKind::Compose,e.edit.text ? e.edit.text : "",e.edit.start,e.edit.length};
+        else if (e.text.text) edit.text=e.text.text;
+        // A platform may send control characters. Reject the whole edit without
+        // letting malformed input terminate the native loop.
+        try { detail::validateText(edit.text); }
+        catch (const std::invalid_argument&) { return false; }
+        return c.editText(std::move(edit));
+    }
     case SDL_EVENT_KEY_DOWN: {
         Input key{Cancel};
         key.shift = (e.key.mod & SDL_KMOD_SHIFT) != 0;
@@ -58,7 +83,17 @@ bool dispatch(Column& c, const SDL_Event& e) {
         case SDLK_TAB: key.kind = Tab; break;
         case SDLK_RETURN: case SDLK_KP_ENTER: key.kind = Enter; break;
         case SDLK_SPACE: key.kind = Space; break;
-        case SDLK_ESCAPE: break;
+        case SDLK_ESCAPE:
+            if (c.focusedField()) SDL_ClearComposition(window);
+            break;
+        case SDLK_BACKSPACE: return c.editText({EditKind::Backspace});
+        case SDLK_DELETE: return c.editText({EditKind::DeleteForward});
+        case SDLK_LEFT: return c.editText({EditKind::Left,{},-1,0,key.shift});
+        case SDLK_RIGHT: return c.editText({EditKind::Right,{},-1,0,key.shift});
+        case SDLK_HOME: return c.editText({EditKind::Home,{},-1,0,key.shift});
+        case SDLK_END: return c.editText({EditKind::End,{},-1,0,key.shift});
+        case SDLK_A:
+            return (e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) && c.editText({EditKind::SelectAll});
         default: return false;
         }
         c.route(key);
@@ -79,6 +114,22 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
     auto bridge = detail::accessibility(c,win,SDL_GetWindowTitle(win));
     bool redraw = true;
     bool captured = false;
+    struct TextSession {
+        SDL_Window* window;
+        std::uint64_t owner=0;
+        ~TextSession() { if (owner) SDL_StopTextInput(window); }
+        void sync(const RowSnapshot* row) {
+            auto next=row ? row->id : 0;
+            if (next==owner) return;
+            if (owner) {
+                SDL_ClearComposition(window);
+                SDL_StopTextInput(window);
+                owner=0;
+            }
+            if (next && !SDL_StartTextInput(window)) throw std::runtime_error(SDL_GetError());
+            owner=next;
+        }
+    } session{win};
     // Logical capture always routes releases to the original target. SDL also
     // auto-captures drags on supported platforms, including outside the window.
     auto syncCapture = [&] {
@@ -93,6 +144,14 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             if (!SDL_GetWindowSize(win,&w,&h)) throw std::runtime_error(SDL_GetError());
             const auto& view = c.update(w,h,ct_backend(raw));
             syncCapture();
+            auto field=c.focusedField();
+            session.sync(field);
+            if (field) {
+                auto box=field->bounds;
+                auto layout=detail::layoutField(*field,metrics(raw));
+                SDL_Rect area{int(box.x),int(box.y),int(box.w),int(box.h)};
+                SDL_SetTextInputArea(win,&area,int(layout.x(layout.caret)-box.x));
+            }
             detail::beginFrame(raw,w,h);
             paint(f,view);
 #ifdef TESSEL_TESTING
@@ -118,8 +177,9 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
                 if (c.pending()) c.update(f.width(),f.height(),ct_backend(raw));
                 return;
             }
-            if (dispatch(c,e)) {
+            if (dispatch(c,e,win,raw)) {
                 syncCapture();
+                session.sync(c.focusedField());
                 redraw = true;
             }
             if (i == 255 || !SDL_PollEvent(&e)) break;

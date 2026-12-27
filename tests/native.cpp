@@ -25,6 +25,76 @@ struct Test {
     int step = 0, ink = 0;
     std::uint64_t frame = 0;
 };
+struct TextTest {
+    Graph g;
+    Column ui{g,{0,0}};
+    TextField query=ui.textField("search","搜索");
+    Counter submit=g.counter("submit");
+    int step=0;
+    TextTest() {
+        g.wire(query.submit,submit.inc);
+        ui.button("done","完成");
+    }
+};
+void sendText(const char* bytes,bool composing=false) {
+    SDL_Event e{};
+    e.type=composing ? SDL_EVENT_TEXT_EDITING : SDL_EVENT_TEXT_INPUT;
+    if (composing) {
+        e.edit.text=bytes;
+        e.edit.start=2;
+        e.edit.length=1;
+    } else e.text.text=bytes;
+    require(SDL_PushEvent(&e),SDL_GetError());
+}
+bool textProbe(Frame,const Snapshot& view,void* ptr) {
+    auto& t=*static_cast<TextTest*>(ptr);
+    auto& row=view.rows.at(0);
+    auto windows=SDL_GetWindows(nullptr);
+    auto win=windows ? windows[0] : nullptr;
+    SDL_free(windows);
+    require(win,"missing input window");
+    switch (t.step) {
+    case 0:
+        require(!SDL_TextInputActive(win),"IME active without a focused field");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_TAB);
+        break;
+    case 1:
+        if (!row.focused) return false;
+        require(SDL_TextInputActive(win),"focusing the field did not start text input");
+        sendText("lan",true);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_SPACE);
+        break;
+    case 2: {
+        if (row.editor->preedit.empty()) return false;
+        require(row.text.empty() && row.editor->preedit=="lan" && t.g.read(t.submit.value)==0,"premature IME commit");
+        SDL_Rect area{};
+        int cursor=0;
+        require(SDL_GetTextInputArea(win,&area,&cursor) && area.h==42 && cursor>10,"missing IME area");
+        sendText("",true);
+        sendText("蓝色");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_BACKSPACE);
+        sendText("浅蓝");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        break;
+    }
+    case 3:
+        if (row.text.empty()) return false;
+        require(t.g.read(t.query.value)=="浅蓝色" && row.editor->caret==2 && t.g.read(t.submit.value)==1,
+                "committed UTF-8 or keyboard editing failed");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_TAB);
+        sendText("ignored");
+        break;
+    case 4:
+        if (row.focused) return false;
+        require(!SDL_TextInputActive(win) && row.text=="浅蓝色" && view.rows[1].focused,"IME focus leak");
+        ++t.step;
+        return true;
+    }
+    ++t.step;
+    return false;
+}
 struct FilterTest {
     Graph g;
     Column ui{g,{0,0}};
@@ -182,7 +252,10 @@ int main(int argc,char** argv) try {
     require(test.step==9 && g.read(count.value)==5 && g.read(selected.value)==3,"incomplete graph smoke test");
     FilterTest filter;
     detail::runProbed("List filtering",320,160,argv[1],filter.ui,filterProbe,&filter);
-    return filter.step==4 && filter.g.read(filter.selected.value)==42 ? 0 : 1;
+    require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
+    TextTest text;
+    detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
+    return text.step==5 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -1,0 +1,149 @@
+#include "editor.hpp"
+#include "utf8.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace tessel::detail {
+int validateText(std::string_view bytes) {
+    bool valid=true;
+    int count=0;
+    while (!bytes.empty()) {
+        auto cp=nextScalar(bytes,&valid);
+        if (!valid || cp<32 || (cp>=127 && cp<=159) || cp==0x2028 || cp==0x2029 ||
+            cp==0xfffe || cp==0xffff)
+            throw std::invalid_argument("expected single-line UTF-8");
+        if (count==std::numeric_limits<int>::max()) throw std::length_error("text too long");
+        ++count;
+    }
+    return count;
+}
+namespace {
+std::size_t byteAt(std::string_view bytes,int offset) {
+    auto total=bytes.size();
+    for (int i=0; i<offset && !bytes.empty(); ++i) nextScalar(bytes);
+    return total-bytes.size();
+}
+}
+Editor reduceEdit(Editor state,const TextEdit& e) {
+    using enum EditKind;
+    auto& [text,anchor,caret] = state;
+    int n=validateText(text);
+    int lo=std::min(anchor,caret), hi=std::max(anchor,caret);
+    auto move=[&](int i) {
+        caret=i;
+        if (!e.extend) anchor=i;
+    };
+    switch (e.kind) {
+    case Home: move(0); break;
+    case End: move(n); break;
+    case Place: move(std::clamp(e.start,0,n)); break;
+    case Left: move(!e.extend && lo!=hi ? lo : std::max(0,caret-1)); break;
+    case Right: move(!e.extend && lo!=hi ? hi : caret<n ? caret+1 : n); break;
+    case SelectAll: anchor=0; caret=n; break;
+    case Insert: case DeleteForward: case Backspace: {
+        if (lo==hi && e.kind==Backspace && lo>0) --lo;
+        if (lo==hi && e.kind==DeleteForward && hi<n) ++hi;
+        auto inserted=validateText(e.text);
+        if (inserted>std::numeric_limits<int>::max()-(n-(hi-lo))) throw std::length_error("text too long");
+        auto start=byteAt(text,lo);
+        text.replace(start,byteAt(text,hi)-start,e.text);
+        anchor=caret=lo+inserted;
+        break;
+    }
+    case Compose: break;
+    }
+    return state;
+}
+
+float FieldLayout::x(int offset) const {
+    return line.x+stops[std::clamp(offset-first,0,int(stops.size())-1)];
+}
+int FieldLayout::hit(float x) const {
+    for (std::size_t i=1;i<stops.size();++i)
+        if (x<line.x+(stops[i-1]+stops[i])/2) return first+int(i)-1;
+    return first+int(stops.size())-1;
+}
+FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
+    auto& edit=row.editor.value();
+    int count=validateText(row.text);
+    int composing=validateText(edit.preedit);
+    if (edit.anchor<0 || edit.anchor>count || edit.caret<0 || edit.caret>count ||
+        edit.start<0 || edit.start>composing || edit.length<0 || edit.length>composing-edit.start ||
+        composing>std::numeric_limits<int>::max()-count)
+        throw std::invalid_argument("invalid editor snapshot");
+    auto r=row.bounds;
+    float pad=std::min(10.f,r.w/2);
+    float top=std::max(0.f,(r.h-row.pixels*1.4f)/2);
+    FieldLayout out{};
+    out.line={r.x+pad,r.y+top,std::max(0.f,r.w-2*pad-2),r.h-top};
+    out.caret=edit.caret;
+    out.anchor=edit.anchor;
+    std::string display=row.text;
+    if (!edit.preedit.empty()) {
+        out.begin=std::min(edit.anchor,edit.caret);
+        auto start=byteAt(display,out.begin);
+        display.replace(start,byteAt(display,std::max(edit.anchor,edit.caret))-start,edit.preedit);
+        out.end=out.begin+composing;
+        out.caret=out.begin+edit.start;
+        out.anchor=out.caret+edit.length;
+    }
+    std::vector<std::size_t> bytes{0};
+    std::vector<char32_t> scalars;
+    std::string_view rest(display);
+    while (!rest.empty()) {
+        scalars.push_back(nextScalar(rest));
+        bytes.push_back(display.size()-rest.size());
+    }
+    auto advance=[&](char32_t before,char32_t cp) {
+        // SVG uses an estimate. Native measurements use the same font as ct_text.
+        if (measure) return float(std::max(0,measure(row.pixels,before,cp)));
+        return row.pixels*(cp<128 ? 0.6f : 1.f);
+    };
+    // Keep the caret visible. The first visible glyph has no preceding kerning pair.
+    int first=row.focused ? out.caret : 0;
+    float tail=0;
+    while (first>0) {
+        auto cp=scalars[first-1];
+        if (tail+advance(0,cp)>out.line.w) break;
+        --first;
+        if (first>0) tail+=advance(scalars[first-1],cp);
+    }
+    out.first=first;
+    out.stops.push_back(0);
+    char32_t previous=0;
+    auto end=std::size_t(first);
+    while (end<scalars.size()) {
+        float next=out.stops.back()+advance(previous,scalars[end]);
+        if (next>out.line.w) break;
+        out.stops.push_back(next);
+        previous=scalars[end++];
+    }
+    out.visible=display.substr(bytes[first],bytes[end]-bytes[first]);
+    return out;
+}
+void paintField(Painter& p,const RowSnapshot& row,const Advance& measure) {
+    auto r=row.bounds;
+    p.rounded(r,row.focused ? 0x117c70 : 0xb9cecb,8);
+    float edge=row.focused ? 2.f : 1.f;
+    if (r.w<=edge*2 || r.h<=edge*2) return;
+    p.rounded({r.x+edge,r.y+edge,r.w-edge*2,r.h-edge*2},row.enabled ? 0xffffff : 0xe8eeec,7);
+    auto layout=layoutField(row,measure);
+    auto line=layout.line;
+    if (line.w<1 || line.h<1) return;
+    float h=std::min(line.h,row.pixels*1.35f);
+    auto x=layout.x(layout.caret);
+    if (row.focused && layout.caret!=layout.anchor) {
+        auto a=layout.x(layout.anchor);
+        p.rounded({std::min(x,a),line.y,std::abs(x-a),h},0xc6e9e3,1);
+    }
+    if (row.text.empty() && row.editor->preedit.empty()) p.text(line,row.name,row.pixels,0x637a77,false);
+    else p.text(line,layout.visible,row.pixels,row.color,false);
+    if (row.focused) {
+        if (layout.end>layout.begin) {
+            auto left=layout.x(layout.begin);
+            p.rounded({left,line.y+h-2,layout.x(layout.end)-left,2},0x117c70,0);
+        }
+        p.rounded({x,line.y,2,h},0x11665f,0);
+    }
+}
+}

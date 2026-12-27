@@ -1,0 +1,64 @@
+# 单行文本输入与输入法组合
+
+C++20 的 `Column::textField` 提供可聚焦的单行输入框。把 `value` 接到筛选节点，输入法候选词只出现在当前视图，确认后才更新结果。下面的程序可直接链接 `tessel_graph`，无需窗口或字体。
+
+```cpp
+#include <tessel/column.hpp>
+
+int main() {
+    using namespace tessel;
+    Graph g;
+    Column ui(g);
+    auto query = ui.textField("query", "搜索颜色");
+    ListModel colors({{8, "红色"}, {42, "浅蓝"}, {2, "深蓝"}});
+    auto filter = g.map<std::string, ListModel>("filter", [colors](const std::string& text) {
+        return colors.filter([&](const ListItem& item) {
+            return item.label.find(text) != std::string::npos;
+        });
+    });
+    auto results = ui.keyedList("results");
+    g.wire(query.value, filter.in);
+    g.wire(filter.out, results.items);
+    g.wire(g.source<std::int64_t>("first", 0), results.first);
+
+    ui.update(320, 240);
+    ui.route({InputKind::Tab});
+    ui.editText({EditKind::Compose, "lan", 2, 1});
+    ui.update(320, 240);
+    if (!g.read(query.value).empty() || g.read(filter.out).size() != 3) return 1;
+    ui.editText({EditKind::Insert, "蓝"});
+    ui.update(320, 240);
+    return g.read(filter.out).size() == 2 ? 0 : 1;
+}
+```
+
+## 端口和时序
+
+| 端口 | 类型 | 何时产生输出 |
+|---|---|---|
+| `value` | `ValueOut<std::string>` | 本批次结束时的完整 UTF-8 文本。相同值不重复通知 |
+| `inserted` | `EventOut<std::string>` | 每次收到非空的已确认输入，载荷为插入的片段。连续两次相同输入仍是两次事件 |
+| `submit` | `EventOut<Unit>` | 聚焦时按下非重复的回车键，预编辑期间抑制提交 |
+
+输入经内部事件槽进入归约节点，最终值通过默认的 Batched 线传播。回车和文本输入可能处在同一批次，依赖最终文本的副作用应在 `effect` 里读取已提交的值。预编辑由输入路由器暂存，和指针捕获一样归当前视图管理。输入框可以获取焦点，不能通过按钮的 `invoke` 操作触发。
+
+## 路由与绘制
+
+- 先发布初始快照，再用 Tab、指针或 `ui.focus(id)` 聚焦。原生窗口在输入框获取焦点时开启 SDL 文本输入，使用当前字体的实际字形宽度计算单行可见范围、点击位置和候选窗锚点。离开输入框或切换焦点域会取消预编辑。
+- `ui.editText` 发送到当前焦点。没有聚焦输入框时返回 false。Insert 替换选区，Backspace 和 DeleteForward 向前或向后删除。Left、Right、Home、End 和 Place 支持扩选。SelectAll 对应 Ctrl+A 或 Command+A。Place 用 `start` 指定光标位置。原生鼠标按下会计算并投递 Place，无窗口测试可显式投递。
+- Compose 的 `text` 保存预编辑内容，`start` 和 `length` 指定其中的选择范围。起点为 -1 时放在末尾，范围会裁到有效位置。空预编辑、Escape、失焦和卸载均不提交候选词。普通空格由 SDL 文本输入事件插入。无窗口可用 Insert 发送空格。
+- `RowSnapshot::text` 只含已确认的内容。只读的 `editor` 包含选区锚点、光标和预编辑状态。自绘可读取这些字段。SVG 用估算字宽，原生窗口复用现有字体度量和文字排版器。
+- 元数据录制和 `inspect(false)` 隐去输入内容。显式载荷录制会保存输入、预编辑和选择位置。回放只需要同构图，不需要再次启动输入法。分享带值的快照或录制前请检查私有信息。
+
+## 范围与验证
+
+当前偏移量按 Unicode 标量计数。组合字符和由多个码点构成的表情可能分步删除。仅支持单行、从左到右的文本，拒绝无效 UTF-8、换行和控制字符。不提供密码框、剪贴板和撤销历史。平台辅助技术桥接提供输入框角色、焦点和已确认文本的名称提示，完整的文本读写接口仍待扩展。Flow v1 保持原有接口。
+
+```sh
+cmake --build build-graph -j2
+ctest --test-dir build-graph -R text_input --output-on-failure
+cmake --build build --target native_test -j2
+./build/native_test "$FONT"
+```
+
+原生测试向独立窗口发送 SDL 编辑和提交事件，检查候选区域、焦点切换与提交结果。此测试覆盖框架与 SDL 的边界，实际输入法服务和候选窗仍需在对应桌面环境验证。

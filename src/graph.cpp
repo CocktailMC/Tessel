@@ -713,6 +713,7 @@ std::string_view typeName(std::type_index t) {
     if (t==typeid(double)) return "f64";
     if (t==typeid(std::string)) return "utf8";
     if (t==typeid(ListModel)) return "list";
+    if (t==typeid(TextEdit)) return "text-edit";
     return "opaque";
 }
 std::string encode(const std::any& a) {
@@ -943,6 +944,13 @@ void Graph::play(const std::string& tape,Column* ui) {
                 e.kind=InputKind(k);
                 if (e.kind==InputKind::Scroll) require(bool(in>>e.lines));
                 ui->route(e);
+            } else if (op=="text") {
+                int k;
+                TextEdit e{};
+                require(bool(in>>k>>e.start>>e.length>>e.extend) && k>=0 && k<=int(EditKind::Compose));
+                e.kind=EditKind(k);
+                e.text=readField(in);
+                require(ui->editText(std::move(e)));
             } else if (op=="view") {
                 int width,height;
                 require(bool(in>>width>>height) && width>=0 && height>=0);

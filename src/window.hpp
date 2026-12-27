@@ -8,4 +8,5 @@ using WindowLoop = void (*)(SDL_Window*, ct_frame*, void*);
 int runWindow(const char*, int, int, const char*, ct_draw, void*, WindowLoop);
 void beginFrame(ct_frame*, int, int);
 void presentFrame(ct_frame*);
+int glyphAdvance(ct_frame*,int pixels,char32_t before,char32_t current);
 }

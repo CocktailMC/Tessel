@@ -38,6 +38,7 @@ struct Object {
         case 75: return "application";
         case 23: return "frame";
         case 43: return "push button";
+        case 79: return "entry";
         default: return "label";
         }
     }
@@ -179,12 +180,14 @@ public:
         for (auto& r : view.rows) {
             unsigned states = r.enabled ? enabled : 0;
             if (r.bounds.w>0 && r.bounds.h>0) states |= visible;
-            if (r.canInvoke()) states |= 1u<<11;
+            if (r.canFocus()) states |= 1u<<11;
+            if (r.editor) states |= (1u<<7)|(1u<<26); // editable, single-line
             if (r.focused) states |= 1u<<12;
             if (r.pressed) states |= 1u<<20;
-            auto label = r.role==Role::Number ? r.name+" "+r.text : r.name;
+            auto label = r.role==Role::Number || (r.editor && !r.text.empty()) ? r.name+" "+r.text : r.name;
             next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
-                std::move(label),r.key,r.role==Role::Button ? 43u : 29u,states,int(next.size())-2,0,r.id,r.bounds});
+                std::move(label),r.key,r.role==Role::Button ? 43u : r.editor ? 79u : 29u,
+                states,int(next.size())-2,0,r.id,r.bounds});
         }
         if (!registered) {
             objects.swap(next);

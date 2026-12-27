@@ -1,4 +1,5 @@
 #include "drawing.hpp"
+#include "editor.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -29,6 +30,7 @@ struct Drawing final : Painter {
         std::string label;
     };
     std::vector<Command> commands;
+    bool field = false;
     static void validate(ct_rect r) {
         if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.w) ||
             !std::isfinite(r.h) || r.w < 0 || r.h < 0)
@@ -48,14 +50,22 @@ struct Drawing final : Painter {
 std::shared_ptr<const Drawing> draw(const RowSnapshot& row, const RowPaint& custom) {
     auto drawing = std::make_shared<Drawing>();
     if (custom) custom(*drawing,row);
+    else if (row.editor) drawing->field=true;
     else standard(*drawing,row);
     return drawing;
 }
 }
 
 void paint(Painter& f, const Snapshot& view) {
+    detail::paintMeasured(f,view,{});
+}
+void detail::paintMeasured(Painter& f, const Snapshot& view,const Advance& measure) {
     for (const auto& row : view.rows) {
         if (row.bounds.w <= 0 || row.bounds.h <= 0) continue;
+        if (row.editor && (!row.drawing || row.drawing->field)) {
+            paintField(f,row,measure);
+            continue;
+        }
         if (!row.drawing) { standard(f,row); continue; }
         for (auto& cmd : row.drawing->commands) {
             if (cmd.pixels) f.text(cmd.bounds,cmd.label,cmd.pixels,cmd.color,cmd.centered);

@@ -18,6 +18,7 @@ struct Item {
     std::string name, key;
     UiaRect rect;
     bool button, enabled, focused;
+    bool field=false;
 };
 using Items = std::vector<Item>;
 struct Shared {
@@ -51,7 +52,7 @@ class Provider final : public IRawElementProviderSimple, public IRawElementProvi
         if (!shared->items) return UIA_E_ELEMENTNOTAVAILABLE;
         auto it = std::ranges::find(*shared->items,id,&Item::id);
         if (it == shared->items->end()) return UIA_E_ELEMENTNOTAVAILABLE;
-        if (!it->button || !it->enabled) return UIA_E_ELEMENTNOTENABLED;
+        if ((!it->button && (invoke || !it->field)) || !it->enabled) return UIA_E_ELEMENTNOTENABLED;
         try { shared->requests.emplace_back(id,invoke); }
         catch (...) { return E_OUTOFMEMORY; }
         return S_OK;
@@ -101,7 +102,8 @@ public:
         switch (property) {
         case UIA_ControlTypePropertyId:
             out->vt=VT_I4;
-            out->lVal=!id ? UIA_PaneControlTypeId : button ? UIA_ButtonControlTypeId : UIA_TextControlTypeId;
+            out->lVal=!id ? UIA_PaneControlTypeId : button ? UIA_ButtonControlTypeId :
+                      it->field ? UIA_EditControlTypeId : UIA_TextControlTypeId;
             break;
         case UIA_NamePropertyId: case UIA_AutomationIdPropertyId:
             out->vt=VT_BSTR;
@@ -109,7 +111,7 @@ public:
             if (!out->bstrVal) return E_OUTOFMEMORY;
             break;
         case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: flag(true); break;
-        case UIA_IsKeyboardFocusablePropertyId: flag(button && it->enabled); break;
+        case UIA_IsKeyboardFocusablePropertyId: flag((button || it->field) && it->enabled); break;
         case UIA_HasKeyboardFocusPropertyId: flag(it->focused); break;
         case UIA_IsEnabledPropertyId: flag(it->enabled); break;
         case UIA_IsOffscreenPropertyId: flag(it->rect.width<=0 || it->rect.height<=0); break;
@@ -220,9 +222,10 @@ public:
         items->push_back({0,title,"window",{double(p.x),double(p.y),double(r.right),double(r.bottom)},false,true,false});
         for (auto& row:view.rows) {
             auto b=row.bounds;
-            items->push_back({row.id,row.role==Role::Number ? row.name+" "+row.text : row.name,row.key,
+            auto label=row.role==Role::Number || (row.editor && !row.text.empty()) ? row.name+" "+row.text : row.name;
+            items->push_back({row.id,std::move(label),row.key,
                 {p.x+b.x*sx,p.y+b.y*sy,b.w*sx,b.h*sy},row.role==Role::Button,
-                row.enabled && b.w>0 && b.h>0,row.focused});
+                row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value()});
         }
         auto old=shared->snapshot();
         { std::lock_guard lock(shared->mutex); shared->items=items; }

@@ -1,0 +1,183 @@
+#include <tessel/paint.hpp>
+#include <iostream>
+
+using namespace tessel;
+using enum InputKind;
+using enum EditKind;
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while(false)
+template<class F> void reject(F f) {
+    try { f(); } catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("invalid text accepted");
+}
+
+struct Search {
+    Graph g;
+    Column ui{g,{0,0}};
+    TextField query=ui.textField("query","搜索");
+    Counter submits=g.counter("submits");
+    int filters=0;
+    std::vector<std::string> chunks;
+    Search() {
+        ListModel colors({{8,"红色"},{42,"浅蓝"},{2,"深蓝"}});
+        auto hits=g.map<std::string,ListModel>("hits",[this,colors](const std::string& pattern) {
+            ++filters;
+            return colors.filter([&](const auto& item){return item.label.find(pattern)!=std::string::npos;});
+        });
+        auto list=ui.keyedList("items");
+        g.wire(query.value,hits.in);
+        g.wire(hits.out,list.items);
+        g.wire(g.source<std::int64_t>("offset",0),list.first);
+        g.wire(query.submit,submits.inc);
+        auto log=g.effect<std::string>("chunks",[this](auto s){chunks.push_back(s);});
+        g.wire(query.inserted,log);
+    }
+    const Snapshot& update(int w=300) { return ui.update(w,200); }
+};
+
+void composition() {
+    Search s;
+    auto& ui=s.ui;
+    ui.record(true);
+    auto start=s.update();
+    CHECK(start.rows.size()==4 && s.filters==1);
+    CHECK(!ui.editText({Insert,"ignored"}) && !ui.invoke("query"));
+    ui.route({Tab});
+    CHECK(ui.focusedField() && ui.editText({Compose,"lan",1,99}));
+    CHECK(!ui.editText({Backspace}));
+    ui.route({Enter});
+    ui.route({Space});
+    auto preedit=s.update();
+    auto& row=preedit.rows.at(0);
+    CHECK(row.focused && row.editor && row.editor->preedit=="lan");
+    CHECK(row.editor->start==1 && row.editor->length==2 && row.text.empty());
+    CHECK(preedit.rows.size()==4 && s.filters==1 && s.chunks.empty() && s.g.read(s.submits.value)==0);
+    CHECK(svg(preedit).find(">lan</text>")!=std::string::npos);
+    CHECK(ui.inspect().find("lan")==std::string::npos);
+    CHECK(ui.editText({Compose,"蓝",-1,-1}));
+    CHECK(s.update().rows[0].editor->start==1);
+    CHECK(ui.editText({Compose,""}));
+    CHECK(ui.editText({Insert,"蓝"}));
+    ui.route({Enter});
+    ui.route({Enter,0,0,false,true});
+    auto result=s.update();
+    CHECK(result.rows.size()==3 && result.rows[1].key=="items/42");
+    CHECK(s.g.read(s.query.value)=="蓝" && s.filters==2);
+    CHECK(s.g.read(s.submits.value)==1 && s.chunks==std::vector<std::string>{"蓝"});
+    CHECK(preedit.rows[0].editor->preedit=="lan" && result.rows[0].editor->preedit.empty());
+    CHECK(ui.editText({SelectAll}));
+    CHECK(ui.editText({Insert,"浅"}));
+    CHECK(ui.editText({Insert,"蓝"}));
+    auto last=s.update();
+    CHECK(last.rows.size()==2 && s.filters==3 && s.g.read(s.query.value)=="浅蓝");
+    CHECK((s.chunks==std::vector<std::string>{"蓝","浅","蓝"}));
+    auto tape=s.g.stopRecording();
+    Search replay;
+    auto bad=tape;
+    auto pos=bad.find("3:lan");
+    CHECK(pos!=std::string::npos);
+    bad[pos+2]=char(0xff);
+    reject([&]{replay.ui.replay(bad);});
+    CHECK(replay.g.frame()==0 && replay.ui.snapshot().rows.empty());
+    replay.ui.replay(tape);
+    CHECK(replay.chunks.empty() && replay.ui.inspect(true)==ui.inspect(true));
+    CHECK(svg(replay.ui.snapshot())==svg(last));
+}
+
+void editing() {
+    Search s;
+    auto& ui=s.ui;
+    s.update();
+    ui.route({Down,20,15});
+    CHECK(ui.focusedField() && !ui.captured());
+    ui.route({Up,20,15});
+    CHECK(ui.editText({Insert,"A中🍵Z"}));
+    s.update();
+    CHECK(ui.focusedField()->editor->caret==4);
+    CHECK(ui.editText({Left}));
+    CHECK(ui.editText({Backspace}));
+    s.update();
+    CHECK(s.g.read(s.query.value)=="A中Z" && ui.focusedField()->editor->caret==2);
+    CHECK(ui.editText({Home}));
+    CHECK(ui.editText({Right,{},-1,0,true}));
+    CHECK(ui.editText({Right,{},-1,0,true}));
+    s.update();
+    CHECK(ui.focusedField()->editor->anchor==0 && ui.focusedField()->editor->caret==2);
+    CHECK(ui.editText({Compose,"新",0,1}));
+    CHECK(svg(s.update()).find(">新Z</text>")!=std::string::npos);
+    ui.route({Cancel});
+    CHECK(s.update().rows[0].text=="A中Z");
+    CHECK(ui.editText({Insert,"&"}));
+    CHECK(svg(s.update()).find("&amp;Z")!=std::string::npos);
+    CHECK(ui.editText({DeleteForward}));
+    CHECK(ui.editText({Place,{},0}));
+    CHECK(ui.editText({Insert,"🍵"}));
+    CHECK(s.update().rows[0].text=="🍵&");
+    CHECK(ui.editText({End}));
+    CHECK(ui.editText({Insert,"abcdefghijklmnopqrstuvwxyz"}));
+    auto narrow=svg(s.update(68));
+    CHECK(narrow.find("z</text>")!=std::string::npos && narrow.find("abc")==std::string::npos);
+    CHECK(ui.editText({SelectAll}) && ui.editText({Backspace}));
+    CHECK(s.update().rows[0].text.empty());
+    CHECK(ui.editText({Compose,"abc"}));
+    ui.route({Tab});
+    CHECK(!ui.focusedField() && !ui.editText({Insert,"ignored"}));
+    ui.route({Tab,0,0,true});
+    CHECK(s.update().rows[0].editor->preedit.empty());
+    CHECK(ui.editText({Compose,"abc"}));
+    ui.route({Blur});
+    CHECK(!ui.focusedField() && s.update().rows[0].editor->preedit.empty());
+}
+
+void invalidAndLifecycle() {
+    Graph g;
+    Column ui(g);
+    reject([&]{ui.textField("invalid","bad","broken\n");});
+    auto primary=ui.textField("primary","Primary","中文");
+    auto child=ui.mount("modal",[](Graph& graph,Column& view) {
+        return graph.expose(view.textField("other","Other").value);
+    });
+    auto first=ui.update(300,240).rows.at(0).id;
+    CHECK(ui.focus(first));
+    for (auto bad : {std::string("\xc0\xaf"),std::string("\xed\xa0\x80"),std::string("\xe4"),
+                     std::string("a\0b",3),std::string("a\nb"),std::string("\xf4\x90\x80\x80")}) {
+        reject([&]{ui.editText({Insert,bad});});
+        reject([&]{ui.editText({Compose,bad});});
+    }
+    CHECK(!g.pending());
+    CHECK(ui.editText({Compose,"zh"}));
+    ui.pushFocus(child.scope);
+    CHECK(!ui.focus(first) && ui.editText({Insert,"子"}));
+    ui.update(300,240);
+    CHECK(g.read(child.ports)=="子" && g.read(primary.value)=="中文");
+    CHECK(ui.editText({Compose,"next"}));
+    ui.edit([&]{g.unmount(child.scope);});
+    CHECK(ui.update(300,240).rows[0].focused && ui.focusedField()->editor->preedit.empty());
+    CHECK(ui.editText({Insert,"!"}));
+    ui.update(300,240);
+    CHECK(g.read(primary.value)=="中文!");
+    CHECK(ui.editText({Compose,"ime"}));
+    ui.update(0,240);
+    CHECK(!ui.focusedField() && ui.update(300,240).rows[0].editor->preedit.empty());
+}
+
+void privateMetadata() {
+    Search s;
+    s.ui.record();
+    s.update();
+    s.ui.route({Tab});
+    CHECK(s.ui.editText({Compose,"private"}));
+    CHECK(s.ui.editText({Insert,"private"}));
+    s.update();
+    CHECK(s.g.stopRecording().find("private")==std::string::npos);
+    CHECK(s.ui.inspect().find("private")==std::string::npos);
+}
+
+int main() try {
+    composition();
+    editing();
+    invalidAndLifecycle();
+    privateMetadata();
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}
