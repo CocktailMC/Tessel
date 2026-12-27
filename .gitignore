@@ -1,9 +1,36 @@
-/build*/
+# CMake
+/build/
+/build[0-9]*/
+/build-*/
+/cmake-build-*/
+/CMakeUserPresets.json
+
+# Rust
 /rust/target/
-/codex
 
-/agents
-/trae
+# Python
+__pycache__/
+*.py[cod]
 
+# Local tools
+/.codex/
+/.agents/
+/.trae/
+/.aws/
 
-/aws
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+/.idea/
+/.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime recordings
+*.tape
