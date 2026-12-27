@@ -122,6 +122,7 @@ class Graph {
     void project(const std::function<void()>&);
     const Any& internalRead(Slot) const;
     void internalSend(Slot, Any);
+    bool deferredAt(Slot source, Slot receiver) const;
     void enqueue(Slot, Any);
     const Any& snapshot(Slot) const;
 public:

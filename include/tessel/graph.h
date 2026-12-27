@@ -25,7 +25,9 @@ enum { CTG_OK=0, CTG_ARGUMENT=1, CTG_VERSION=2, CTG_HANDLE=3, CTG_INVALID=4,
        CTG_STATE=5, CTG_RUNTIME=6, CTG_UNAVAILABLE=7 };
 enum { CTG_IMMEDIATE=0, CTG_BATCHED=1, CTG_DEFERRED=2 };
 enum { CTG_UNIT_V1=1, CTG_I64_V1=2 };
-enum { CTG_MOVE=0, CTG_DOWN, CTG_UP, CTG_LEAVE, CTG_BLUR, CTG_TAB, CTG_ENTER, CTG_SPACE, CTG_CANCEL };
+// Down/Up are pointer buttons. Wheel input (kind 9 in recordings) uses ctg_scroll.
+enum { CTG_MOVE=0, CTG_DOWN, CTG_UP, CTG_LEAVE, CTG_BLUR, CTG_TAB, CTG_ENTER, CTG_SPACE, CTG_CANCEL,
+       CTG_ARROW_UP=10, CTG_ARROW_DOWN, CTG_PAGE_UP, CTG_PAGE_DOWN, CTG_LIST_HOME, CTG_LIST_END };
 enum { CTG_SHIFT=1, CTG_REPEAT=2 };
 typedef struct { uint64_t id; } ctg_value_in;   // i64 v1
 typedef struct { uint64_t id; } ctg_value_out;

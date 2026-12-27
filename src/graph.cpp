@@ -512,6 +512,13 @@ void Graph::discardInputs() {
 }
 bool Graph::pending() const { return !impl->external.empty() || !impl->deferred.empty() ||
     std::ranges::any_of(jobs->tasks,[](auto& t){ return t->ready.load(); }); }
+bool Graph::deferredAt(Slot source, Slot receiver) const {
+    auto from=check(source);
+    auto to=impl->slots[check(receiver)].node;
+    return std::ranges::any_of(impl->deferred,[&](const auto& message) {
+        return (message.via && impl->wires[*message.via].src==from) || impl->slots[message.slot].node==to;
+    });
+}
 std::uint64_t Graph::frame() const { return impl->frame; }
 GraphStats Graph::stats() const {
     auto& g = *impl;
@@ -939,7 +946,7 @@ void Graph::play(const std::string& tape,Column* ui) {
             require(ui!=nullptr);
             if (op=="route") {
                 int k; Input e{};
-                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::Scroll)
+                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::ListEnd)
                         && std::isfinite(e.x) && std::isfinite(e.y));
                 e.kind=InputKind(k);
                 if (e.kind==InputKind::Scroll) require(bool(in>>e.lines));

@@ -104,8 +104,8 @@ struct Search {
         ui.setPaint("title",[](Painter& p,const RowSnapshot& r) {
             auto b=r.bounds;
             p.text(b,r.name,r.pixels,r.color,false);
-            if (b.w>=340 && b.h>8)
-                p.text({b.x+b.w-183,b.y+8,183,b.h-8},"Tab 切换    Enter 选中",14,0x446e68,true);
+            if (b.w>=390 && b.h>8)
+                p.text({b.x+b.w-265,b.y+8,265,b.h-8},"↑ ↓ 移动    PgUp / PgDn 翻页    Enter 选中",14,0x446e68,true);
         });
         auto badge=[](Painter& p,const RowSnapshot& r){
             auto rect=r.bounds;
@@ -149,11 +149,20 @@ void verify() {
     ui.route({InputKind::Scroll,60,200,false,false,1});
     app.frame();
     if (ui.snapshot().rows.at(4).key!="items/3") throw std::runtime_error("filtered scroll failed");
-    ui.route({InputKind::Tab});
+    ui.route({InputKind::ArrowDown});
     ui.route({InputKind::Enter});
     app.frame();
     if (app.g.read(app.selection.value)!=3) throw std::runtime_error("wrong selected key");
-    ui.route({InputKind::Tab,0,0,true});
+    ui.route({InputKind::ListEnd});
+    if (!app.frame().rows.back().focused || ui.snapshot().rows.back().key!="items/99999")
+        throw std::runtime_error("lost end of filtered list");
+    ui.route({InputKind::PageUp});
+    if (!app.frame().rows.back().focused || ui.snapshot().rows.back().key!="items/99979")
+        throw std::runtime_error("wrong filtered page");
+    ui.route({InputKind::ListHome});
+    app.frame();
+    ui.route({InputKind::ArrowUp});
+    if (!ui.focusedField()) throw std::runtime_error("cannot return to query");
     ui.editText({EditKind::SelectAll});
     ui.editText({EditKind::Insert,"#99999"});
     auto& single=app.frame();

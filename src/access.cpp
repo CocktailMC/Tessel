@@ -31,6 +31,7 @@ struct Object {
     int index, children;
     std::uint64_t id;
     ct_rect rect;
+    std::optional<ListPosition> position{};
     bool button() const { return role == 43; }
     const char* parent() const { return role == 75 || role == 23 ? root : window; }
     const char* roleName() const {
@@ -124,7 +125,12 @@ class Atspi final : public Accessibility {
             if (method=="GetApplication") return sd_bus_reply_method_return(m,"(so)",self,root);
             if (method=="GetIndexInParent") return sd_bus_reply_method_return(m,"i",o.index);
             if (method=="GetInterfaces") return array([&](Msg* out){o.interfaces(out);});
-            if (method=="GetAttributes") return sd_bus_reply_method_return(m,"a{ss}",0);
+            if (method=="GetAttributes") {
+                if (!o.position) return sd_bus_reply_method_return(m,"a{ss}",0);
+                return sd_bus_reply_method_return(m,"a{ss}",2,
+                    "posinset",std::to_string(o.position->index+1).c_str(),
+                    "setsize",std::to_string(o.position->count).c_str());
+            }
             if (method=="GetRelationSet") return sd_bus_reply_method_return(m,"a(ua(so))",0);
             if (method=="GetChildren") return array([&](Msg* out){
                 sd_bus_message_open_container(out,'a',"(so)");
@@ -187,7 +193,7 @@ public:
             auto label = r.role==Role::Number || (r.editor && !r.text.empty()) ? r.name+" "+r.text : r.name;
             next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
                 std::move(label),r.key,r.role==Role::Button ? 43u : r.editor ? 79u : 29u,
-                states,int(next.size())-2,0,r.id,r.bounds});
+                states,int(next.size())-2,0,r.id,r.bounds,r.position});
         }
         if (!registered) {
             objects.swap(next);
@@ -200,14 +206,21 @@ public:
             }
             return;
         }
-        for (auto& old : objects) if (std::ranges::find(next,old.path,&Object::path)==next.end())
+        auto focusChange=[&](const Object& o,bool focused) {
+            sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"StateChanged","siiva{sv}",
+                               "focused",int(focused),0,"i",0,0);
+        };
+        for (auto& old : objects) if (std::ranges::find(next,old.path,&Object::path)==next.end()) {
+            if (old.states&(1u<<12)) focusChange(old,false);
             sd_bus_emit_signal(bus.ptr,window,objectEvent,"ChildrenChanged","siiva{sv}","remove",old.index,0,
                                "(so)",name.c_str(),old.path.c_str(),0);
+        }
         for (auto& o : next) {
             auto prev = std::ranges::find(objects,o.path,&Object::path);
             if (prev==objects.end()) {
                 sd_bus_emit_signal(bus.ptr,window,objectEvent,"ChildrenChanged","siiva{sv}","add",o.index,0,
                                    "(so)",name.c_str(),o.path.c_str(),0);
+                if (o.states&(1u<<12)) focusChange(o,true);
                 continue;
             }
             if (o.name != prev->name)

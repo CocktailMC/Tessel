@@ -40,6 +40,8 @@ static int lists(void) {
     CHECK(ctg_wire_value(g,position.value,rows.first,CTG_BATCHED,NULL)==CTG_OK);
     CHECK(ctg_scroll(g,30,30,1)==CTG_STATE);
     CHECK(ctg_update(g,300,300)==CTG_OK);
+    CHECK(ctg_route(g,9,0,0,0)==CTG_ARGUMENT);
+    CHECK(ctg_route(g,CTG_LIST_END+1,0,0,0)==CTG_ARGUMENT);
     ctg_bytes svg;
     CHECK(ctg_svg(g,&svg)==CTG_OK && strstr(svg.data,">first</text>") && !strstr(svg.data,">last</text>"));
     CHECK(ctg_scroll(g,NAN,30,1)==CTG_ARGUMENT);
@@ -51,6 +53,14 @@ static int lists(void) {
     CHECK(ctg_tick(g)==0 && ctg_read(g,selection.value,&result)==0 && result==2);
     CHECK(ctg_scroll(g,30,30,INT32_MIN)==0 && ctg_tick(g)==0);
     CHECK(ctg_read(g,position.value,&result)==0 && result==0);
+    CHECK(ctg_update(g,300,300)==CTG_OK);
+    CHECK(ctg_route(g,CTG_TAB,0,0,0)==CTG_OK);
+    CHECK(ctg_route(g,CTG_LIST_END,0,0,0)==CTG_OK);
+    CHECK(ctg_update(g,300,300)==CTG_OK && ctg_read(g,position.value,&result)==CTG_OK && result==1);
+    CHECK(ctg_route(g,CTG_ARROW_UP,0,0,CTG_REPEAT)==CTG_OK);
+    CHECK(ctg_route(g,CTG_SPACE,0,0,0)==CTG_OK);
+    CHECK(ctg_update(g,300,300)==CTG_OK && ctg_update(g,300,300)==CTG_OK);
+    CHECK(ctg_read(g,selection.value,&result)==CTG_OK && result==1);
     ctg_destroy(g);
     ctg_destroy(other);
     return 0;

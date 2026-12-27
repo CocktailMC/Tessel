@@ -217,6 +217,34 @@ bool probe(Frame f, const Snapshot& view, void* ptr) {
         break;
     case 8:
         if (!view.rows.at(2).focused) return false;
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_PAGEDOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN,true);
+        break;
+    case 9:
+        if (view.rows.at(2).key=="list/3") return false;
+        require(view.rows.at(3).key=="list/7" && view.rows[3].focused,"page or repeat navigation failed");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_HOME);
+        break;
+    case 10:
+        if (view.rows.at(2).key!="list/0") return false;
+        require(view.rows[2].focused,"lost list focus on Home");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_END);
+        break;
+    case 11:
+        if (view.rows.at(2).key=="list/0") return false;
+        require(view.rows.at(3).key=="list/999999" && view.rows[3].focused,"lost list focus on End");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_PAGEUP);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_UP);
+        break;
+    case 12:
+        if (view.rows.at(2).key=="list/999998") return false;
+        require(view.rows.at(2).key=="list/999996" && view.rows[2].focused,"Page Up navigation failed");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        t.frame=view.frame;
+        break;
+    case 13:
+        if (view.frame==t.frame) return false;
         ++t.step;
         return true;
     }
@@ -249,7 +277,7 @@ int main(int argc,char** argv) try {
     g.wire(list.activate,selected.in);
     Test test;
     detail::runProbed("Graph smoke",320,160,argv[1],ui,probe,&test);
-    require(test.step==9 && g.read(count.value)==5 && g.read(selected.value)==3,"incomplete graph smoke test");
+    require(test.step==14 && g.read(count.value)==5 && g.read(selected.value)==999996,"incomplete graph smoke test");
     FilterTest filter;
     detail::runProbed("List filtering",320,160,argv[1],filter.ui,filterProbe,&filter);
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");

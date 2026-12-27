@@ -67,6 +67,8 @@ def verify_list(rows):
     assert rows["chosen"].get_name() == "选中索引 -1"
     item = rows["items/rows/2"]
     assert item.get_name() == "项目 2" and item.get_role() == Atspi.Role.PUSH_BUTTON
+    attrs = item.get_attributes()
+    assert attrs["posinset"] == "3" and attrs["setsize"] == "1000000"
     assert item.grab_focus()
     wait_for(lambda: item.get_state_set().contains(Atspi.StateType.FOCUSED))
     assert item.get_n_actions() == 1 and item.do_action(0)
@@ -81,6 +83,8 @@ def verify_search(rows):
     assert query.get_state_set().contains(Atspi.StateType.SINGLE_LINE)
     assert query.get_state_set().contains(Atspi.StateType.FOCUSABLE)
     assert rows["matches"].get_name() == "匹配行数 100000"
+    attrs = rows["items/2"].get_attributes()
+    assert attrs["posinset"] == "2" and attrs["setsize"] == "100000"
     assert rows["items/2"].grab_focus()
     wait_for(lambda: rows["items/2"].get_state_set().contains(Atspi.StateType.FOCUSED))
     assert rows["items/2"].do_action(0)

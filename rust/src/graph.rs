@@ -121,6 +121,12 @@ pub enum Input {
     Enter,
     Space,
     Cancel,
+    ArrowUp = 10,
+    ArrowDown,
+    PageUp,
+    PageDown,
+    ListHome,
+    ListEnd,
 }
 #[repr(C)]
 struct Bytes {
@@ -472,10 +478,21 @@ fn typed_list_ports_and_replay() -> Result<()> {
     g.invoke("items/rows/812346")?;
     g.update(420, 180)?;
     assert_eq!(g.read(selected)?, 812346);
+    g.route(Input::Tab, 0., 0., false, false)?;
+    g.route(Input::ListEnd, 0., 0., false, false)?;
+    g.update(420, 180)?;
+    assert_eq!(g.read(offset)?, 999998);
+    g.route(Input::PageUp, 0., 0., false, false)?;
+    g.route(Input::Enter, 0., 0., false, false)?;
+    g.update(420, 180)?;
+    assert_eq!(g.read(offset)?, 999996);
+    assert_eq!(g.state()?.pending, 1);
+    g.update(420, 180)?;
+    assert_eq!(g.read(selected)?, 999997);
     let tape = g.stop()?;
     let (mut replay, _, selection) = scene()?;
     replay.replay(&tape)?;
-    assert_eq!(replay.read(selection)?, 812346);
+    assert_eq!(replay.read(selection)?, 999997);
     assert_eq!(replay.svg()?, g.svg()?);
     Ok(())
 }

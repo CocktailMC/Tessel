@@ -90,8 +90,18 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
         case SDLK_DELETE: return c.editText({EditKind::DeleteForward});
         case SDLK_LEFT: return c.editText({EditKind::Left,{},-1,0,key.shift});
         case SDLK_RIGHT: return c.editText({EditKind::Right,{},-1,0,key.shift});
-        case SDLK_HOME: return c.editText({EditKind::Home,{},-1,0,key.shift});
-        case SDLK_END: return c.editText({EditKind::End,{},-1,0,key.shift});
+        case SDLK_UP: key.kind=ArrowUp; break;
+        case SDLK_DOWN: key.kind=ArrowDown; break;
+        case SDLK_PAGEUP: key.kind=PageUp; break;
+        case SDLK_PAGEDOWN: key.kind=PageDown; break;
+        case SDLK_HOME:
+            if (c.focusedField()) return c.editText({EditKind::Home,{},-1,0,key.shift});
+            key.kind=ListHome;
+            break;
+        case SDLK_END:
+            if (c.focusedField()) return c.editText({EditKind::End,{},-1,0,key.shift});
+            key.kind=ListEnd;
+            break;
         case SDLK_A:
             return (e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) && c.editText({EditKind::SelectAll});
         default: return false;

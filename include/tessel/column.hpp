@@ -4,7 +4,10 @@
 #include <span>
 
 namespace tessel {
-enum class InputKind { Move, Down, Up, Leave, Blur, Tab, Enter, Space, Cancel, Scroll };
+enum class InputKind {
+    Move, Down, Up, Leave, Blur, Tab, Enter, Space, Cancel, Scroll,
+    ArrowUp, ArrowDown, PageUp, PageDown, ListHome, ListEnd
+};
 struct Input {
     InputKind kind;
     float x = 0, y = 0;
@@ -79,6 +82,10 @@ struct KeyedListPorts {
 struct Painter;
 namespace detail { struct Drawing; }
 enum class Role { Text, Number, Button, TextField };
+struct ListPosition {
+    std::int64_t index, count; // zero-based display position in the current result set
+    bool operator==(const ListPosition&) const = default;
+};
 struct RowSnapshot {
     std::string key, name, text;
     Role role;
@@ -90,6 +97,7 @@ struct RowSnapshot {
     bool enabled = true;
     std::shared_ptr<const detail::Drawing> drawing{};
     std::optional<TextView> editor{};
+    std::optional<ListPosition> position{};
     bool canInvoke() const { return enabled && role == Role::Button && bounds.w > 0 && bounds.h > 0; }
     bool canFocus() const { return canInvoke() || (enabled && role==Role::TextField && bounds.w>0 && bounds.h>0); }
 };

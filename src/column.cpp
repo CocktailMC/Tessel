@@ -61,6 +61,23 @@ struct Column::State {
         EventOut<std::int64_t> scroll, activate;
         std::optional<ValueOut<ListModel>> model{};
     };
+    // A navigation command reads the published slice, even if a graph tick
+    // has already changed the model. ListModel copies share immutable storage.
+    struct Viewport {
+        std::int64_t first, count, page;
+        std::optional<ListModel> items;
+        std::int64_t key(std::int64_t index) const {
+            return items ? std::int64_t(items->at(std::size_t(index)).key) : index;
+        }
+    };
+    struct Navigation {
+        std::uint64_t owner, id;
+        std::int64_t index, first;
+    };
+    struct Entry {
+        std::uint64_t owner;
+        std::size_t confirms=0;
+    };
     struct Row {
         std::string key, name;
         RowStyle style;
@@ -80,6 +97,11 @@ struct Column::State {
     std::vector<Row> rows;
     std::map<std::string,std::size_t> keys;
     Snapshot view{};
+    std::unordered_map<std::uint64_t,Viewport> viewports;
+    std::optional<Navigation> navigation;
+    std::vector<std::uint64_t> confirmations;
+    bool edited=false;
+    std::optional<Entry> entry;
     ViewStats stats{};
     Arrange arrange;
     std::vector<ct_rect> boxes;
@@ -95,6 +117,17 @@ struct Column::State {
         auto items = model(list);
         auto n = items ? std::uint64_t(items->size()) : std::uint64_t(list.count);
         return list.limit ? std::min(n,std::uint64_t(list.limit)) : n;
+    }
+    Viewport viewport(const Row& row,ct_rect box) const {
+        auto& list=*row.list;
+        const auto* items=model(list);
+        auto count=items ? std::int64_t(items->size()) : list.count;
+        if (!count || box.w<=0 || box.h<=0) return {};
+        auto first=std::any_cast<std::int64_t>(graph.internalRead(list.first.erase()));
+        auto full=std::int64_t(std::floor((double(box.h)+style.gap)/(row.style.height+style.gap)));
+        auto page=std::clamp<std::int64_t>(full,1,count);
+        if (list.limit && list.limit<std::uint64_t(page)) page=std::int64_t(list.limit);
+        return {std::min(first,count-1),count,page,items ? std::optional(*items) : std::nullopt};
     }
     bool needsLayout(int w,int h) const {
         if (layoutDirty || w!=view.width || h!=view.height) return true;
@@ -144,8 +177,14 @@ struct Column::State {
     using Target = std::optional<std::size_t>;
     Target focus, capture;
     TextView composition;
+    void cancelNavigation() {
+        navigation.reset();
+        confirmations.clear();
+        entry.reset();
+    }
     void setFocus(Target next) {
-        if (focus!=next) composition={};
+        cancelNavigation();
+        if (focus!=next) { composition={}; edited=false; }
         focus=next;
     }
     struct Domain { Scope scope; std::optional<std::uint64_t> restore; };
@@ -231,6 +270,75 @@ struct Column::State {
             if (view.rows[i].canFocus()) { setFocus(i); return; }
         }
         setFocus({});
+    }
+    void navigate(InputKind kind) {
+        using enum InputKind;
+        if (!focus || !composition.preedit.empty()) return;
+        auto& row=target(*focus);
+        if (row.field && kind==ArrowDown) {
+            if (edited) {
+                // Text and Down may share a batch. Resolve the first result
+                // against the new filter, including an old empty viewport.
+                for (auto i=keys.at(row.key)+1; i<rows.size(); ++i) {
+                    auto& next=rows[i];
+                    if (!allowed(next) || (next.role!=Role::Button && !next.field)) continue;
+                    if (next.list && !entry) entry=Entry{next.id};
+                    return;
+                }
+                return;
+            }
+            // Only step from a text field into its immediately following
+            // focusable list. Do not skip intervening buttons or focus domains.
+            for (auto i=*focus+1;i<view.rows.size();++i) {
+                if (!view.rows[i].canFocus()) continue;
+                if (target(i).list) setFocus(i);
+                return;
+            }
+        }
+        if (!row.list) return;
+        auto& v=viewports.at(row.id);
+        auto current=view.rows[*focus].position->index;
+        auto begin=*focus-std::size_t(current-v.first);
+        auto index=navigation ? navigation->index : current;
+        auto first=navigation ? navigation->first : v.first;
+        auto next=first;
+        auto last=v.count-1;
+        if (kind==ArrowUp && !navigation && index==0) {
+            for (auto i=begin;i>0;--i) {
+                if (!view.rows[i-1].canFocus()) continue;
+                if (target(i-1).field) setFocus(i-1);
+                break;
+            }
+            return;
+        }
+        auto step=[&](std::int64_t amount) {
+            index+=std::clamp(amount,-index,last-index);
+        };
+        switch (kind) {
+        case ListHome: index=next=0; break;
+        case ListEnd: index=last; next=v.count-v.page; break;
+        case PageUp: step(-v.page); next=std::max<std::int64_t>(0,first-v.page); break;
+        case PageDown:
+            step(v.page);
+            next=first+std::clamp<std::int64_t>(v.count-v.page-first,0,v.page);
+            break;
+        case ArrowUp: step(-1); break;
+        case ArrowDown: step(1); break;
+        default: return;
+        }
+        // The graph remains the sole owner of the first visible position.
+        // Accumulate repeated keys against the pending destination in this batch.
+        next=std::clamp(next,index-(v.page-1),index);
+        if (next!=first) graph.internalSend(row.list->scroll.erase(),next-first);
+        auto id=row.id+std::uint64_t(v.key(index));
+        if (index>=v.first && std::uint64_t(index-v.first)<view.rows.size()-begin) {
+            auto i=begin+std::size_t(index-v.first);
+            if (view.rows[i].id==id) {
+                focus=i;
+                if (next==v.first) { navigation.reset(); return; }
+            }
+        }
+        navigation=Navigation{row.id,id,index,next};
     }
 };
 
@@ -368,6 +476,7 @@ void Column::synchronize() const {
     if (s.graph.editing()) throw std::logic_error("input during graph edit");
     if (s.revision == s.graph.revision()) return;
     s.revision = s.graph.revision();
+    s.cancelNavigation();
     s.interactionDirty = true;
     s.layoutDirty = true;
     // Retain surviving targets by identity, even when earlier siblings are removed.
@@ -386,7 +495,11 @@ void Column::synchronize() const {
     remap(s.capture);
     std::erase_if(s.view.rows,[&](auto& r){ return !s.graph.alive(s.owner(r.id).scope); });
     s.indexTargets();
-    if (std::erase_if(s.rows,[&](auto& row){ return !s.graph.alive(row.scope); })) {
+    if (std::erase_if(s.rows,[&](auto& row){
+        if (s.graph.alive(row.scope)) return false;
+        if (row.list) s.viewports.erase(row.id);
+        return true;
+    })) {
         s.keys.clear();
         for (std::size_t i=0;i<s.rows.size();++i) s.keys.emplace(s.rows[i].key,i);
     }
@@ -456,11 +569,13 @@ bool Column::editText(TextEdit e) {
                      std::to_string(e.length)+" "+std::to_string(e.extend)+" "+detail::field(e.text));
     }
     s.interactionDirty=true;
+    s.entry.reset();
     if (e.kind==Compose) {
         int start=e.start<0 ? count : std::min(e.start,count);
         s.composition={0,0,std::move(e.text),start,std::clamp(e.length,0,count-start)};
     } else {
         s.composition={};
+        if (e.kind==Insert || e.kind==Backspace || e.kind==DeleteForward) s.edited=true;
         graph().internalSend(s.target(*s.focus).field->input.erase(),std::move(e));
     }
     return true;
@@ -487,6 +602,9 @@ void Column::route(Input in) {
     }
     s.interactionDirty = true;
     switch (in.kind) {
+    case ArrowUp: case ArrowDown: case PageUp: case PageDown: case ListHome: case ListEnd:
+        s.navigate(in.kind);
+        break;
     case Scroll:
         // Wheel events target the list viewport (including gaps). A regular
         // button painted on top blocks the wheel from reaching a list below.
@@ -495,7 +613,10 @@ void Column::route(Input in) {
                 auto& r = s.rows[i-1];
                 auto b = s.boxes[i-1];
                 if (!s.allowed(r) || in.x<b.x || in.x>=b.x+b.w || in.y<b.y || in.y>=b.y+b.h) continue;
-                if (r.list) s.graph.internalSend(r.list->scroll.erase(),std::int64_t(in.lines));
+                if (r.list) {
+                    if (s.focus && s.target(*s.focus).id==r.id) s.cancelNavigation();
+                    s.graph.internalSend(r.list->scroll.erase(),std::int64_t(in.lines));
+                }
                 if (r.role == Role::Button || r.field) break;
             }
         }
@@ -517,14 +638,19 @@ void Column::route(Input in) {
         s.setFocus({});
         [[fallthrough]];
     case Leave: s.x = s.y = -1; break;
-    case Cancel: s.cancel(); s.composition={}; break;
+    case Cancel: s.cancel(); s.composition={}; s.cancelNavigation(); break;
     case Tab: if (!in.repeat) s.tab(in.shift); break;
     case Enter: case Space:
         if (s.focus && !in.repeat) {
             auto& r=s.target(*s.focus);
-            if (r.field) {
+            if (s.entry) {
+                ++s.entry->confirms;
+            } else if (r.field) {
                 if (in.kind==Enter && s.composition.preedit.empty())
                     s.graph.internalSend(r.field->submit.erase(),Unit{});
+            } else if (!s.confirmations.empty() || (s.navigation && s.navigation->id!=s.view.rows[*s.focus].id)) {
+                // Never invoke the old row while waiting for the next viewport.
+                s.confirmations.push_back(s.navigation ? s.navigation->id : s.view.rows[*s.focus].id);
             } else s.send(*s.focus, Action::Keyboard);
         }
         break;
@@ -579,6 +705,14 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     Snapshot next{width,height,s.graph.frame(),{}};
     next.rows.reserve(s.rows.size());
     State::Target focus, capture;
+    decltype(s.viewports) viewports;
+    bool waiting=false;
+    std::optional<std::uint64_t> entryId;
+    if (s.entry) {
+        auto& row=s.owner(s.entry->owner);
+        auto v=s.viewport(row,s.boxes[s.keys.at(row.key)]);
+        if (v.count && s.allowed(row)) entryId=row.id+std::uint64_t(v.key(v.first));
+    }
     // Owner ranges stay ordered. Only a keyed list may permute its contents.
     // Index that previous visible slice alone, leaving static lists on the merge path.
     std::size_t previous = 0;
@@ -587,8 +721,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
         const auto& r = s.rows[i];
         auto box = s.boxes[i];
         const bool enabled = s.allowed(r);
-        const auto* items = r.list ? s.model(*r.list) : nullptr;
-        if (items) {
+        auto destination=entryId;
+        if (r.list && r.list->model) {
             keyed.clear();
             while (previous<s.view.rows.size() && s.view.rows[previous].id<r.id+keyRange) {
                 auto id = s.view.rows[previous].id;
@@ -596,7 +730,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 ++previous;
             }
         }
-        auto append = [&](std::uint64_t id, ct_rect rect, std::int64_t index, const ListItem* item=nullptr) {
+        auto append = [&](std::uint64_t id, ct_rect rect, std::int64_t index, const ListItem* item=nullptr,
+                          std::optional<ListPosition> position={}) {
             auto prior = s.view.rows.size();
             if (item) {
                 auto found = keyed.find(id);
@@ -608,7 +743,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             const RowSnapshot* old = prior<s.view.rows.size() ? &s.view.rows[prior] : nullptr;
             bool active = enabled && (r.role==Role::Button || r.field) && rect.w>0 && rect.h>0;
             bool held = active && old && s.capture==prior;
-            bool selected = active && old && s.focus==prior;
+            bool selected = active && (destination ? id==*destination : old && s.focus==prior);
             if (held) capture = next.rows.size();
             if (selected) focus = next.rows.size();
             std::string name;
@@ -626,6 +761,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             auto key = r.list ? r.key+"/"+std::to_string(index) : r.key;
             RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
                             r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};
+            row.position=position;
             if (r.field) {
                 const auto& editor=std::any_cast<const detail::Editor&>(s.graph.internalRead(r.field->state.erase()));
                 row.text=editor.value;
@@ -634,7 +770,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 row.editor->anchor=editor.anchor;
             }
             if (rect.w>0 && rect.h>0) {
-                if (old && old->drawing && !s.paintDirty && sameVisual(row,*old)) {
+                if (old && old->drawing && !s.paintDirty && sameVisual(row,*old) &&
+                    (!r.custom || row.position==old->position)) {
                     row.drawing = old->drawing;
                     ++stats.reused;
                 } else {
@@ -646,19 +783,45 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             next.rows.push_back(std::move(row));
         };
         if (!r.list) { append(r.id,box,0); continue; }
-        if (box.w<=0 || box.h<=0) continue;
-        auto first = std::any_cast<std::int64_t>(s.graph.internalRead(r.list->first.erase()));
-        auto count = items ? std::int64_t(items->size()) : r.list->count;
-        if (!count) continue;
-        first = std::min(first,count-1);
+        auto range=s.viewport(r,box);
+        if (!range.count) continue;
+        const auto& viewport=viewports.emplace(r.id,std::move(range)).first->second;
+        const auto& items=viewport.items;
+        auto first=viewport.first, count=viewport.count, page=viewport.page;
         float pitch = r.style.height+s.style.gap;
-        for (std::int64_t k=0; k<count-first; ++k) {
+        auto visible=[&](std::int64_t k) {
+            return k>=0 && k<count-first && float(k)*pitch<box.h &&
+                   (!r.list->limit || std::uint64_t(k)<r.list->limit);
+        };
+        if (enabled && s.navigation && s.navigation->owner==r.id) {
+            auto& nav=*s.navigation;
+            if (nav.index<count && r.id+std::uint64_t(viewport.key(nav.index))==nav.id) {
+                if (visible(nav.index-first)) destination=nav.id;
+                else if (s.focus && s.graph.deferredAt(r.list->scroll.erase(),r.list->first.erase())) {
+                    // A previous navigation step may just have moved the viewport.
+                    // Keep the focus at its row within this intermediate page.
+                    auto old=s.view.rows[*s.focus].position->index-s.viewports.at(r.id).first;
+                    auto anchor=first+std::min({old,page-1,count-first-1});
+                    destination=r.id+std::uint64_t(viewport.key(anchor));
+                    waiting=true;
+                }
+            } else if (items) {
+                // A concurrent model replacement may have moved this key.
+                // Only the visible slice is eligible for focus or activation.
+                for (std::int64_t k=0;visible(k);++k) {
+                    if (r.id+std::uint64_t(viewport.key(first+k))==nav.id) {
+                        destination=nav.id;
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::int64_t k=0;visible(k);++k) {
             float offset = float(k)*pitch;
-            if (offset>=box.h || (r.list->limit && std::uint64_t(k)>=r.list->limit)) break;
             ct_rect rect{box.x,box.y+offset,box.w,std::min(r.style.height,box.h-offset)};
             auto item = items ? &items->at(std::size_t(first+k)) : nullptr;
             auto key = item ? std::int64_t(item->key) : first+k;
-            append(r.id+key,rect,key,item);
+            append(r.id+key,rect,key,item,ListPosition{first+k,count});
         }
     }
     if (s.capture && !capture) s.cancel();
@@ -666,12 +829,26 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     s.focus = focus;
     s.capture = capture;
     s.view = std::move(next);
+    s.viewports = std::move(viewports);
     s.indexTargets();
     s.stats = stats;
     s.layoutDirty = s.paintDirty = false;
     s.backendName = std::move(backend);
     s.initialized = true;
     s.interactionDirty = false;
+    s.edited=false;
+    if (entryId && focus && s.view.rows[*focus].id==entryId)
+        for (std::size_t i=0;i<s.entry->confirms;++i) s.send(*focus,Action::Keyboard);
+    if (!waiting || !focus) {
+        // A key press on an offscreen destination becomes actionable only
+        // after publication. Keep the order, never substitute a recycled row.
+        for (auto id:s.confirmations) {
+            auto row=std::ranges::find(s.view.rows,id,&RowSnapshot::id);
+            if (row!=s.view.rows.end() && row->canInvoke())
+                s.send(std::size_t(row-s.view.rows.begin()),Action::Keyboard);
+        }
+        s.cancelNavigation();
+    }
     return s.view;
 }
 

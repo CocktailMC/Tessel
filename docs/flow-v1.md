@@ -80,7 +80,13 @@ int main() {
 TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --target-dir build-graph/cargo --no-default-features --example flow -- --list-replay build-graph/list.tape
 ```
 
-三语言对照测试还逐帧检查滚轮越界、指针选择、焦点保持、键盘激活和语义调用。原生构建可运行 `./build/flow_cpp --list "$FONT"`。Linux 桌面会话可用 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --list "$FONT"` 验证辅助技术焦点与激活，也可替换为 C23 或 Rust 原生示例。
+三语言对照测试逐帧检查 15 帧列表记录，覆盖滚轮越界、指针选择、焦点保持、长按方向键、翻页、键盘激活和语义调用。原生构建可运行 `./build/flow_cpp --list "$FONT"`。Linux 桌面会话可用 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --list "$FONT"` 验证辅助技术焦点与激活，也可替换为 C23 或 Rust 原生示例。
+
+### 键盘路由
+
+C23 和 C++20 Flow 分别向 `ctg_route` 和 `route` 传入 `CTG_ARROW_UP`、`CTG_ARROW_DOWN`、`CTG_PAGE_UP`、`CTG_PAGE_DOWN`、`CTG_LIST_HOME`、`CTG_LIST_END`。Rust 的 `Input` 使用 `ArrowUp`、`ArrowDown`、`PageUp`、`PageDown`、`ListHome`、`ListEnd`。原来的 `CTG_DOWN`、`CTG_UP` 仍表示指针按下和释放。滚轮继续使用独立的 `ctg_scroll`。
+
+按 [C++20 列表导航规则](scale.md#跨页键盘导航)处理跨页与确认。离屏目标和回车同批到达时，首次 `update` 后检查 `ctg_get_state` 或 `state()` 的 `pending` 字段，有待处理输入时继续推进。导航事件编号占用 10 到 15，调用新编号和回放包含这些编号的记录需要配套的新版库。
 
 ## 录制与回放
 

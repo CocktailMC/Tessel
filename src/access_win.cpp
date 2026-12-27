@@ -19,6 +19,7 @@ struct Item {
     UiaRect rect;
     bool button, enabled, focused;
     bool field=false;
+    std::optional<ListPosition> position{};
 };
 using Items = std::vector<Item>;
 struct Shared {
@@ -112,6 +113,12 @@ public:
             break;
         case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: flag(true); break;
         case UIA_IsKeyboardFocusablePropertyId: flag((button || it->field) && it->enabled); break;
+        case UIA_PositionInSetPropertyId: case UIA_SizeOfSetPropertyId:
+            if (it->position) {
+                auto n=property==UIA_PositionInSetPropertyId ? it->position->index+1 : it->position->count;
+                if (n<=LONG_MAX) { out->vt=VT_I4; out->lVal=LONG(n); }
+            }
+            break;
         case UIA_HasKeyboardFocusPropertyId: flag(it->focused); break;
         case UIA_IsEnabledPropertyId: flag(it->enabled); break;
         case UIA_IsOffscreenPropertyId: flag(it->rect.width<=0 || it->rect.height<=0); break;
@@ -225,7 +232,7 @@ public:
             auto label=row.role==Role::Number || (row.editor && !row.text.empty()) ? row.name+" "+row.text : row.name;
             items->push_back({row.id,std::move(label),row.key,
                 {p.x+b.x*sx,p.y+b.y*sy,b.w*sx,b.h*sy},row.role==Role::Button,
-                row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value()});
+                row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value(),row.position});
         }
         auto old=shared->snapshot();
         { std::lock_guard lock(shared->mutex); shared->items=items; }
@@ -233,12 +240,13 @@ public:
         bool structure=old->size()!=items->size();
         for (auto& item:*items) {
             auto prev=std::ranges::find(*old,item.id,&Item::id);
-            if (prev==old->end()) { structure=true; continue; }
-            bool focus=item.focused && !prev->focused;
-            if (!focus && item.name==prev->name) continue;
+            bool added=prev==old->end();
+            if (added) structure=true;
+            bool focus=item.focused && (added || !prev->focused);
+            if (!focus && (added || item.name==prev->name)) continue;
             auto* target=new Provider(shared,item.id,item.button);
             if (focus) UiaRaiseAutomationEvent(target,UIA_AutomationFocusChangedEventId);
-            if (item.name!=prev->name) {
+            if (!added && item.name!=prev->name) {
                 VARIANT before{},after{};
                 before.vt=after.vt=VT_BSTR;
                 before.bstrVal=utf16(prev->name);

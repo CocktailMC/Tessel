@@ -55,6 +55,23 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
         g.route(CTG_TAB);
         g.route(CTG_ENTER);
         frame();
+        g.route(CTG_PAGE_DOWN);
+        frame();
+        g.route(CTG_ARROW_DOWN);
+        g.route(CTG_ARROW_DOWN,0,0,CTG_REPEAT);
+        g.route(CTG_ARROW_DOWN,0,0,CTG_REPEAT);
+        g.route(CTG_ENTER);
+        frame(); // Publish the new destination before dispatching its activation.
+        frame();
+        g.route(CTG_PAGE_UP);
+        frame();
+        g.route(CTG_LIST_HOME);
+        frame();
+        g.route(CTG_LIST_END);
+        frame();
+        g.route(CTG_ARROW_UP);
+        g.route(CTG_SPACE);
+        frame();
         g.scroll(60,110,INT32_MAX);
         frame();
         g.invoke("items/rows/999999");

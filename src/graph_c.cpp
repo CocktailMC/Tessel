@@ -219,7 +219,7 @@ ctg_status ctg_get_state(ctg_graph* g,ctg_state* out) {
 }
 ctg_status ctg_route(ctg_graph* g,uint32_t k,float x,float y,uint32_t flags) {
     return with(g,[&](auto& c){
-        if (k>CTG_CANCEL || flags>3 || !std::isfinite(x) || !std::isfinite(y))
+        if (k==uint32_t(InputKind::Scroll) || k>CTG_LIST_END || flags>3 || !std::isfinite(x) || !std::isfinite(y))
             throw Failure{CTG_ARGUMENT,"invalid input"};
         c.ui.route({InputKind(k),x,y,bool(flags&CTG_SHIFT),bool(flags&CTG_REPEAT)});
     });
