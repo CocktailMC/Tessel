@@ -1,13 +1,15 @@
 #pragma once
 #include "graph.hpp"
 #include "tessel.h"
+#include <span>
 
 namespace tessel {
-enum class InputKind { Move, Down, Up, Leave, Blur, Tab, Enter, Space, Cancel };
+enum class InputKind { Move, Down, Up, Leave, Blur, Tab, Enter, Space, Cancel, Scroll };
 struct Input {
     InputKind kind;
     float x = 0, y = 0;
     bool shift = false, repeat = false;
+    int lines = 0; // Scroll only, positive towards later items
 };
 struct ColumnStyle {
     float padding = 16, gap = 8;
@@ -20,6 +22,12 @@ struct RowStyle {
 };
 struct Button { EventOut<Unit> activate; };
 struct Number { ValueIn<std::int64_t> value; };
+struct ListPorts {
+    ValueIn<std::int64_t> first;
+    EventOut<std::int64_t> scroll, activate; // relative lines, absolute item index
+};
+struct Painter;
+namespace detail { struct Drawing; }
 enum class Role { Text, Number, Button };
 struct RowSnapshot {
     std::string key, name, text;
@@ -30,7 +38,13 @@ struct RowSnapshot {
     bool hovered, pressed, focused;
     std::uint64_t id = 0;
     bool enabled = true;
+    std::shared_ptr<const detail::Drawing> drawing{};
     bool canInvoke() const { return enabled && role == Role::Button && bounds.w > 0 && bounds.h > 0; }
+};
+using RowPaint = std::function<void(Painter&, const RowSnapshot&)>;
+using Arrange = std::function<void(int width, int height, std::span<ct_rect>)>;
+struct ViewStats {
+    std::size_t layoutPasses = 0, painted = 0, reused = 0, generated = 0;
 };
 struct Snapshot {
     int width, height;
@@ -70,6 +84,12 @@ public:
     void backend(std::string key, RowStyle = {});
     Number number(std::string key, std::string name = "计数", RowStyle = {64,40});
     Button button(std::string key, std::string label, RowStyle = {48,16});
+    // One layout box, stable index-based identities, only visible labels are materialized.
+    ListPorts virtualList(std::string key, std::int64_t count,
+        std::function<std::string(std::int64_t)> label, RowStyle = {}, std::size_t maxRows = 0);
+    void setLayout(Arrange);
+    void setPaint(const std::string& key, RowPaint);
+    ViewStats stats() const;
     void bindHeight(const std::string& key, ValueOut<float>);
     void route(Input);
     bool invoke(const std::string& key);

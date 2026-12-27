@@ -6,6 +6,7 @@
 #include "native_test.hpp"
 #endif
 #include <algorithm>
+#include <cmath>
 
 namespace tessel {
 void paint(Frame f, const Snapshot& view) {
@@ -34,6 +35,13 @@ bool dispatch(Column& c, const SDL_Event& e) {
     using enum InputKind;
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: c.route({Move,e.motion.x,e.motion.y}); break;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y : -e.wheel.y;
+        if (!std::isfinite(delta) || !delta) return false;
+        int lines = int(std::copysign(std::ceil(std::min(1024.f,std::abs(delta))),delta));
+        c.route({Scroll,e.wheel.mouse_x,e.wheel.mouse_y,false,false,lines});
+        break;
+    }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return false;

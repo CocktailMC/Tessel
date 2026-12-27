@@ -1,12 +1,20 @@
 #include <tessel/column.hpp>
 #include <algorithm>
 #include "debug_text.hpp"
+#include "drawing.hpp"
 #include <cmath>
+#include <map>
 
 namespace tessel {
 namespace {
 enum class Action { Press, ReleaseInside, ReleaseOutside, Keyboard, Invoke, Cancel };
 bool dimension(float x) { return std::isfinite(x) && x >= 0 && x < 1e7f; }
+bool sameVisual(const RowSnapshot& a, const RowSnapshot& b) {
+    auto x = a.bounds, y = b.bounds;
+    return x.x==y.x && x.y==y.y && x.w==y.w && x.h==y.h && a.text==b.text &&
+           a.name==b.name && a.pixels==b.pixels && a.color==b.color && a.enabled==b.enabled &&
+           a.hovered==b.hovered && a.pressed==b.pressed && a.focused==b.focused;
+}
 bool contains(ct_rect r, float x, float y) {
     if (x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h) return false;
     float radius = std::min({9.f, r.w/2, r.h/2});
@@ -17,6 +25,13 @@ bool contains(ct_rect r, float x, float y) {
 }
 
 struct Column::State {
+    struct List {
+        std::int64_t count;
+        std::size_t limit;
+        std::function<std::string(std::int64_t)> label;
+        ValueOut<std::int64_t> first;
+        EventOut<std::int64_t> scroll, activate;
+    };
     struct Row {
         std::string key, name;
         RowStyle style;
@@ -27,25 +42,77 @@ struct Column::State {
         std::optional<ValueOut<float>> height;
         Scope scope;
         std::uint64_t id;
+        std::optional<List> list{};
+        RowPaint custom{};
     };
     Graph& graph;
     ColumnStyle style;
     std::vector<Row> rows;
+    std::map<std::string,std::size_t> keys;
     Snapshot view{};
+    ViewStats stats{};
+    Arrange arrange;
+    std::vector<ct_rect> boxes;
+    std::vector<std::size_t> buttons;
+    std::vector<std::pair<std::size_t,float>> constraints;
+    bool layoutDirty = true, paintDirty = false, building = false;
+    bool needsLayout(int w,int h) const {
+        if (layoutDirty || w!=view.width || h!=view.height) return true;
+        if (view.frame != graph.frame())
+            for (auto [i,old] : constraints)
+                if (old!=std::any_cast<float>(graph.internalRead(rows[i].height->erase()))) return true;
+        return false;
+    }
+    void layout(int width,int height) {
+        layoutDirty = true;
+        boxes.clear();
+        constraints.clear();
+        float pad=style.padding, y=pad;
+        for (auto& row : rows) {
+            y += row.style.before;
+            float h = row.style.height;
+            if (row.height) {
+                h = std::any_cast<float>(graph.internalRead(row.height->erase()));
+                constraints.emplace_back(boxes.size(),h);
+            } else if (row.list) {
+                auto n = std::uint64_t(row.list->count);
+                if (row.list->limit) n = std::min(n,std::uint64_t(row.list->limit));
+                h = std::min(float(height),n ? (h+style.gap)*float(n)-style.gap : 0.f);
+            }
+            boxes.push_back({pad,y,std::max(0.f,width-2*pad),h});
+            y += h+style.gap;
+        }
+        if (arrange) graph.project([&]{ arrange(width,height,boxes); });
+        for (auto& b : boxes) {
+            if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.w) ||
+                !std::isfinite(b.h) || b.x<0 || b.y<0 || b.w<0 || b.h<0)
+                throw std::invalid_argument("invalid layout bounds");
+            b.w = std::clamp(width-b.x,0.f,b.w);
+            b.h = std::clamp(height-b.y,0.f,b.h);
+        }
+    }
+    // Row ids are monotonic. Lists reserve one contiguous range, even though
+    // only a slice appears in the published snapshot.
+    const Row& owner(std::uint64_t id) const {
+        return *std::prev(std::ranges::upper_bound(rows,id,{},&Row::id));
+    }
+    const Row& target(std::size_t i) const { return owner(view.rows[i].id); }
     using Target = std::optional<std::size_t>;
     Target focus, capture;
     struct Domain { Scope scope; std::optional<std::uint64_t> restore; };
     std::vector<Domain> domains;
     std::uint64_t revision = 0, nextId = 1;
-    bool allowed(std::size_t i) const {
-        return domains.empty() || graph.within(rows[i].scope,domains.back().scope);
+    bool allowed(const Row& row) const {
+        return domains.empty() || graph.within(row.scope,domains.back().scope);
     }
     void refreshDomain(std::optional<std::uint64_t> restore = {}) {
         focus.reset();
-        if (capture && !allowed(*capture)) cancel();
+        if (capture && !allowed(target(*capture))) cancel();
         for (std::size_t i=0;i<view.rows.size();++i) {
             auto& item = view.rows[i];
-            item.enabled = allowed(i);
+            bool enabled = allowed(target(i));
+            if (item.enabled!=enabled) paintDirty = true;
+            item.enabled = enabled;
             if (item.id == restore && item.canInvoke()) focus = i;
         }
         if (!focus) tab(false);
@@ -58,21 +125,51 @@ struct Column::State {
     State(Graph& g, ColumnStyle s) : graph(g), style(s) {
         if (!dimension(s.padding) || !dimension(s.gap)) throw std::invalid_argument("invalid column style");
     }
-    void check(const std::string& key, RowStyle s) const {
-        if (graph.editing() != editing || (initialized && !editing)) throw std::logic_error("column already initialized");
-        if (key.empty() || std::ranges::any_of(rows, [&](auto& r){ return r.key == graph.qualify(key) && graph.alive(r.scope); }))
+    void check(const std::string& key, RowStyle s, bool list = false) const {
+        if (building || graph.editing() != editing || (initialized && !editing)) throw std::logic_error("column already initialized");
+        if (nextId==std::numeric_limits<std::uint64_t>::max()) throw std::overflow_error("row id exhausted");
+        auto full = graph.qualify(key);
+        auto it = keys.find(full);
+        if (key.empty() || (it != keys.end() && graph.alive(rows[it->second].scope)))
             throw std::invalid_argument("empty or duplicate row key: " + key);
+        for (auto pos = full.find('/'); pos != std::string::npos; pos = full.find('/',pos+1)) {
+            it = keys.find(full.substr(0,pos));
+            if (it != keys.end() && rows[it->second].list && graph.alive(rows[it->second].scope))
+                throw std::invalid_argument("reserved list key: " + key);
+        }
+        if (list) {
+            auto prefix = full + "/";
+            for (it=keys.lower_bound(prefix); it!=keys.end() && it->first.starts_with(prefix); ++it)
+                if (graph.alive(rows[it->second].scope)) throw std::invalid_argument("list key collision");
+        }
         if (!dimension(s.height) || !dimension(s.before) || s.pixels < 1 || s.pixels > 256)
             throw std::invalid_argument("invalid row style: " + key);
     }
+    void add(Row row) {
+        keys[row.key] = rows.size();
+        rows.push_back(std::move(row));
+    }
     Target hit() const {
-        for (auto i = view.rows.size(); i > 0; --i) {
-            auto& row = view.rows[i-1];
-            if (row.canInvoke() && contains(row.bounds,x,y)) return i-1;
+        for (auto it=buttons.rbegin(); it!=buttons.rend(); ++it) {
+            auto& row = view.rows[*it];
+            if (row.canInvoke() && contains(row.bounds,x,y)) return *it;
         }
         return {};
     }
-    void send(std::size_t id, Action a) { graph.internalSend(rows[id].route->erase(), a); }
+    void indexButtons() {
+        buttons.clear();
+        for (std::size_t i=0; i<view.rows.size(); ++i) {
+            auto& row = view.rows[i];
+            if (row.role==Role::Button && row.bounds.w>0 && row.bounds.h>0) buttons.push_back(i);
+        }
+    }
+    void send(std::size_t i, Action a) {
+        auto& r = target(i);
+        if (r.list) {
+            if (a == Action::ReleaseInside || a == Action::Keyboard || a == Action::Invoke)
+                graph.internalSend(r.list->activate.erase(),std::int64_t(view.rows[i].id-r.id));
+        } else graph.internalSend(r.route->erase(), a);
+    }
     void cancel() {
         if (capture) send(*capture, Action::Cancel);
         capture.reset();
@@ -91,7 +188,7 @@ Column::Column(Graph& g, ColumnStyle style) : state(std::make_unique<State>(g,st
 Column::~Column() = default;
 void Column::text(std::string key, std::string label, RowStyle style) {
     state->check(key,style);
-    state->rows.push_back({state->graph.qualify(key), std::move(label), style, Role::Text, false, {}, {}, {},state->graph.scope(),state->nextId++});
+    state->add({state->graph.qualify(key), std::move(label), style, Role::Text, false, {}, {}, {},state->graph.scope(),state->nextId++});
 }
 void Column::backend(std::string key, RowStyle style) {
     text(std::move(key), {}, style);
@@ -100,7 +197,7 @@ void Column::backend(std::string key, RowStyle style) {
 Number Column::number(std::string key, std::string name, RowStyle style) {
     state->check(key,style);
     auto node = state->graph.map<std::int64_t,std::string>(key, [](auto n){ return std::to_string(n); });
-    state->rows.push_back({state->graph.qualify(key), std::move(name), style, Role::Number, false, node.out, {}, {},state->graph.scope(),state->nextId++});
+    state->add({state->graph.qualify(key), std::move(name), style, Role::Number, false, node.out, {}, {},state->graph.scope(),state->nextId++});
     return {node.in};
 }
 Button Column::button(std::string key, std::string label, RowStyle style) {
@@ -113,14 +210,47 @@ Button Column::button(std::string key, std::string label, RowStyle style) {
         return {};
     });
     g.wire(route, recognize.in, Policy::Immediate);
-    state->rows.push_back({state->graph.qualify(key), std::move(label), style, Role::Button, false, {}, route, {},g.scope(),state->nextId++});
+    state->add({state->graph.qualify(key), std::move(label), style, Role::Button, false, {}, route, {},g.scope(),state->nextId++});
     return {recognize.out};
 }
+ListPorts Column::virtualList(std::string key, std::int64_t count,
+        std::function<std::string(std::int64_t)> label, RowStyle style, std::size_t maxRows) {
+    auto& s = *state;
+    s.check(key,style,true);
+    if (count < 0 || !label || style.height < 1 ||
+        std::uint64_t(count) >= std::numeric_limits<std::uint64_t>::max()-s.nextId)
+        throw std::invalid_argument("invalid virtual list");
+    auto& g = s.graph;
+    auto first = g.map<std::int64_t,std::int64_t>(key+"/first",[count](auto n){
+        return std::clamp<std::int64_t>(n,0,std::max<std::int64_t>(0,count-1));
+    });
+    auto scroll = g.events<std::int64_t>(key+"/scroll");
+    auto activate = g.events<std::int64_t>(key+"/activate");
+    s.add({g.qualify(key),{},style,Role::Button,false,{},{},{},g.scope(),s.nextId,
+           State::List{count,maxRows,std::move(label),first.out,scroll,activate}});
+    s.nextId += std::max<std::int64_t>(count,1);
+    return {first.in,scroll,activate};
+}
+void Column::setLayout(Arrange layout) {
+    if (state->building || state->initialized || graph().editing() || graph().scope().generation())
+        throw std::logic_error("layout requires initial root scope");
+    state->arrange = std::move(layout);
+}
+void Column::setPaint(const std::string& key, RowPaint paint) {
+    auto& s = *state;
+    if (s.building || s.graph.editing()!=s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
+    auto it = s.keys.find(s.graph.qualify(key));
+    if (it == s.keys.end() || !s.graph.alive(s.rows[it->second].scope))
+        throw std::invalid_argument("unknown row: "+key);
+    s.rows[it->second].custom = std::move(paint);
+    s.paintDirty = true;
+}
+ViewStats Column::stats() const { return state->stats; }
 void Column::bindHeight(const std::string& key, ValueOut<float> source) {
     auto& s = *state;
-    if (s.graph.editing() != s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
+    if (s.building || s.graph.editing() != s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
     for (auto& row : s.rows) if (row.key == s.graph.qualify(key) && s.graph.alive(row.scope)) {
-        if (row.height) throw std::invalid_argument("height already bound");
+        if (row.height || row.list) throw std::invalid_argument("height already bound or fixed list pitch");
         auto h = s.graph.map<float,float>(key + "/height", [](float v) {
             if (!dimension(v)) throw std::invalid_argument("invalid row height");
             return v;
@@ -133,6 +263,7 @@ void Column::bindHeight(const std::string& key, ValueOut<float> source) {
 }
 Graph& Column::graph() const { return state->graph; }
 void Column::withRows(const std::function<void()>& build) {
+    if (state->building) throw std::logic_error("column is building");
     auto saved = std::make_unique<State>(*state);
     try { build(); }
     catch (...) { state = std::move(saved); throw; }
@@ -147,26 +278,31 @@ void Column::edit(const std::function<void()>& changes) {
 }
 void Column::synchronize() const {
     auto& s = *state;
+    if (s.building) throw std::logic_error("recursive column access during layout or drawing");
     if (s.graph.editing()) throw std::logic_error("input during graph edit");
     if (s.revision == s.graph.revision()) return;
     s.revision = s.graph.revision();
     s.interactionDirty = true;
+    s.layoutDirty = true;
     // Retain surviving targets by identity, even when earlier siblings are removed.
     auto remap = [&](State::Target& target) {
         if (!target) return;
-        if (!s.graph.alive(s.rows[*target].scope)) { target.reset(); return; }
-        *target -= std::count_if(s.rows.begin(),s.rows.begin()+*target,
-            [&](auto& r){ return !s.graph.alive(r.scope); });
+        if (!s.graph.alive(s.target(*target).scope)) { target.reset(); return; }
+        *target -= std::count_if(s.view.rows.begin(),s.view.rows.begin()+*target,
+            [&](auto& r){ return !s.graph.alive(s.owner(r.id).scope); });
     };
-    auto lost = s.focus && !s.graph.alive(s.rows[*s.focus].scope);
+    auto lost = s.focus && !s.graph.alive(s.target(*s.focus).scope);
     std::size_t survivingBefore = 0;
-    if (lost) survivingBefore = std::count_if(s.rows.begin(),s.rows.begin()+*s.focus,
-        [&](auto& r){ return s.graph.alive(r.scope); });
+    if (lost) survivingBefore = std::count_if(s.view.rows.begin(),s.view.rows.begin()+*s.focus,
+        [&](auto& r){ return s.graph.alive(s.owner(r.id).scope); });
     remap(s.focus);
     remap(s.capture);
-    std::size_t pos = 0;
-    std::erase_if(s.view.rows,[&](auto&){ return !s.graph.alive(s.rows[pos++].scope); });
-    std::erase_if(s.rows,[&](auto& row){ return !s.graph.alive(row.scope); });
+    std::erase_if(s.view.rows,[&](auto& r){ return !s.graph.alive(s.owner(r.id).scope); });
+    s.indexButtons();
+    if (std::erase_if(s.rows,[&](auto& row){ return !s.graph.alive(row.scope); })) {
+        s.keys.clear();
+        for (std::size_t i=0;i<s.rows.size();++i) s.keys.emplace(s.rows[i].key,i);
+    }
     bool popped = false;
     std::optional<std::uint64_t> restore;
     while (!s.domains.empty() && !s.graph.alive(s.domains.back().scope)) {
@@ -186,7 +322,7 @@ void Column::pushFocus(Scope owner) {
     if (!s.graph.alive(owner) || (!s.domains.empty() && !s.graph.within(owner,s.domains.back().scope)))
         throw std::invalid_argument("invalid focus domain");
     std::optional<std::uint64_t> restore;
-    if (s.focus) restore = s.rows[*s.focus].id;
+    if (s.focus) restore = s.view.rows[*s.focus].id;
     s.domains.push_back({owner,restore});
     if (graph().recording()) graph().note("push "+std::to_string(owner.generation()));
     s.refreshDomain();
@@ -216,14 +352,37 @@ void Column::route(Input in) {
     synchronize();
     auto& s = *state;
     if (!s.initialized) throw std::logic_error("route requires initial snapshot");
-    s.interactionDirty = true;
     if (graph().recording()) {
         auto line = detail::output();
         line<<"route "<<int(in.kind)<<' '<<in.x<<' '<<in.y<<' '<<in.shift<<' '<<in.repeat;
+        if (in.kind == InputKind::Scroll) line<<' '<<in.lines;
         graph().note(line.str());
     }
     using enum InputKind;
+    if (in.kind == Move && !s.interactionDirty) {
+        s.x = in.x;
+        s.y = in.y;
+        s.interactionDirty = std::ranges::any_of(s.buttons,[&](auto i) {
+            auto& row = s.view.rows[i];
+            return row.hovered != (row.canInvoke() && contains(row.bounds,s.x,s.y));
+        });
+        return;
+    }
+    s.interactionDirty = true;
     switch (in.kind) {
+    case Scroll:
+        // Wheel events target the list viewport (including gaps). A regular
+        // button painted on top blocks the wheel from reaching a list below.
+        if (in.lines && s.boxes.size()==s.rows.size() && !s.layoutDirty) {
+            for (auto i=s.rows.size(); i>0; --i) {
+                auto& r = s.rows[i-1];
+                auto b = s.boxes[i-1];
+                if (!s.allowed(r) || in.x<b.x || in.x>=b.x+b.w || in.y<b.y || in.y>=b.y+b.h) continue;
+                if (r.list) s.graph.internalSend(r.list->scroll.erase(),std::int64_t(in.lines));
+                if (r.role == Role::Button) break;
+            }
+        }
+        break;
     case Move: case Down: case Up:
         s.x = in.x;
         s.y = in.y;
@@ -281,27 +440,79 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     synchronize();
     auto& s = *state;
     // An exposure can replay the published snapshot without layout or graph reads.
-    if (s.initialized && !s.interactionDirty && s.view.width == width && s.view.height == height &&
+    if (s.initialized && !s.layoutDirty && !s.interactionDirty && s.view.width == width && s.view.height == height &&
         s.view.frame == s.graph.frame() && s.backendName == backend) return s.view;
+    struct Guard {
+        bool& busy;
+        explicit Guard(bool& b) : busy(b) { busy = true; }
+        ~Guard() { busy = false; }
+    } guard(s.building);
+    ViewStats stats{s.stats.layoutPasses};
+    if (s.needsLayout(width,height)) {
+        s.layout(width,height);
+        ++stats.layoutPasses;
+    }
     Snapshot next{width,height,s.graph.frame(),{}};
     next.rows.reserve(s.rows.size());
-    const float pad = s.style.padding;
-    const float w = std::max(0.f,width-2*pad);
-    float y = pad;
-    for (auto& r : s.rows) {
-        y += r.style.before;
-        float h = r.height ? std::any_cast<float>(s.graph.internalRead(r.height->erase())) : r.style.height;
-        ct_rect rect{pad,y,w,std::clamp(height-y,0.f,h)};
-        auto text = r.formatted ? std::any_cast<std::string>(s.graph.internalRead(r.formatted->erase())) : r.backend ? backend : r.name;
-        auto i = next.rows.size();
-        bool active = s.allowed(i) && r.role == Role::Button && rect.w > 0 && rect.h > 0;
-        if (!active && s.focus == i) s.focus.reset();
-        if (!active && s.capture == i) s.cancel();
-        next.rows.push_back({r.key, r.backend ? backend : r.name, std::move(text), r.role, rect,
-            r.style.pixels, r.style.color, active && contains(rect,s.x,s.y), s.capture == i, s.focus == i,r.id,s.allowed(i)});
-        y += h + s.style.gap;
+    State::Target focus, capture;
+    // Both snapshots are ordered by reserved row id. Merge the two visible
+    // ranges in one pass, independent of the distance scrolled.
+    std::size_t previous = 0;
+    for (std::size_t i=0;i<s.rows.size();++i) {
+        const auto& r = s.rows[i];
+        auto box = s.boxes[i];
+        const bool enabled = s.allowed(r);
+        auto append = [&](std::uint64_t id, ct_rect rect, std::int64_t index) {
+            while (previous<s.view.rows.size() && s.view.rows[previous].id<id) ++previous;
+            const RowSnapshot* old = previous<s.view.rows.size() && s.view.rows[previous].id==id
+                                   ? &s.view.rows[previous] : nullptr;
+            bool active = enabled && r.role==Role::Button && rect.w>0 && rect.h>0;
+            bool held = active && old && s.capture==previous;
+            bool selected = active && old && s.focus==previous;
+            if (held) capture = next.rows.size();
+            if (selected) focus = next.rows.size();
+            std::string name;
+            if (r.list) {
+                if (old) name = old->name;
+                else {
+                    s.graph.project([&]{ name = r.list->label(index); });
+                    ++stats.generated;
+                }
+            } else name = r.backend ? backend : r.name;
+            auto text = r.formatted ? std::any_cast<std::string>(s.graph.internalRead(r.formatted->erase())) : name;
+            auto key = r.list ? r.key+"/"+std::to_string(index) : r.key;
+            RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
+                            r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};
+            if (rect.w>0 && rect.h>0) {
+                if (old && old->drawing && !s.paintDirty && sameVisual(row,*old)) {
+                    row.drawing = old->drawing;
+                    ++stats.reused;
+                } else {
+                    if (r.custom) s.graph.project([&]{ row.drawing = detail::draw(row,r.custom); });
+                    else row.drawing = detail::draw(row,{});
+                    ++stats.painted;
+                }
+            }
+            next.rows.push_back(std::move(row));
+        };
+        if (!r.list) { append(r.id,box,0); continue; }
+        if (box.w<=0 || box.h<=0) continue;
+        auto first = std::any_cast<std::int64_t>(s.graph.internalRead(r.list->first.erase()));
+        float pitch = r.style.height+s.style.gap;
+        for (std::int64_t k=0; k<r.list->count-first; ++k) {
+            float offset = float(k)*pitch;
+            if (offset>=box.h || (r.list->limit && std::uint64_t(k)>=r.list->limit)) break;
+            ct_rect rect{box.x,box.y+offset,box.w,std::min(r.style.height,box.h-offset)};
+            append(r.id+first+k,rect,first+k);
+        }
     }
+    if (s.capture && !capture) s.cancel();
+    s.focus = focus;
+    s.capture = capture;
     s.view = std::move(next);
+    s.indexButtons();
+    s.stats = stats;
+    s.layoutDirty = s.paintDirty = false;
     s.backendName = std::move(backend);
     s.initialized = true;
     s.interactionDirty = false;

@@ -7,6 +7,7 @@
 | 层 | 实现 |
 | --- | --- |
 | 图模式 | [C++20 窗口入口](include/tessel/native.hpp) 使用[列布局与输入路由](include/tessel/column.hpp)，从已提交的图快照绘制 |
+| 大图与长列表 | [P4 规模化指南](docs/scale.md)介绍增量调度、列表虚拟化、绘制命令缓存和 C++20 布局与绘制扩展 |
 | 即时模式 | [C23](include/tessel/tessel.h)、[C++20/23](include/tessel/tessel.hpp) 与 [Rust 2024](rust/src/lib.rs)，使用同步的即时模式绘制回调 |
 | 语言边界 | [C ABI](include/tessel/tessel.h)，窗口和字体资源由库持有，回调结束后不可保存帧指针 |
 | 文字排版 | [独立排版器](src/layout.cpp) 接收字形度量函数，输出每行的码点、横坐标及行宽，可脱离窗口测试 |
@@ -14,6 +15,8 @@
 | 平台 | SDL3 创建原生窗口和 Vulkan 表面并分发事件。Linux 使用 X11 或 Wayland 加 Vulkan，Windows 默认 Direct3D 11，也可选 Vulkan |
 
 [独立 Vulkan 后端](src/vulkan.cpp) 直接调用 Vulkan API，Windows 的 Direct3D 11 路径仍由 SDL3 渲染器实现。创建指定后端失败时返回错误，不自动切换到软件绘制。SDL3_ttf 提供单字形度量、字偶间距和栅格化，Tessel 决定字形位置、分行和对齐。
+
+在 [百万行列表](examples/virtual_list.cpp) 中，事件槽传递滚动与激活操作，值槽控制首个可见索引。完成 GUI 构建后运行 `./build/virtual_list "$FONT"`。无窗口构建可运行 `./build-graph/scale_test`，检查局部重连、可见行生成、命令复用和模块资源回收。
 
 ## Vulkan 后端
 

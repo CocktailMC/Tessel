@@ -82,6 +82,24 @@ bool probe(Frame f, const Snapshot& view, void* ptr) {
     case 6:
         if (value == "4") return false;
         require(value == "42","live graph rewire failed");
+        require(view.rows.at(2).key=="list/0","bad initial list viewport");
+        {
+            SDL_Event wheel{};
+            wheel.type = SDL_EVENT_MOUSE_WHEEL;
+            wheel.wheel.y = -3;
+            wheel.wheel.mouse_x = 100;
+            wheel.wheel.mouse_y = 130;
+            require(SDL_PushEvent(&wheel),SDL_GetError());
+        }
+        break;
+    case 7:
+        if (view.rows.at(2).key=="list/0") return false;
+        require(view.rows.at(2).key=="list/3","wheel did not reach the list");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_TAB);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        break;
+    case 8:
+        if (!view.rows.at(2).focused) return false;
         ++t.step;
         return true;
     }
@@ -106,9 +124,15 @@ int main(int argc,char** argv) try {
         });
     });
     g.wire(plus.activate,swap);
+    auto list = ui.virtualList("list",1'000'000,[](std::int64_t n){ return std::to_string(n); });
+    auto offset = g.fold<std::int64_t>("offset",std::int64_t{0},std::plus<std::int64_t>{});
+    auto selected = g.fold<std::int64_t>("selected",std::int64_t{-1},[](auto, auto n){return n;});
+    g.wire(list.scroll,offset.in);
+    g.wire(offset.value,list.first);
+    g.wire(list.activate,selected.in);
     Test test;
     detail::runProbed("Graph smoke",320,160,argv[1],ui,probe,&test);
-    return test.step == 7 && g.read(count.value) == 5 ? 0 : 1;
+    return test.step == 9 && g.read(count.value) == 5 && g.read(selected.value) == 3 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

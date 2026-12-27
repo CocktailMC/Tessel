@@ -1,22 +1,66 @@
-#include <tessel/paint.hpp>
+#include "drawing.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 
 namespace tessel {
+static void standard(Painter& f, const RowSnapshot& row) {
+    auto r = row.bounds;
+    if (row.role != Role::Button) {
+        f.text(r,row.text,row.pixels,row.color,false);
+        return;
+    }
+    if (row.focused)
+        f.rounded({r.x-2,r.y-2,r.w+4,r.h+4},0x2b86c5,11);
+    f.rounded(r,row.pressed ? 0x164c48 : row.hovered ? 0x117c70 : 0x11665f,9);
+    float offset = std::max(0.f,(r.h-row.pixels*1.4f)/2);
+    f.text({r.x,r.y+offset,r.w,r.h-offset},row.text,row.pixels,0xffffff,true);
+}
+
+namespace detail {
+struct Drawing final : Painter {
+    struct Command {
+        ct_rect bounds;
+        std::uint32_t color;
+        float radius;
+        int pixels; // zero for a rounded rectangle
+        bool centered;
+        std::string label;
+    };
+    std::vector<Command> commands;
+    static void validate(ct_rect r) {
+        if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.w) ||
+            !std::isfinite(r.h) || r.w < 0 || r.h < 0)
+            throw std::invalid_argument("invalid drawing bounds");
+    }
+    void rounded(ct_rect r, std::uint32_t color, float radius) override {
+        validate(r);
+        if (!std::isfinite(radius) || radius < 0) throw std::invalid_argument("invalid radius");
+        commands.push_back({r,color,radius,0,false,{}});
+    }
+    void text(ct_rect r, const std::string& s, int px, std::uint32_t color, bool center) override {
+        validate(r);
+        if (px < 1 || px > 256) throw std::invalid_argument("invalid text size");
+        commands.push_back({r,color,0,px,center,s});
+    }
+};
+std::shared_ptr<const Drawing> draw(const RowSnapshot& row, const RowPaint& custom) {
+    auto drawing = std::make_shared<Drawing>();
+    if (custom) custom(*drawing,row);
+    else standard(*drawing,row);
+    return drawing;
+}
+}
+
 void paint(Painter& f, const Snapshot& view) {
     for (const auto& row : view.rows) {
-        auto r = row.bounds;
-        if (r.w <= 0 || r.h <= 0) continue;
-        if (row.role != Role::Button) {
-            f.text(r,row.text,row.pixels,row.color,false);
-            continue;
+        if (row.bounds.w <= 0 || row.bounds.h <= 0) continue;
+        if (!row.drawing) { standard(f,row); continue; }
+        for (auto& cmd : row.drawing->commands) {
+            if (cmd.pixels) f.text(cmd.bounds,cmd.label,cmd.pixels,cmd.color,cmd.centered);
+            else f.rounded(cmd.bounds,cmd.color,cmd.radius);
         }
-        if (row.focused)
-            f.rounded({r.x-2,r.y-2,r.w+4,r.h+4},0x2b86c5,11);
-        f.rounded(r,row.pressed ? 0x164c48 : row.hovered ? 0x117c70 : 0x11665f,9);
-        float offset = std::max(0.f,(r.h-row.pixels*1.4f)/2);
-        f.text({r.x,r.y+offset,r.w,r.h-offset},row.text,row.pixels,0xffffff,true);
     }
 }
 

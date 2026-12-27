@@ -84,6 +84,9 @@ struct Graph::Impl {
     std::vector<Endpoint> slots;
     std::vector<Wire> wires;
     std::set<Id> added;
+    std::set<Id> disconnected;
+    bool ranked = false;
+    Id planBuilds = 0, planVisits = 0, computations = 0;
     // Reuse storage by arity. Handles keep a separate identity across reuse.
     std::map<Id,std::vector<Id>> freeNodes;
     std::vector<Id> freeWires;
@@ -170,6 +173,7 @@ struct Graph::Impl {
 
         Generation origin = 0;
 
+        Id computations = 0;
         explicit Batch(Impl& graph) : g(graph) {}
         const Any& get(Id s) const {
             auto it = working.find(s);
@@ -181,19 +185,32 @@ struct Graph::Impl {
             working[s] = data;
             return true;
         }
-        Any compute(const Node& n) const {
+        Any compute(const Node& n) {
+            ++computations;
             return n.eval(get(n.first), n.out == n.first+2 ? get(n.first+1) : Any{});
         }
         void initialize() {
-            auto order = g.plan();
+            // Previous ranks remain a valid topological order if the node set
+            // is unchanged and every new combinational edge goes forward.
+            bool reuse = g.ranked;
+            for (Id w : g.added) {
+                auto& wire = g.wires[w];
+                auto& src = g.nodes[g.slots[wire.src].node];
+                auto& dst = g.nodes[g.slots[wire.dst].node];
+                if (!boundary(dst.op) && src.rank >= dst.rank) reuse = false;
+            }
+            std::map<Id,Id> affected;
+            auto enqueue = [&](Id i) { affected.emplace(g.nodes[i].rank,i); };
+            g.planVisits = 0;
             // Preserve in-flight deliveries on unchanged wires. Only new bindings
             // and downstream changes need initialization, including new delayed inputs.
-            for (Id i : order) {
+            auto visit = [&](Id i) {
+                ++g.planVisits;
                 auto& n = g.nodes[i];
                 bool changed = !g.slots[n.out].committed.has_value();
                 for (Id s=n.first; s<n.out; ++s) changed |= working.contains(s);
                 if (n.op == Op::Compute && changed) update(n.out, compute(n));
-                if (g.slots[n.out].spec.kind != Kind::Value) continue;
+                if (g.slots[n.out].spec.kind != Kind::Value) return;
                 for (Id w : g.slots[n.out].outgoing) {
                     auto& wire = g.wires[w];
                     if (!g.added.contains(w) && !working.contains(n.out)) continue;
@@ -205,13 +222,28 @@ struct Graph::Impl {
                         if (g.nodes[target].op == Op::Delay) {
                             std::erase_if(g.deferred,[&](auto& m){ return m.slot == g.nodes[target].out; });
                             samples.insert(target);
-                        }
+                        } else if (reuse && g.nodes[target].op == Op::Compute) enqueue(target);
                     }
                 }
+            };
+            if (reuse) {
+                for (Id dst : g.disconnected)
+                    if (!g.slots[dst].incoming)
+                        throw std::invalid_argument("missing input: " + g.path(dst));
+                for (Id w : g.added) enqueue(g.slots[g.wires[w].src].node);
+                while (!affected.empty()) {
+                    auto entry = affected.extract(affected.begin());
+                    visit(entry.mapped());
+                }
+            } else {
+                for (Id i : g.plan()) visit(i);
+                ++g.planBuilds;
             }
             next = g.deferred;
             finish();
+            g.ranked = true;
             g.added.clear();
+            g.disconnected.clear();
         }
         void publish(Id out, const Any& data) {
             auto& s = g.slots[out];
@@ -346,6 +378,7 @@ struct Graph::Impl {
             }
             g.deferred.swap(next);
             g.trace.swap(log);
+            g.computations = computations;
             if (g.sealed) g.external.clear();
         }
     };
@@ -359,6 +392,7 @@ Id Graph::add(std::string key, Op op, std::vector<Spec> specs, Any initial, Eval
     if (key.empty()) throw std::invalid_argument("empty or duplicate key");
     key = qualify(key);
     if (!g.keys.insert(key).second) throw std::invalid_argument("empty or duplicate key: " + key);
+    g.ranked = false;
     auto& free = g.freeNodes[specs.size()];
     Id node = free.empty() ? g.nodes.size() : free.back();
     Id first = free.empty() ? g.slots.size() : g.nodes[node].first;
@@ -416,6 +450,10 @@ void Graph::validate() {
     Impl::Guard guard(*impl);
     Impl::Batch(*impl).initialize();
     impl->sealed = true;
+}
+void Graph::project(const std::function<void()>& render) {
+    Impl::Guard guard(*impl);
+    render();
 }
 void Graph::enqueue(Slot src, Any data) {
     auto id = check(src);
@@ -475,6 +513,13 @@ void Graph::discardInputs() {
 bool Graph::pending() const { return !impl->external.empty() || !impl->deferred.empty() ||
     std::ranges::any_of(jobs->tasks,[](auto& t){ return t->ready.load(); }); }
 std::uint64_t Graph::frame() const { return impl->frame; }
+GraphStats Graph::stats() const {
+    auto& g = *impl;
+    Id liveSlots = g.slots.size();
+    for (const auto& [arity,free] : g.freeNodes) liveSlots -= arity * free.size();
+    return {g.keys.size(),liveSlots,g.wireIndex.size(),g.domains.size()-1,
+            g.external.size()+g.deferred.size(),g.planBuilds,g.planVisits,g.computations};
+}
 const std::vector<Delivery>& Graph::trace() const { return impl->trace; }
 
 Slot Graph::handle(Id s) const { return Slot(impl->slots.at(s).token,s); }
@@ -527,6 +572,7 @@ void Graph::disconnectInternal(Id i) {
     auto& w = g.wires.at(i);
     std::erase(g.slots[w.src].outgoing,i);
     g.slots[w.dst].incoming.reset();
+    g.disconnected.insert(w.dst);
     g.added.erase(i);
     g.wireIndex.erase(w.serial);
     g.freeWires.push_back(i);
@@ -548,6 +594,7 @@ void Graph::unmount(Scope sc) {
     auto& g = *impl;
     if (!sc.id || g.domains.at(sc.id).parent != g.current)
         throw std::invalid_argument("not a child scope");
+    g.ranked = false;
     std::set<Id> removed;
     for (auto& [id,d] : g.domains) if (g.within(id,sc.id)) removed.insert(id);
     for (auto& n : g.nodes) if (n.live && removed.contains(n.owner)) {
@@ -606,7 +653,8 @@ void Graph::transaction(const std::function<void()>& changes, bool preview) {
             }
             std::map<Id,Impl::Wire> ordered;
             for (auto& wire : impl->wires)
-                if (!saved->wireIndex.contains(wire.serial)) ordered.emplace(wire.serial,wire);
+                if (impl->wireIndex.contains(wire.serial) && !saved->wireIndex.contains(wire.serial))
+                    ordered.emplace(wire.serial,wire);
             for (auto& [serial,w] : ordered)
                 line << " link " << serial << ' ' << detail::field(impl->path(w.src)) << ' ' << detail::field(impl->path(w.dst)) << ' ' << int(w.policy);
             note(line.str()+" end");
@@ -731,6 +779,7 @@ std::string Graph::inspect(bool values) const {
     first=true;
     for (Id i=0;i<g.wires.size();++i) {
         auto& w=g.wires[i];
+        if (!g.wireIndex.contains(w.serial)) continue;
         if (!first) out<<',';
         first=false;
         out << "{\"id\":" << w.serial << ",\"from\":" << quote(g.path(w.src))
@@ -863,9 +912,10 @@ void Graph::play(const std::string& tape,Column* ui) {
             require(ui!=nullptr);
             if (op=="route") {
                 int k; Input e{};
-                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::Cancel)
+                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::Scroll)
                         && std::isfinite(e.x) && std::isfinite(e.y));
                 e.kind=InputKind(k);
+                if (e.kind==InputKind::Scroll) require(bool(in>>e.lines));
                 ui->route(e);
             } else if (op=="view") {
                 int width,height;

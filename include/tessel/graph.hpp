@@ -67,6 +67,12 @@ struct Delivery {
     Policy policy;
 };
 
+struct GraphStats {
+    std::size_t nodes, slots, wires, scopes, queued;
+    // Last validation/edit and last committed batch, respectively.
+    std::size_t planBuilds, planVisits, computations;
+};
+
 // Single writer. validate() initializes values and seals topology.
 // Only source outputs accept set/emit. read() observes committed snapshots.
 class Graph {
@@ -113,6 +119,7 @@ class Graph {
     void buildModule(std::string, const std::function<void(Scope)>&);
     void disconnectInternal(std::size_t);
     void requireScope(Scope) const;
+    void project(const std::function<void()>&);
     const Any& internalRead(Slot) const;
     void internalSend(Slot, Any);
     void enqueue(Slot, Any);
@@ -232,6 +239,7 @@ public:
     void discardInputs(); // drops only external input, preserving clocked feedback
     bool pending() const;
     std::uint64_t frame() const;
+    GraphStats stats() const;
     const std::vector<Delivery>& trace() const;
 
     // Explicit opt-in for payloads. Metadata-only logs cannot be replayed.
