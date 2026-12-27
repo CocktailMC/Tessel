@@ -258,3 +258,9 @@ python3 tools/inspect_graph.py build-graph/flow_cpp
 ```sh
 python3 tools/inspect_graph.py build-graph/flow_cpp --export build-graph/inspector.html
 ```
+
+## 许可证
+
+Tessel 的图运行时、原生 GUI、语言封装、工具和示例采用 [Apache License 2.0](LICENSE)（`Apache-2.0`）。署名见 [NOTICE](NOTICE)。
+
+SDL3、SDL3_ttf 等第三方依赖和应用自行提供的字体各自遵循其原有许可。
