@@ -40,6 +40,16 @@ typedef struct { ctg_event_in left,right; ctg_event_out out; } ctg_merge_ports;
 typedef struct { const char *data; size_t size; } ctg_bytes;
 typedef struct { uint64_t frame,revision; uint32_t pending,reserved; } ctg_state;
 
+// Additive list API. An index event is neither an i64 value nor a Unit event.
+typedef struct { uint64_t id; } ctg_i64_event_in;
+typedef struct { uint64_t id; } ctg_i64_event_out;
+typedef struct {
+    ctg_scope scope;
+    ctg_value_in first;
+    ctg_i64_event_out scroll,activate;
+} ctg_list_ports;
+typedef struct { ctg_i64_event_in in; ctg_value_out value; } ctg_index_ports;
+
 CTG_API uint32_t ctg_abi_version(void);
 // Error string is thread-local, valid until the next status-returning call.
 CTG_API const char *ctg_error(void);
@@ -54,9 +64,18 @@ CTG_API ctg_status ctg_merge(ctg_graph*,const char*,ctg_merge_ports*);
 CTG_API ctg_status ctg_number(ctg_graph*,const char*,const char*,ctg_value_in*);
 CTG_API ctg_status ctg_button(ctg_graph*,const char*,const char*,ctg_event_out*);
 CTG_API ctg_status ctg_panel(ctg_graph*,const char*,const char*,int64_t,ctg_panel_ports*);
+// Rows are keyed as "<key>/rows/<zero-based index>". max_rows=0 fills the viewport.
+// Indexed labels are generated lazily as prefix + decimal index. Text labels are copied.
+CTG_API ctg_status ctg_indexed_list(ctg_graph*,const char* key,const char* prefix,int64_t count,
+                                    uint32_t row_height,uint32_t max_rows,ctg_list_ports*);
+CTG_API ctg_status ctg_text_list(ctg_graph*,const char* key,const char* const* labels,size_t count,
+                                 uint32_t row_height,uint32_t max_rows,ctg_list_ports*);
+CTG_API ctg_status ctg_scroll_position(ctg_graph*,const char* key,int64_t count,ctg_index_ports*);
+CTG_API ctg_status ctg_last_index(ctg_graph*,const char* key,int64_t initial,ctg_index_ports*);
 // Wire serials are local to this graph. Output serial pointer may be NULL.
 CTG_API ctg_status ctg_wire_value(ctg_graph*,ctg_value_out,ctg_value_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_wire_event(ctg_graph*,ctg_event_out,ctg_event_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_wire_i64_event(ctg_graph*,ctg_i64_event_out,ctg_i64_event_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_validate(ctg_graph*);
 CTG_API ctg_status ctg_set(ctg_graph*,ctg_value_out,int64_t);
 CTG_API ctg_status ctg_emit(ctg_graph*,ctg_event_out);
@@ -64,6 +83,8 @@ CTG_API ctg_status ctg_read(ctg_graph*,ctg_value_out,int64_t*);
 CTG_API ctg_status ctg_tick(ctg_graph*);
 CTG_API ctg_status ctg_get_state(ctg_graph*,ctg_state*);
 CTG_API ctg_status ctg_route(ctg_graph*,uint32_t kind,float x,float y,uint32_t flags);
+// Hit-test the last published viewport. Positive lines move towards later rows.
+CTG_API ctg_status ctg_scroll(ctg_graph*,float x,float y,int32_t lines);
 CTG_API ctg_status ctg_invoke(ctg_graph*,const char* key);
 CTG_API ctg_status ctg_update(ctg_graph*,int32_t width,int32_t height);
 CTG_API ctg_status ctg_unmount(ctg_graph*,ctg_scope);

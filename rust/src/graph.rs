@@ -43,7 +43,29 @@ macro_rules! handles {
         pub struct $t { id:u64 }
     )*};
 }
-handles!(ValueIn, ValueOut, EventIn, EventOut, Scope);
+handles!(
+    ValueIn,
+    ValueOut,
+    EventIn,
+    EventOut,
+    Scope,
+    I64EventIn,
+    I64EventOut
+);
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct List {
+    pub scope: Scope,
+    pub first: ValueIn,
+    pub scroll: I64EventOut,
+    pub activate: I64EventOut,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IndexState {
+    pub input: I64EventIn,
+    pub value: ValueOut,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Panel {
@@ -122,6 +144,26 @@ unsafe extern "C" {
     fn ctg_destroy(g: Raw);
     fn ctg_error() -> *const c_char;
     fn ctg_panel(g: Raw, k: *const c_char, t: *const c_char, n: i64, out: *mut Panel) -> i32;
+    fn ctg_indexed_list(
+        g: Raw,
+        k: *const c_char,
+        prefix: *const c_char,
+        count: i64,
+        height: u32,
+        limit: u32,
+        out: *mut List,
+    ) -> i32;
+    fn ctg_text_list(
+        g: Raw,
+        k: *const c_char,
+        labels: *const *const c_char,
+        count: usize,
+        height: u32,
+        limit: u32,
+        out: *mut List,
+    ) -> i32;
+    fn ctg_scroll_position(g: Raw, k: *const c_char, count: i64, out: *mut IndexState) -> i32;
+    fn ctg_last_index(g: Raw, k: *const c_char, initial: i64, out: *mut IndexState) -> i32;
     fn ctg_button(g: Raw, k: *const c_char, t: *const c_char, out: *mut EventOut) -> i32;
     fn ctg_number(g: Raw, k: *const c_char, t: *const c_char, out: *mut ValueIn) -> i32;
     fn ctg_events(g: Raw, k: *const c_char, out: *mut EventOut) -> i32;
@@ -131,6 +173,7 @@ unsafe extern "C" {
     fn ctg_delay(g: Raw, k: *const c_char, n: i64, out: *mut Delay) -> i32;
     fn ctg_merge(g: Raw, k: *const c_char, out: *mut Merge) -> i32;
     fn ctg_wire_event(g: Raw, a: EventOut, b: EventIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_wire_i64_event(g: Raw, a: I64EventOut, b: I64EventIn, p: u32, id: *mut u64) -> i32;
     fn ctg_wire_value(g: Raw, a: ValueOut, b: ValueIn, p: u32, id: *mut u64) -> i32;
     fn ctg_get_state(g: Raw, out: *mut State) -> i32;
     fn ctg_validate(g: Raw) -> i32;
@@ -139,6 +182,7 @@ unsafe extern "C" {
     fn ctg_emit(g: Raw, h: EventOut) -> i32;
     fn ctg_tick(g: Raw) -> i32;
     fn ctg_route(g: Raw, kind: u32, x: f32, y: f32, flags: u32) -> i32;
+    fn ctg_scroll(g: Raw, x: f32, y: f32, lines: i32) -> i32;
     fn ctg_update(g: Raw, w: i32, h: i32) -> i32;
     fn ctg_invoke(g: Raw, k: *const c_char) -> i32;
     fn ctg_push_focus(g: Raw, s: Scope) -> i32;
@@ -202,6 +246,59 @@ impl Graph {
             string(title)?.as_ptr()
         )
     }
+    /// Generate prefix + index only for visible rows. A limit of zero fills the viewport.
+    pub fn indexed_list(
+        &mut self,
+        key: &str,
+        prefix: &str,
+        count: i64,
+        height: u32,
+        limit: u32,
+    ) -> Result<List> {
+        get!(
+            ctg_indexed_list,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            string(prefix)?.as_ptr(),
+            count,
+            height,
+            limit
+        )
+    }
+    /// The runtime owns a copy of each label when this call succeeds.
+    pub fn text_list(
+        &mut self,
+        key: &str,
+        labels: &[&str],
+        height: u32,
+        limit: u32,
+    ) -> Result<List> {
+        let owned = labels
+            .iter()
+            .map(|s| string(s))
+            .collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<_> = owned.iter().map(|s| s.as_ptr()).collect();
+        get!(
+            ctg_text_list,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            pointers.as_ptr(),
+            pointers.len(),
+            height,
+            limit
+        )
+    }
+    pub fn scroll_position(&mut self, key: &str, count: i64) -> Result<IndexState> {
+        get!(
+            ctg_scroll_position,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            count
+        )
+    }
+    pub fn last_index(&mut self, key: &str, initial: i64) -> Result<IndexState> {
+        get!(ctg_last_index, self.ptr(), string(key)?.as_ptr(), initial)
+    }
     pub fn number(&mut self, k: &str, title: &str) -> Result<ValueIn> {
         get!(
             ctg_number,
@@ -230,6 +327,9 @@ impl Graph {
     }
     pub fn wire_event(&mut self, a: EventOut, b: EventIn, p: Policy) -> Result<u64> {
         get!(ctg_wire_event, self.ptr(), a, b, p as u32)
+    }
+    pub fn wire_i64_event(&mut self, a: I64EventOut, b: I64EventIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_i64_event, self.ptr(), a, b, p as u32)
     }
     pub fn wire_value(&mut self, a: ValueOut, b: ValueIn, p: Policy) -> Result<u64> {
         get!(ctg_wire_value, self.ptr(), a, b, p as u32)
@@ -271,6 +371,9 @@ impl Graph {
     }
     pub fn push_focus(&mut self, s: Scope) -> Result<()> {
         check(unsafe { ctg_push_focus(self.ptr(), s) })
+    }
+    pub fn scroll(&mut self, x: f32, y: f32, lines: i32) -> Result<()> {
+        check(unsafe { ctg_scroll(self.ptr(), x, y, lines) })
     }
     pub fn pop_focus(&mut self) -> Result<()> {
         check(unsafe { ctg_pop_focus(self.ptr()) })
@@ -344,5 +447,57 @@ fn safe_handles_and_rewire() -> Result<()> {
     let mut other = Graph::new()?;
     assert!(other.events("bad\0key").is_err());
     assert_eq!(other.read(x).unwrap_err().code, 3);
+    Ok(())
+}
+
+#[test]
+fn typed_list_ports_and_replay() -> Result<()> {
+    fn scene() -> Result<(Graph, ValueOut, ValueOut)> {
+        let mut g = Graph::new()?;
+        let items = g.indexed_list("items", "项目 ", 1_000_000, 32, 2)?;
+        let offset = g.scroll_position("offset", 1_000_000)?;
+        let selected = g.last_index("selection", -1)?;
+        g.wire_i64_event(items.scroll, offset.input, Policy::Batched)?;
+        g.wire_value(offset.value, items.first, Policy::Batched)?;
+        g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
+        Ok((g, offset.value, selected.value))
+    }
+    let (mut g, offset, selected) = scene()?;
+    g.record(true)?;
+    g.update(420, 180)?;
+    g.scroll(40., 40., 812345)?;
+    g.update(420, 180)?;
+    assert_eq!(g.read(offset)?, 812345);
+    assert!(g.invoke("items/rows/0").is_err());
+    g.invoke("items/rows/812346")?;
+    g.update(420, 180)?;
+    assert_eq!(g.read(selected)?, 812346);
+    let tape = g.stop()?;
+    let (mut replay, _, selection) = scene()?;
+    replay.replay(&tape)?;
+    assert_eq!(replay.read(selection)?, 812346);
+    assert_eq!(replay.svg()?, g.svg()?);
+    Ok(())
+}
+
+#[test]
+fn copied_text_and_scope_lifetime() -> Result<()> {
+    let mut g = Graph::new()?;
+    let first = g.source("first", 0)?;
+    assert!(g.text_list("bad", &["a\0b"], 32, 0).is_err());
+    let list = {
+        let label = String::from("a & b");
+        g.text_list("menu", &[&label, "菜单"], 32, 0)?
+    };
+    g.wire_value(first, list.first, Policy::Batched)?;
+    g.update(320, 240)?;
+    assert!(g.svg()?.contains("a &amp; b"));
+    assert!(g.svg()?.contains("菜单"));
+    g.push_focus(list.scope)?;
+    g.unmount(list.scope)?;
+    g.update(320, 240)?;
+    assert!(!g.svg()?.contains("菜单"));
+    assert!(g.invoke("menu/rows/1").is_err());
+    assert!(g.push_focus(list.scope).is_err());
     Ok(())
 }

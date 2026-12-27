@@ -228,12 +228,12 @@ SDL_VIDEO_DRIVER=wayland /usr/bin/python3 tests/atspi.py ./build/panels "$FONT"
 
 ## P3 跨语言图运行时与调试工具
 
-原有的 `ct_*` 即时模式接口仍在 `tessel`。稳定的 `ctg_*` 图接口独立发布在 `tessel_flow`。三种语言共用同一个图运行时和双面板定义。详见 [ABI、录制与检查器说明](docs/flow-v1.md)。
+原有的 `ct_*` 即时模式接口仍在 `tessel`。稳定的 `ctg_*` 图接口独立发布在 `tessel_flow`。三种语言共用同一个图运行时，示例默认打开双 Counter，传入 `--list "$FONT"` 可打开[百万行虚拟列表](docs/flow-v1.md#跨语言虚拟列表)。详见 [ABI、录制与检查器说明](docs/flow-v1.md)。
 
-| 入口 | 封装 | 双 Counter |
+| 入口 | 封装 | 双 Counter 与列表 |
 |---|---|---|
 | C++20 | [flow.hpp](include/tessel/flow.hpp)，RAII，强类型槽 | [flow_cpp](examples/flow.cpp) |
-| C23 | [graph.h](include/tessel/graph.h)，四种槽句柄和错误码 | [flow_c23](examples/flow.c) |
+| C23 | [graph.h](include/tessel/graph.h)，带类型的槽句柄和错误码 | [flow_c23](examples/flow.c) |
 | Rust 2024 | [graph.rs](rust/src/graph.rs)，独占所有权和 Result | [flow](rust/examples/flow.rs) |
 
 在已配置的 GUI 构建目录中，可以分别运行以下示例。

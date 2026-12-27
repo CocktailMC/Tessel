@@ -1,6 +1,7 @@
 #pragma once
 #include "graph.h"
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -36,10 +37,25 @@ public:
     auto panel(const char* key,const char* title,int64_t initial=0) {
         return get<ctg_panel_ports>(ctg_panel,key,title,initial);
     }
+    auto indexedList(const char* key,const char* prefix,int64_t count,uint32_t height=32,uint32_t limit=0) {
+        return get<ctg_list_ports>(ctg_indexed_list,key,prefix,count,height,limit);
+    }
+    auto textList(const char* key,std::span<const char* const> labels,uint32_t height=32,uint32_t limit=0) {
+        return get<ctg_list_ports>(ctg_text_list,key,labels.data(),labels.size(),height,limit);
+    }
+    auto scrollPosition(const char* key,int64_t count) {
+        return get<ctg_index_ports>(ctg_scroll_position,key,count);
+    }
+    auto lastIndex(const char* key,int64_t initial=-1) {
+        return get<ctg_index_ports>(ctg_last_index,key,initial);
+    }
     auto button(const char* key,const char* title) { return get<ctg_event_out>(ctg_button,key,title); }
     auto number(const char* key,const char* name) { return get<ctg_value_in>(ctg_number,key,name); }
     uint64_t wire(ctg_event_out a,ctg_event_in b,Policy p=Policy::Batched) {
         return get<uint64_t>(ctg_wire_event,a,b,uint32_t(p));
+    }
+    uint64_t wire(ctg_i64_event_out a,ctg_i64_event_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_i64_event,a,b,uint32_t(p));
     }
     uint64_t wire(ctg_value_out a,ctg_value_in b,Policy p=Policy::Batched) {
         return get<uint64_t>(ctg_wire_value,a,b,uint32_t(p));
@@ -53,6 +69,7 @@ public:
     void update(int w,int h) { check(ctg_update(g.get(),w,h)); }
     void invoke(const char* key) { check(ctg_invoke(g.get(),key)); }
     void route(uint32_t kind,float x=0,float y=0,uint32_t flags=0) { check(ctg_route(g.get(),kind,x,y,flags)); }
+    void scroll(float x,float y,int32_t lines) { check(ctg_scroll(g.get(),x,y,lines)); }
     void unmount(ctg_scope s) { check(ctg_unmount(g.get(),s)); }
     void pushFocus(ctg_scope s) { check(ctg_push_focus(g.get(),s)); }
     void popFocus() { check(ctg_pop_focus(g.get())); }

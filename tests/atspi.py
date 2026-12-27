@@ -1,4 +1,4 @@
-"""Linux integration test. Run with the panels executable and a CJK font."""
+"""Run with panels FONT or a Flow example --list FONT in an AT-SPI session."""
 import subprocess
 import sys
 import time
@@ -12,7 +12,7 @@ def wait_for(query):
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"panels exited with {process.returncode}")
+            raise RuntimeError(f"{sys.argv[1]} exited with {process.returncode}")
         while GLib.MainContext.default().iteration(False):
             pass
         result = query()
@@ -33,14 +33,7 @@ def find_app():
     return None
 
 
-process = subprocess.Popen(sys.argv[1:3])
-try:
-    app = wait_for(find_app)
-    assert app.get_name() == "Tessel Panels"
-    window = app.get_child_at_index(0)
-    rows = {r.get_accessible_id(): r for r in children(window)}
-    print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
-
+def verify_panels(rows):
     def verify(a, b):
         expected = (f"计数器 A {a}", f"计数器 B {b}")
         def matches():
@@ -65,6 +58,33 @@ try:
     click("reset")
     verify(0, 10)
     print("AT-SPI focus, independent actions and shared reset passed")
+
+
+def verify_list(rows):
+    # A 540px viewport must expose just the visible part of a million-row list.
+    assert 2 < len(rows) < 20
+    assert rows["chosen"].get_name() == "选中索引 -1"
+    item = rows["items/rows/2"]
+    assert item.get_name() == "项目 2" and item.get_role() == Atspi.Role.PUSH_BUTTON
+    assert item.grab_focus()
+    wait_for(lambda: item.get_state_set().contains(Atspi.StateType.FOCUSED))
+    assert item.get_n_actions() == 1 and item.do_action(0)
+    wait_for(lambda: rows["chosen"].get_name() == "选中索引 2")
+    print("AT-SPI virtual list focus and activation passed")
+
+
+is_list = sys.argv[2:3] == ["--list"]
+process = subprocess.Popen(sys.argv[1:])
+try:
+    app = wait_for(find_app)
+    assert app.get_name() == ("Tessel List" if is_list else "Tessel Panels")
+    window = app.get_child_at_index(0)
+    rows = {r.get_accessible_id(): r for r in children(window)}
+    print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
+    if is_list:
+        verify_list(rows)
+    else:
+        verify_panels(rows)
 finally:
     if process.poll() is None:
         process.terminate()

@@ -27,14 +27,62 @@ static void debug(Graph& g) {
     } catch (const std::exception& e) { std::cout<<"! "<<e.what()<<std::endl; }
 }
 
+static void listDemo(Graph& g,const std::string& action,const char* path) {
+    constexpr int64_t count=1'000'000;
+    auto label=g.number("chosen","选中索引");
+    auto list=g.indexedList("items","项目 ",count);
+    auto first=g.scrollPosition("offset",count);
+    auto selected=g.lastIndex("selection");
+    g.wire(list.scroll,first.in);
+    g.wire(first.value,list.first);
+    g.wire(list.activate,selected.in);
+    g.wire(selected.value,label);
+    if (action=="--list") {
+        g.run("Tessel List",420,540,path);
+        return;
+    }
+    if (action=="--list-record") {
+        g.record(true);
+        auto frame=[&]{g.update(420,216); std::cout<<g.inspect(true)<<'\n';};
+        frame();
+        g.scroll(60,110,741000);
+        frame();
+        g.route(CTG_DOWN,60,152);
+        g.route(CTG_UP,60,152);
+        frame();
+        g.scroll(60,110,1);
+        frame();
+        g.route(CTG_TAB);
+        g.route(CTG_ENTER);
+        frame();
+        g.scroll(60,110,INT32_MAX);
+        frame();
+        g.invoke("items/rows/999999");
+        frame();
+        g.scroll(60,110,INT32_MIN);
+        frame();
+        std::ofstream file(path,std::ios::binary);
+        file.exceptions(std::ios::badbit|std::ios::failbit);
+        file<<g.stop();
+    } else {
+        std::ifstream file(path,std::ios::binary);
+        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        std::cout<<g.read(first.value)<<' '<<g.read(selected.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
+    }
+}
+
 int main(int argc,char** argv) try {
     Graph g;
+    std::string arg=argc>1?argv[1]:"";
+    if (argc==3 && (arg=="--list" || arg=="--list-record" || arg=="--list-replay")) {
+        listDemo(g,arg,argv[2]);
+        return 0;
+    }
     auto a=g.panel("left","计数器 A");
     auto b=g.panel("right","计数器 B",10);
     auto reset=g.button("reset","全部重置");
     g.wire(reset,a.reset);
     g.wire(reset,b.reset);
-    std::string arg=argc>1?argv[1]:"";
     if (arg=="--debug") {
         auto monitor=g.number("monitor","监测值");
         g.wire(a.value,monitor);
@@ -64,7 +112,7 @@ int main(int argc,char** argv) try {
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
-    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug\n"; return 2; }
+    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

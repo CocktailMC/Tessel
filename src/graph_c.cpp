@@ -5,6 +5,7 @@
 #include <tessel/native.hpp>
 #endif
 #include <atomic>
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <unordered_map>
@@ -16,7 +17,9 @@ using VI=ValueIn<std::int64_t>;
 using VO=ValueOut<std::int64_t>;
 using EI=EventIn<Unit>;
 using EO=EventOut<Unit>;
-using Handle=std::variant<VI,VO,EI,EO,Scope>;
+using IndexIn=EventIn<int64_t>;
+using IndexOut=EventOut<int64_t>;
+using Handle=std::variant<VI,VO,EI,EO,Scope,IndexIn,IndexOut>;
 thread_local char lastError[1024];
 std::atomic<std::uint64_t> serial{1};
 struct Failure { int code; const char* reason; };
@@ -134,6 +137,54 @@ ctg_status ctg_panel(ctg_graph* g,const char* key,const char* title,int64_t init
         return ctg_panel_ports{{c.keep(n.scope)},{c.keep(n.ports.reset)},{c.keep(n.ports.value)}};
     });
 }
+namespace {
+ctg_list_ports listPorts(ctg_graph& c,const char* key,int64_t count,uint32_t height,uint32_t limit,
+                         std::function<std::string(int64_t)> label) {
+    auto list=c.ui.mount(stringArg(key),[&](Graph& graph,Column& ui) {
+        auto ports=ui.virtualList("rows",count,std::move(label),{float(height)},limit);
+        return ListPorts{graph.expose(ports.first),graph.expose(ports.scroll),graph.expose(ports.activate)};
+    });
+    return {{c.keep(list.scope)},{c.keep(list.ports.first)},
+            {c.keep(list.ports.scroll)},{c.keep(list.ports.activate)}};
+}
+ctg_index_ports indexPorts(ctg_graph& c,Fold<int64_t,int64_t> n) {
+    return {{c.keep(n.in)},{c.keep(n.value)}};
+}
+}
+ctg_status ctg_indexed_list(ctg_graph* g,const char* key,const char* prefix,int64_t count,
+                            uint32_t height,uint32_t limit,ctg_list_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        if (count<0) throw Failure{CTG_ARGUMENT,"negative item count"};
+        return listPorts(c,key,count,height,limit,[text=std::string(stringArg(prefix))](int64_t i){
+            return text+std::to_string(i);
+        });
+    });
+}
+ctg_status ctg_text_list(ctg_graph* g,const char* key,const char* const* labels,size_t count,
+                         uint32_t height,uint32_t limit,ctg_list_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        if ((!labels && count) || !std::in_range<int64_t>(count))
+            throw Failure{CTG_ARGUMENT,"invalid label array"};
+        auto items=std::make_shared<std::vector<std::string>>();
+        items->reserve(count);
+        for (size_t i=0;i<count;++i) items->emplace_back(stringArg(labels[i]));
+        return listPorts(c,key,int64_t(count),height,limit,[items](int64_t i){return (*items)[size_t(i)];});
+    });
+}
+ctg_status ctg_scroll_position(ctg_graph* g,const char* key,int64_t count,ctg_index_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        if (count<0) throw Failure{CTG_ARGUMENT,"negative item count"};
+        auto last=count ? count-1 : 0;
+        return indexPorts(c,c.graph.fold<int64_t>(stringArg(key),int64_t{0},[last](int64_t pos,int64_t delta){
+            return pos+std::clamp(delta,-pos,last-pos);
+        }));
+    });
+}
+ctg_status ctg_last_index(ctg_graph* g,const char* key,int64_t initial,ctg_index_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        return indexPorts(c,c.graph.fold<int64_t>(stringArg(key),initial,[](int64_t,int64_t next){return next;}));
+    });
+}
 ctg_status ctg_wire_value(ctg_graph* g,ctg_value_out src,ctg_value_in dst,uint32_t p,uint64_t* id) {
     return with(g,[&](ctg_graph& c){
         auto w=c.graph.wire(c.get<VO>(src),c.get<VI>(dst),policy(p));
@@ -143,6 +194,12 @@ ctg_status ctg_wire_value(ctg_graph* g,ctg_value_out src,ctg_value_in dst,uint32
 ctg_status ctg_wire_event(ctg_graph* g,ctg_event_out src,ctg_event_in dst,uint32_t p,uint64_t* id) {
     return with(g,[&](ctg_graph& c){
         auto w=c.graph.wire(c.get<EO>(src),c.get<EI>(dst),policy(p));
+        if (id) *id=w;
+    });
+}
+ctg_status ctg_wire_i64_event(ctg_graph* g,ctg_i64_event_out src,ctg_i64_event_in dst,uint32_t p,uint64_t* id) {
+    return with(g,[&](ctg_graph& c){
+        auto w=c.graph.wire(c.get<IndexOut>(src),c.get<IndexIn>(dst),policy(p));
         if (id) *id=w;
     });
 }
@@ -165,6 +222,12 @@ ctg_status ctg_route(ctg_graph* g,uint32_t k,float x,float y,uint32_t flags) {
         if (k>CTG_CANCEL || flags>3 || !std::isfinite(x) || !std::isfinite(y))
             throw Failure{CTG_ARGUMENT,"invalid input"};
         c.ui.route({InputKind(k),x,y,bool(flags&CTG_SHIFT),bool(flags&CTG_REPEAT)});
+    });
+}
+ctg_status ctg_scroll(ctg_graph* g,float x,float y,int32_t lines) {
+    return with(g,[&](auto& c){
+        if (!std::isfinite(x) || !std::isfinite(y)) throw Failure{CTG_ARGUMENT,"invalid scroll coordinates"};
+        c.ui.route({InputKind::Scroll,x,y,false,false,lines});
     });
 }
 ctg_status ctg_invoke(ctg_graph* g,const char* key) {

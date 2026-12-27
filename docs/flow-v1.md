@@ -4,7 +4,7 @@
 
 C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 `tessel_graph` 或 `tessel_ui`。跨动态库的应用链接 `tessel_flow`，只依赖 [graph.h](../include/tessel/graph.h) 的 C 布局。C++20 [flow.hpp](../include/tessel/flow.hpp) 和 Rust [graph.rs](../rust/src/graph.rs) 是同一 ABI 的封装。库的 Linux SONAME 为 `libtessel_flow.so.1`，只导出 `TESSEL_FLOW_1` 的 `ctg_*` 符号。CMake 目标可直接用于子项目。
 
-- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。v1 的值载荷为有符号 64 位整数，事件载荷为 Unit。其余 C++ 自定义类型不跨 ABI。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
+- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽传递有符号 64 位整数。按钮用 Unit 事件槽，列表用独立的 64 位整数事件槽，三者不能混接。其余 C++ 自定义类型不跨 ABI。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
 - C 调用方在单个线程拥有图，窗口在主线程运行。图拥有节点、行、作用域和槽。仅对成功创建的图调用一次 `ctg_destroy`，销毁后不可再传入该指针。C++ 由 RAII 释放，Rust 由 Drop 释放且图不跨线程。槽句柄可按值复制，跨图、错误种类、方向和失效代次在使用时重新检查。线序号只在所属图中有意义。
 - 键、标题、字体路径是以零结尾的 UTF-8。库复制输入，回放记录通过指针和长度传入。返回的 `ctg_bytes` 由图持有，有效期到下一次返回字节的调用或销毁为止。需要长期保存时按 size 复制。Rust 和 C++ 封装已复制。不要跨库释放内存。
 - 状态码 0 代表成功。失败后立即读取当前线程的 `ctg_error()`，下一次状态调用会覆盖它。所有 C++ 异常在 ABI 边界转换为错误码。关闭 GUI 构建时 `ctg_run` 仍可链接并返回 `CTG_UNAVAILABLE`。
@@ -30,6 +30,57 @@ cargo run --manifest-path rust/Cargo.toml --example flow -- --replay build/panel
 ```
 
 [parity.py](../tests/parity.py) 对固定输入记录的每个帧前缀分别启动三个程序，比较数值、完整 JSON（含线序号、槽版本和投递顺序）和 SVG 字节，并独立检查预期数值和 XML。启用 C23、安装 Python 3 和 Cargo 时，CTest 自动构建 Rust 示例并运行三语言对照。缺少 Cargo 时仍保留 C/C++ 对照。Rust 默认 feature 还链接原即时模式库，纯图构建用 `--no-default-features`。Windows 运行时请将动态库所在目录加入 PATH。
+
+## 跨语言虚拟列表
+
+用四根线把滚动位置、激活项和数字显示接到列表。以下代码可在无窗口构建中运行。
+
+```cpp
+#include <tessel/flow.hpp>
+
+int main() {
+    tessel::flow::Graph g;
+    auto label = g.number("chosen", "选中索引");
+    auto list = g.indexedList("items", "项目 ", 1'000'000);
+    auto first = g.scrollPosition("offset", 1'000'000);
+    auto selected = g.lastIndex("selection");
+    g.wire(list.scroll, first.in);
+    g.wire(first.value, list.first);
+    g.wire(list.activate, selected.in);
+    g.wire(selected.value, label);
+    g.update(420, 216);
+    g.scroll(60, 110, 741000);
+    g.update(420, 216);
+    g.invoke("items/rows/741001");
+    g.update(420, 216);
+    return g.read(selected.value) == 741001 ? 0 : 1;
+}
+```
+
+| 功能 | C23 | C++20 | Rust 2024 |
+|---|---|---|---|
+| 前缀加索引，按需生成 | `ctg_indexed_list` | `indexedList` | `indexed_list` |
+| 复制 UTF-8 标签 | `ctg_text_list` | `textList` | `text_list` |
+| 累加滚动行数 | `ctg_scroll_position` | `scrollPosition` | `scroll_position` |
+| 保存最后一次激活的索引 | `ctg_last_index` | `lastIndex` | `last_index` |
+| 连接整数事件槽 | `ctg_wire_i64_event` | `wire` | `wire_i64_event` |
+| 按上一帧命中结果投递滚轮 | `ctg_scroll` | `scroll` | `scroll` |
+
+- `scroll` 输出相对行数，正数向后。滚动节点从 0 开始，限制在首项和末项之间，空列表保持 0。将它的值输出接到必填的 `first`。末尾可留白。
+- `activate` 输出从 0 开始的绝对索引。示例用 -1 表示还未激活任何项。滚动不会修改选中值。只有可见行能通过 `items/rows/<索引>` 激活。
+- 行高须为正数，`max_rows` 为 0 时填满可用空间。两种列表都只为可见项生成行快照。文本列表在构造时复制所有标签，调用返回后可释放输入。列表实例内的标签与顺序固定，回放时需提供相同数据。
+- 已有程序可继续链接更新后的 v1 库。使用上述新增符号的程序需同时部署带列表扩展的 `tessel_flow`。自定义标签函数和布局见 [C++20 扩展](scale.md)。
+
+按 [README](../README.md) 配置 `build-graph` 后，可用同一份录制在三个程序中回放。最后一帧的首行索引和选中索引应为 `0 999999`。
+
+```sh
+./build-graph/flow_cpp --list-record build-graph/list.tape
+./build-graph/flow_cpp --list-replay build-graph/list.tape
+./build-graph/flow_c23 --list-replay build-graph/list.tape
+TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --no-default-features --example flow -- --list-replay build-graph/list.tape
+```
+
+三语言对照测试还逐帧检查滚轮越界、指针选择、焦点保持、键盘激活和语义调用。原生构建可运行 `./build/flow_cpp --list "$FONT"`。Linux 桌面会话可用 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --list "$FONT"` 验证辅助技术焦点与激活，也可替换为 C23 或 Rust 原生示例。
 
 ## 录制与回放
 
