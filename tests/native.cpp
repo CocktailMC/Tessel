@@ -25,6 +25,53 @@ struct Test {
     int step = 0, ink = 0;
     std::uint64_t frame = 0;
 };
+struct FilterTest {
+    Graph g;
+    Column ui{g,{0,0}};
+    ValueOut<std::string> query = g.source("query",std::string{});
+    Fold<std::int64_t,std::int64_t> selected = g.fold<std::int64_t>("key",std::int64_t{-1},[](auto,auto key){return key;});
+    int step=0;
+    FilterTest() {
+        ListModel all({{8,"红色"},{42,"浅蓝"},{2,"深蓝"}});
+        auto results=g.map<std::string,ListModel>("results",[all](const std::string& text){
+            return all.filter([&](const ListItem& item){return item.label.find(text)!=std::string::npos;});
+        });
+        auto list=ui.keyedList("colors",{50});
+        g.wire(query,results.in);
+        g.wire(results.out,list.items);
+        g.wire(g.source<std::int64_t>("offset",0),list.first);
+        g.wire(list.activate,selected.in);
+    }
+};
+bool filterProbe(Frame,const Snapshot& view,void* ptr) {
+    auto& t=*static_cast<FilterTest*>(ptr);
+    switch (t.step) {
+    case 0:
+        require(view.rows.size()==3,"missing unfiltered rows");
+        push(SDL_EVENT_MOUSE_BUTTON_DOWN,50);
+        break;
+    case 1:
+        if (!view.rows.at(1).pressed) return false;
+        t.g.set(t.query,std::string("蓝"));
+        break;
+    case 2:
+        require(view.rows.size()==2 && view.rows[0].pressed && view.rows[0].focused &&
+                view.rows[0].key=="colors/42","lost captured item after filter");
+        push(SDL_EVENT_MOUSE_BUTTON_UP,50);
+        break;
+    case 3:
+        if (view.rows[0].pressed) return false;
+        require(t.g.read(t.selected.value)==-1,"release activated a different item");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        break;
+    case 4:
+        if (t.g.read(t.selected.value)==-1) return false;
+        require(t.g.read(t.selected.value)==42,"keyboard activated a different item");
+        return true;
+    }
+    ++t.step;
+    return false;
+}
 bool probe(Frame f, const Snapshot& view, void* ptr) {
     auto& t = *static_cast<Test*>(ptr);
     const auto& value = view.rows.at(0).text;
@@ -132,7 +179,10 @@ int main(int argc,char** argv) try {
     g.wire(list.activate,selected.in);
     Test test;
     detail::runProbed("Graph smoke",320,160,argv[1],ui,probe,&test);
-    return test.step == 9 && g.read(count.value) == 5 && g.read(selected.value) == 3 ? 0 : 1;
+    require(test.step==9 && g.read(count.value)==5 && g.read(selected.value)==3,"incomplete graph smoke test");
+    FilterTest filter;
+    detail::runProbed("List filtering",320,160,argv[1],filter.ui,filterProbe,&filter);
+    return filter.step==4 && filter.g.read(filter.selected.value)==42 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

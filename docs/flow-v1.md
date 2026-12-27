@@ -77,7 +77,7 @@ int main() {
 ./build-graph/flow_cpp --list-record build-graph/list.tape
 ./build-graph/flow_cpp --list-replay build-graph/list.tape
 ./build-graph/flow_c23 --list-replay build-graph/list.tape
-TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --no-default-features --example flow -- --list-replay build-graph/list.tape
+TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --target-dir build-graph/cargo --no-default-features --example flow -- --list-replay build-graph/list.tape
 ```
 
 三语言对照测试还逐帧检查滚轮越界、指针选择、焦点保持、键盘激活和语义调用。原生构建可运行 `./build/flow_cpp --list "$FONT"`。Linux 桌面会话可用 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --list "$FONT"` 验证辅助技术焦点与激活，也可替换为 C23 或 Rust 原生示例。
@@ -88,7 +88,7 @@ TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --no
 
 - 在新的同构图上调用 `ui.replay(tape)` 或 `ctg_replay`。录制头包含初始拓扑与可编码的初值。自定义计算函数必须保持一致且为纯函数。记录采用独立的 TESSEL/1 格式，字符串按字节长度编码，不依赖本机指针或 RTTI 名称。
 - 以 tick 为逻辑时钟，保存批次边界、输入、外部数据、异步完成值、焦点、尺寸、后端标记、事务改线及卸载。回放不启动真实任务，不执行 effect，按记录注入结果。实时钟或随机数应作为源输入。回放不重现墙钟等待时间。
-- 记录支持 Unit、int、int64、bool、有限 float/double、UTF-8 输入。纯内部自定义事件由原节点重新派生。无法从记录构造任意新节点工厂，载荷录制期间添加节点或挂载新模块会拒绝该事务。需在拓扑搭好后开始录制。总回放输入上限 64 MiB，单字段上限 16 MiB。使用可信记录。格式错误、初始图不匹配或视图校验失败会回滚回放。
+- 记录支持 Unit、int、int64、bool、有限 float/double、UTF-8 输入和 C++20 的 [ListModel 更新](scale.md#可更新列表与筛选)。纯内部自定义事件由原节点重新派生。无法从记录构造任意新节点工厂，载荷录制期间添加节点或挂载新模块会拒绝该事务。需在拓扑搭好后开始录制。总回放输入上限 64 MiB，单字段上限 16 MiB。使用可信记录。格式错误、初始图不匹配或视图校验失败会回滚回放。
 - [Painter](../include/tessel/paint.hpp) 从不可变 Snapshot 接收圆角矩形和文本。原生窗口和无窗口 SVG 共用命令生成过程。可多次向不同目标绘制同一快照，不会额外消费事件。SVG 使用查看器字体和裁剪，适合验证结构、数值和几何，字形栅格与原生折行仍由真实窗口测试覆盖。
 
 ## 检查与热重连

@@ -4,9 +4,12 @@
 #include "drawing.hpp"
 #include <cmath>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace tessel {
 namespace {
+constexpr auto keyRange = std::uint64_t{1} << 32;
 enum class Action { Press, ReleaseInside, ReleaseOutside, Keyboard, Invoke, Cancel };
 bool dimension(float x) { return std::isfinite(x) && x >= 0 && x < 1e7f; }
 bool sameVisual(const RowSnapshot& a, const RowSnapshot& b) {
@@ -24,6 +27,25 @@ bool contains(ct_rect r, float x, float y) {
 }
 }
 
+ListModel::ListModel(std::vector<ListItem> rows) {
+    if (rows.size()>keyRange) throw std::invalid_argument("too many list items");
+    std::unordered_set<std::uint32_t> seen;
+    seen.reserve(rows.size());
+    for (auto& item : rows)
+        if (!seen.insert(item.key).second) throw std::invalid_argument("duplicate list key");
+    data = std::make_shared<const std::vector<ListItem>>(std::move(rows));
+}
+const ListItem& ListModel::at(std::size_t i) const {
+    if (i>=size()) throw std::out_of_range("list index");
+    return (*data)[order ? (*order)[i] : i];
+}
+bool ListModel::operator==(const ListModel& other) const {
+    if (data==other.data && order==other.order) return true;
+    if (size()!=other.size()) return false;
+    for (std::size_t i=0;i<size();++i) if (at(i)!=other.at(i)) return false;
+    return true;
+}
+
 struct Column::State {
     struct List {
         std::int64_t count;
@@ -31,6 +53,7 @@ struct Column::State {
         std::function<std::string(std::int64_t)> label;
         ValueOut<std::int64_t> first;
         EventOut<std::int64_t> scroll, activate;
+        std::optional<ValueOut<ListModel>> model{};
     };
     struct Row {
         std::string key, name;
@@ -55,18 +78,32 @@ struct Column::State {
     std::vector<ct_rect> boxes;
     std::vector<std::size_t> buttons;
     std::vector<std::pair<std::size_t,float>> constraints;
+    std::vector<std::pair<std::size_t,std::uint64_t>> listSizes;
     bool layoutDirty = true, paintDirty = false, building = false;
+    const ListModel* model(const List& list) const {
+        if (!list.model) return nullptr;
+        return &std::any_cast<const ListModel&>(graph.internalRead(list.model->erase()));
+    }
+    std::uint64_t layoutRows(const List& list) const {
+        auto items = model(list);
+        auto n = items ? std::uint64_t(items->size()) : std::uint64_t(list.count);
+        return list.limit ? std::min(n,std::uint64_t(list.limit)) : n;
+    }
     bool needsLayout(int w,int h) const {
         if (layoutDirty || w!=view.width || h!=view.height) return true;
-        if (view.frame != graph.frame())
+        if (view.frame != graph.frame()) {
             for (auto [i,old] : constraints)
                 if (old!=std::any_cast<float>(graph.internalRead(rows[i].height->erase()))) return true;
+            for (auto [i,old] : listSizes)
+                if (old!=layoutRows(*rows[i].list)) return true;
+        }
         return false;
     }
     void layout(int width,int height) {
         layoutDirty = true;
         boxes.clear();
         constraints.clear();
+        listSizes.clear();
         float pad=style.padding, y=pad;
         for (auto& row : rows) {
             y += row.style.before;
@@ -75,8 +112,8 @@ struct Column::State {
                 h = std::any_cast<float>(graph.internalRead(row.height->erase()));
                 constraints.emplace_back(boxes.size(),h);
             } else if (row.list) {
-                auto n = std::uint64_t(row.list->count);
-                if (row.list->limit) n = std::min(n,std::uint64_t(row.list->limit));
+                auto n = layoutRows(*row.list);
+                if (row.list->model) listSizes.emplace_back(boxes.size(),n);
                 h = std::min(float(height),n ? (h+style.gap)*float(n)-style.gap : 0.f);
             }
             boxes.push_back({pad,y,std::max(0.f,width-2*pad),h});
@@ -230,6 +267,22 @@ ListPorts Column::virtualList(std::string key, std::int64_t count,
            State::List{count,maxRows,std::move(label),first.out,scroll,activate}});
     s.nextId += std::max<std::int64_t>(count,1);
     return {first.in,scroll,activate};
+}
+KeyedListPorts Column::keyedList(std::string key, RowStyle style, std::size_t maxRows) {
+    auto& s = *state;
+    s.check(key,style,true);
+    if (style.height < 1 || keyRange >= std::numeric_limits<std::uint64_t>::max()-s.nextId)
+        throw std::invalid_argument("invalid keyed list");
+    auto& g = s.graph;
+    auto items = g.map<ListModel,ListModel>(key+"/items",[](const ListModel& m){ return m; });
+    auto first = g.map<std::int64_t,std::int64_t>(key+"/first",[](auto n){return std::max<std::int64_t>(0,n);});
+    auto scroll = g.events<std::int64_t>(key+"/scroll");
+    auto activate = g.events<std::int64_t>(key+"/activate");
+    s.add({g.qualify(key),{},style,Role::Button,false,{},{},{},g.scope(),s.nextId,
+           State::List{0,maxRows,{},first.out,scroll,activate,items.out}});
+    // Reserve numbers only. No per-item UI objects or translation table.
+    s.nextId += keyRange;
+    return {items.in,first.in,scroll,activate};
 }
 void Column::setLayout(Arrange layout) {
     if (state->building || state->initialized || graph().editing() || graph().scope().generation())
@@ -455,24 +508,43 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     Snapshot next{width,height,s.graph.frame(),{}};
     next.rows.reserve(s.rows.size());
     State::Target focus, capture;
-    // Both snapshots are ordered by reserved row id. Merge the two visible
-    // ranges in one pass, independent of the distance scrolled.
+    // Owner ranges stay ordered. Only a keyed list may permute its contents.
+    // Index that previous visible slice alone, leaving static lists on the merge path.
     std::size_t previous = 0;
+    std::unordered_map<std::uint64_t,std::size_t> keyed;
     for (std::size_t i=0;i<s.rows.size();++i) {
         const auto& r = s.rows[i];
         auto box = s.boxes[i];
         const bool enabled = s.allowed(r);
-        auto append = [&](std::uint64_t id, ct_rect rect, std::int64_t index) {
-            while (previous<s.view.rows.size() && s.view.rows[previous].id<id) ++previous;
-            const RowSnapshot* old = previous<s.view.rows.size() && s.view.rows[previous].id==id
-                                   ? &s.view.rows[previous] : nullptr;
+        const auto* items = r.list ? s.model(*r.list) : nullptr;
+        if (items) {
+            keyed.clear();
+            while (previous<s.view.rows.size() && s.view.rows[previous].id<r.id+keyRange) {
+                auto id = s.view.rows[previous].id;
+                if (id>=r.id) keyed.emplace(id,previous);
+                ++previous;
+            }
+        }
+        auto append = [&](std::uint64_t id, ct_rect rect, std::int64_t index, const ListItem* item=nullptr) {
+            auto prior = s.view.rows.size();
+            if (item) {
+                auto found = keyed.find(id);
+                if (found!=keyed.end()) prior = found->second;
+            } else {
+                while (previous<s.view.rows.size() && s.view.rows[previous].id<id) ++previous;
+                if (previous<s.view.rows.size() && s.view.rows[previous].id==id) prior = previous;
+            }
+            const RowSnapshot* old = prior<s.view.rows.size() ? &s.view.rows[prior] : nullptr;
             bool active = enabled && r.role==Role::Button && rect.w>0 && rect.h>0;
-            bool held = active && old && s.capture==previous;
-            bool selected = active && old && s.focus==previous;
+            bool held = active && old && s.capture==prior;
+            bool selected = active && old && s.focus==prior;
             if (held) capture = next.rows.size();
             if (selected) focus = next.rows.size();
             std::string name;
-            if (r.list) {
+            if (item) {
+                name = item->label;
+                if (!old || old->name!=name) ++stats.generated;
+            } else if (r.list) {
                 if (old) name = old->name;
                 else {
                     s.graph.project([&]{ name = r.list->label(index); });
@@ -498,12 +570,17 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
         if (!r.list) { append(r.id,box,0); continue; }
         if (box.w<=0 || box.h<=0) continue;
         auto first = std::any_cast<std::int64_t>(s.graph.internalRead(r.list->first.erase()));
+        auto count = items ? std::int64_t(items->size()) : r.list->count;
+        if (!count) continue;
+        first = std::min(first,count-1);
         float pitch = r.style.height+s.style.gap;
-        for (std::int64_t k=0; k<r.list->count-first; ++k) {
+        for (std::int64_t k=0; k<count-first; ++k) {
             float offset = float(k)*pitch;
             if (offset>=box.h || (r.list->limit && std::uint64_t(k)>=r.list->limit)) break;
             ct_rect rect{box.x,box.y+offset,box.w,std::min(r.style.height,box.h-offset)};
-            append(r.id+first+k,rect,first+k);
+            auto item = items ? &items->at(std::size_t(first+k)) : nullptr;
+            auto key = item ? std::int64_t(item->key) : first+k;
+            append(r.id+key,rect,key,item);
         }
     }
     if (s.capture && !capture) s.cancel();

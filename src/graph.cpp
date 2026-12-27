@@ -712,6 +712,7 @@ std::string_view typeName(std::type_index t) {
     if (t==typeid(float)) return "f32";
     if (t==typeid(double)) return "f64";
     if (t==typeid(std::string)) return "utf8";
+    if (t==typeid(ListModel)) return "list";
     return "opaque";
 }
 std::string encode(const std::any& a) {
@@ -720,6 +721,15 @@ std::string encode(const std::any& a) {
     if (auto p=std::any_cast<std::int64_t>(&a)) return std::to_string(*p);
     if (auto p=std::any_cast<int>(&a)) return std::to_string(*p);
     if (auto p=std::any_cast<bool>(&a)) return *p ? "1" : "0";
+    if (auto rows=std::any_cast<ListModel>(&a)) {
+        std::string data;
+        for (std::size_t i=0; i<rows->size(); ++i) {
+            auto& item = rows->at(i);
+            data += std::to_string(item.key)+" "+detail::field(item.label);
+            if (data.size()>16*1024*1024) throw std::invalid_argument("list recording field too large");
+        }
+        return data;
+    }
     auto s = detail::output();
     if (auto p=std::any_cast<float>(&a)) s<<*p;
     else if (auto p=std::any_cast<double>(&a)) s<<*p;
@@ -741,6 +751,18 @@ std::any decode(std::type_index t,const std::string& s) {
     if (t==typeid(float)) return numeric<float>(s);
     if (t==typeid(double)) return numeric<double>(s);
     if (t==typeid(std::string)) return s;
+    if (t==typeid(ListModel)) {
+        std::istringstream in(s);
+        in.imbue(std::locale::classic());
+        std::vector<ListItem> items;
+        while (in.peek()!=std::char_traits<char>::eof()) {
+            std::int64_t key;
+            if (!(in>>key) || !std::in_range<std::uint32_t>(key) || in.get()!=' ')
+                throw std::invalid_argument("bad recorded list key");
+            items.push_back({std::uint32_t(key),detail::readField(in)});
+        }
+        return ListModel(std::move(items));
+    }
     throw std::invalid_argument("unsupported recording payload");
 }
 }
@@ -767,8 +789,12 @@ std::string Graph::inspect(bool values) const {
                 << ",\"kind\":" << quote(s.spec.kind==Kind::Event?"event":"value")
                 << ",\"type\":" << quote(typeName(s.spec.type)) << ",\"public\":" << (!s.visible?"true":"false")
                 << ",\"version\":" << s.version << ",\"changed\":" << s.changedAt;
-            if (values && s.committed.has_value() && typeName(s.spec.type)!="opaque")
-                out << ",\"value\":" << quote(encode(s.committed));
+            if (values && s.committed.has_value() && typeName(s.spec.type)!="opaque") {
+                // Inspection and recording headers must not traverse off-screen items.
+                if (auto list=std::any_cast<ListModel>(&s.committed))
+                    out << ",\"size\":" << list->size();
+                else out << ",\"value\":" << quote(encode(s.committed));
+            }
             out << '}';
         }
         out << "]}";

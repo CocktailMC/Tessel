@@ -40,9 +40,49 @@ ui.update(800, 480);
 
 示例的行高为 24，行距为 0，高 480 的视口只产生 20 条行快照。第五个参数 `maxRows` 可限制列表占用的行数，默认 0 表示使用可用空间。列表可以和普通行、其他列表共享一列。空列表没有可操作项。
 
-列表使用固定行高和稳定索引，标签函数只为新进入视口的行求值。索引对应的数据在该实例的生命周期内应保持稳定。重排、换数据集或改变总数时，用模块事务重建实例。可变行高、像素级滚动和离屏辅助技术遍历暂未实现。
+`virtualList` 使用固定行高和稳定索引，标签函数只为新进入视口的行求值。索引对应的数据在该实例的生命周期内应保持稳定。需要筛选、重排或替换数据时可使用下方的 `keyedList`。可变行高、像素级滚动和离屏辅助技术遍历暂未实现。
 
 每个列表保留一段唯一 ID，行键形如 `rows/42`。输入使用上一帧的命中结果。仍在视口中的项按 ID 保留焦点或捕获，移出时取消捕获并清除焦点，释放动作不会误投给复用同一位置的新行。Tab、Invoke、AT-SPI 和 UI Automation 使用当前快照中的可见项。载荷录制会记录滚动行数，回放须使用相同的列表、标签函数和布局规则。
+
+## 可更新列表与筛选
+
+C++20 的 `Column::keyedList` 把数据集也作为值槽。每项有一个列表内唯一的 32 位无符号键。下面的示例将查询词改为“蓝”，筛选后第一项的键仍然是 42。
+
+```cpp
+#include <tessel/column.hpp>
+
+int main() {
+    using namespace tessel;
+    Graph g;
+    Column ui(g);
+    ListModel colors({{8, "红色"}, {42, "浅蓝"}, {2, "深蓝"}});
+    auto data = g.source("data", colors);
+    auto query = g.source("query", std::string{});
+    auto hits = g.combine<ListModel, std::string, ListModel>("filter",
+        [](const ListModel& items, const std::string& text) {
+            if (text.empty()) return items;
+            return items.filter([&](const ListItem& item) {
+                return item.label.find(text) != std::string::npos;
+            });
+        });
+    auto list = ui.keyedList("colors");
+    g.wire(data, hits.left);
+    g.wire(query, hits.right);
+    g.wire(hits.out, list.items);
+    g.wire(g.source<std::int64_t>("offset", 0), list.first);
+    ui.update(320, 240);
+    g.set(query, std::string("蓝"));
+    return ui.update(320, 240).rows.front().key == "colors/42" ? 0 : 1;
+}
+```
+
+- 修改数据时用 `g.set(data, ListModel({{2, "深蓝"}, {42, "天蓝"}}))` 提交新版本。重复键会在构造模型时被拒绝。同一键始终代表同一业务项，允许改名和换序。业务项改变时须分配新键。
+- `first` 是筛选结果中的显示位置，窗口会把它限制在有效范围。需要在查询变化时回到顶部的应用，应同步将滚动位置设为 0。`scroll` 仍传递相对行数，`activate` 提交稳定键，载荷均为 `int64_t`。
+- 指针捕获与焦点跟随仍然可见的键。按下后若该项移动，原位置上的新项不会接收这次释放。项目移出视口时清除捕获与焦点。相邻列表可以有相同的键。
+- 模型持有全部文字，复制模型只共享只读存储。`filter` 对当前结果做一次线性扫描，保留匹配项在原始存储中的位置。重绘只检查可见行。已知总数且标签能按需生成时，`virtualList` 可以省下完整数据集的存储。
+- 录制头和检查器只显示模型项数。回放时应提供相同的初始模型。载荷录制会保存外部提交的新模型及标签，单次编码上限为 16 MiB。大数据集适合固定初始模型，录制查询词并在回放时重新计算筛选结果。
+
+运行 `ctest --test-dir build-graph -R keyed_list --output-on-failure` 可验证十万项筛选、改名、焦点、相邻模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。
 
 ## 增量计划
 

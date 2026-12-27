@@ -1,0 +1,164 @@
+#include <tessel/paint.hpp>
+#include <iostream>
+
+using namespace tessel;
+using enum InputKind;
+using Index = std::int64_t;
+#define CHECK(x) do { if (!(x)) throw std::runtime_error(#x); } while(false)
+
+template<class F> void reject(F f) {
+    try { f(); } catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("invalid input accepted");
+}
+
+struct Scene {
+    Graph g;
+    Column ui{g,{0,0}};
+    ValueOut<ListModel> data = g.source("data",ListModel({{40,"apple"},{3,"pear"},{0,"fruit"}}));
+    ValueOut<Index> first = g.source<Index>("first",0);
+    ValueOut<std::string> query = g.source("query",std::string{});
+    KeyedListPorts list = ui.keyedList("items",{20},3);
+    Fold<Index,Index> selected = g.fold<Index>("selected",Index{-1},[](Index,Index key){return key;});
+    Scene() {
+        auto hits = g.combine<ListModel,std::string,ListModel>("filter",[](const ListModel& m,const std::string& s) {
+            if (s.empty()) return m;
+            return m.filter([&](const ListItem& item){return item.label.find(s)!=std::string::npos;});
+        });
+        g.wire(data,hits.left);
+        g.wire(query,hits.right);
+        g.wire(hits.out,list.items);
+        g.wire(first,list.first);
+        g.wire(list.activate,selected.in);
+        ui.button("next","Next",{20});
+    }
+    const Snapshot& update() { return ui.update(300,120); }
+};
+
+void identity() {
+    Scene s;
+    auto& ui=s.ui;
+    auto original=s.update();
+    auto id=original.rows[0].id;
+    auto tail=original.rows.back().id;
+    CHECK(original.rows.size()==4 && original.rows[2].key=="items/0");
+    ui.route({Down,8,10});
+    s.g.set(s.data,ListModel({{3,"pear"},{40,"apple"},{0,"fruit"},{UINT32_MAX,"extra"}}));
+    auto& moved=s.update();
+    CHECK(moved.rows[1].id==id && moved.rows[1].focused && moved.rows[1].pressed);
+    CHECK(moved.rows[0].id==original.rows[1].id && moved.rows.back().id==tail);
+    CHECK(ui.stats().layoutPasses==1 && ui.stats().reused==2);
+    ui.route({Up,8,10}); // release over the replacement must not activate it
+    s.update();
+    CHECK(!ui.captured() && s.g.read(s.selected.value)==-1);
+    ui.route({Enter});
+    s.update();
+    CHECK(s.g.read(s.selected.value)==40);
+    s.g.set(s.data,ListModel({{3,"pear"},{40,"苹果"},{0,"fruit"},{UINT32_MAX,"extra"}}));
+    auto& renamed=s.update();
+    CHECK(renamed.rows[1].focused && renamed.rows[1].id==id && renamed.rows[1].text=="苹果");
+    CHECK(ui.stats().painted==1 && ui.stats().generated==1);
+    CHECK(original.rows[0].text=="apple" && svg(original).find("苹果")==std::string::npos);
+    ui.route({Down,8,30});
+    s.g.set(s.query,std::string("pear"));
+    auto& filtered=s.update();
+    CHECK(filtered.rows.size()==2 && filtered.rows.back().bounds.y==20);
+    CHECK(!ui.captured() && !ui.invoke(id) && !ui.focus(id));
+    ui.route({Up,8,30});
+    ui.route({Enter});
+    CHECK(ui.focus(tail));
+    s.g.set(s.query,std::string("no matches"));
+    auto& empty=s.update();
+    CHECK(empty.rows.size()==1 && empty.rows[0].focused && empty.rows[0].bounds.y==0);
+    CHECK(s.g.read(s.selected.value)==40);
+    s.g.set(s.query,std::string{});
+    s.g.set(s.first,INT64_MAX);
+    auto& end=s.update();
+    CHECK(end.rows.size()==2 && end.rows[0].id+1==tail && end.rows.back().focused);
+    CHECK(ui.invoke("items/4294967295"));
+    s.g.set(s.first,Index{-7});
+    CHECK(s.update().rows.front().key=="items/3" && s.g.read(s.selected.value)==UINT32_MAX);
+}
+
+void recording() {
+    Scene s;
+    s.ui.record(true);
+    s.update();
+    s.g.set(s.data,ListModel({{10,"abc:09\n测试"},{11,"测试"},{5,""}}));
+    s.g.set(s.query,std::string("测试"));
+    s.update();
+    CHECK(s.ui.invoke("items/11"));
+    s.update();
+    auto tape=s.g.stopRecording();
+    auto bad=tape;
+    auto at=bad.find("11 6:测试");
+    CHECK(at!=std::string::npos);
+    bad.replace(at,2,"10"); // duplicate key
+    Scene replay;
+    reject([&]{ replay.ui.replay(bad); });
+    CHECK(replay.g.frame()==0 && replay.ui.snapshot().rows.empty());
+    replay.ui.replay(tape);
+    CHECK(replay.g.read(replay.selected.value)==11);
+    CHECK(replay.g.read(replay.data)==s.g.read(s.data));
+    CHECK(replay.ui.inspect(true)==s.ui.inspect(true) && svg(replay.ui.snapshot())==svg(s.ui.snapshot()));
+}
+
+void storage() {
+    reject([]{ ListModel({{7,"x"},{7,"y"}}); });
+    std::vector<ListItem> data;
+    for (std::uint32_t i=0;i<100000;++i) data.push_back({i,"row "+std::to_string(i)});
+    ListModel all(std::move(data));
+    auto even = all.filter([](auto& row){return row.key%2==0;});
+    auto few = even.filter([](auto& row){return row.key>=99990;});
+    CHECK(few.size()==5 && &few.at(1)==&all.at(99992));
+    Scene s;
+    s.g.set(s.data,all);
+    auto& view=s.update();
+    CHECK(view.rows.size()==4 && s.ui.stats().generated==3);
+    CHECK(s.ui.inspect(true).find("row 99999")==std::string::npos);
+    s.g.set(s.query,std::string("9999"));
+    auto& filtered=s.update();
+    CHECK(filtered.rows[0].key=="items/9999" && filtered.rows[1].key=="items/19999");
+    CHECK(s.ui.stats().layoutPasses==1 && s.ui.stats().generated==3);
+}
+
+void owners() {
+    Graph g;
+    Column ui(g,{0,0});
+    auto model=g.source("values",ListModel({{9,"A"},{1,"B"}}));
+    auto start=g.source<Index>("start",0);
+    auto left=ui.mount("left",[](Graph& graph,Column& column){
+        auto list=column.keyedList("rows",{20});
+        graph.expose(list.items);
+        graph.expose(list.first);
+        return list;
+    });
+    auto middle=ui.virtualList("middle",1,[](Index){return "middle";},{20});
+    auto right=ui.keyedList("right",{20});
+    g.wire(start,left.ports.first);
+    g.wire(model,left.ports.items);
+    g.wire(start,middle.first);
+    g.wire(start,right.first);
+    g.wire(model,right.items);
+    auto original=ui.update(300,160);
+    auto a=original.rows.at(0).id, b=original.rows.at(3).id;
+    CHECK(a!=b && ui.focus(b));
+    ui.pushFocus(left.scope);
+    CHECK(ui.focus(a) && !ui.focus(b));
+    g.set(model,ListModel({{1,"B"},{9,"A"}}));
+    auto& reversed=ui.update(300,160);
+    CHECK(reversed.rows[1].focused && reversed.rows[2].id==original.rows[2].id);
+    ui.edit([&]{g.unmount(left.scope);});
+    auto& surviving=ui.update(300,160);
+    CHECK(surviving.rows.size()==3 && surviving.rows[2].id==b && surviving.rows[2].focused);
+    CHECK(!ui.invoke(a) && ui.invoke(b));
+}
+
+int main() try {
+    identity();
+    recording();
+    storage();
+    owners();
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

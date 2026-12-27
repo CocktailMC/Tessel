@@ -26,6 +26,38 @@ struct ListPorts {
     ValueIn<std::int64_t> first;
     EventOut<std::int64_t> scroll, activate; // relative lines, absolute item index
 };
+struct ListItem {
+    std::uint32_t key;
+    std::string label;
+    bool operator==(const ListItem&) const = default;
+};
+// An immutable value. Copies share the data. Filtering keeps just the selected
+// offsets into the original storage, even when applied to an existing filter.
+class ListModel {
+    std::shared_ptr<const std::vector<ListItem>> data;
+    std::shared_ptr<const std::vector<std::uint32_t>> order;
+public:
+    ListModel() = default;
+    explicit ListModel(std::vector<ListItem>);
+    std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
+    const ListItem& at(std::size_t i) const;
+    bool operator==(const ListModel&) const;
+    template<class Predicate> ListModel filter(Predicate keep) const {
+        auto indices = std::make_shared<std::vector<std::uint32_t>>();
+        for (std::size_t i=0; i<size(); ++i)
+            if (keep(at(i))) indices->push_back(order ? (*order)[i] : std::uint32_t(i));
+        if (indices->size()==size()) return *this;
+        ListModel result;
+        result.data = data;
+        result.order = std::move(indices);
+        return result;
+    }
+};
+struct KeyedListPorts {
+    ValueIn<ListModel> items;
+    ValueIn<std::int64_t> first; // position in the current model
+    EventOut<std::int64_t> scroll, activate; // relative lines, stable item key
+};
 struct Painter;
 namespace detail { struct Drawing; }
 enum class Role { Text, Number, Button };
@@ -87,6 +119,7 @@ public:
     // One layout box, stable index-based identities, only visible labels are materialized.
     ListPorts virtualList(std::string key, std::int64_t count,
         std::function<std::string(std::int64_t)> label, RowStyle = {}, std::size_t maxRows = 0);
+    KeyedListPorts keyedList(std::string key, RowStyle = {}, std::size_t maxRows = 0);
     void setLayout(Arrange);
     void setPaint(const std::string& key, RowPaint);
     ViewStats stats() const;
