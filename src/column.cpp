@@ -65,6 +65,24 @@ const ListItem& ListModel::at(std::size_t i) const {
     if (i>=size()) throw std::out_of_range("list index");
     return (*data)[order ? (*order)[i] : i];
 }
+std::optional<std::size_t> ListModel::indexOf(std::uint32_t key,
+                                             std::optional<std::size_t> sourceIndex) const {
+    if (!data) return {};
+    // File line numbers also provide a candidate offset. Never assume that
+    // a hint survived a model replacement or that a key is a line number.
+    auto pos=sourceIndex.value_or(data->size());
+    if (pos>=data->size() || (*data)[pos].key!=key) pos=key ? key-1 : data->size();
+    if (pos<data->size() && (*data)[pos].key==key) {
+        if (!order) return pos;
+        // Filtering preserves offset order even for a slice of a slice.
+        auto it=std::lower_bound(order->begin(),order->end(),pos);
+        if (it!=order->end() && *it==pos) return std::size_t(it-order->begin());
+        return {};
+    }
+    for (std::size_t i=0;i<size();++i)
+        if (at(i).key==key) return i;
+    return {};
+}
 bool ListModel::operator==(const ListModel& other) const {
     // Within a single immutable source each offset identifies a unique key.
     if (data==other.data)
@@ -114,6 +132,7 @@ struct Column::State {
         ValueOut<std::int64_t> first;
         EventOut<std::int64_t> scroll, activate;
         std::optional<ValueOut<ListModel>> model{};
+        std::string emptyLabel{};
     };
     // A navigation command reads the published slice, even if a graph tick
     // has already changed the model. ListModel copies share immutable storage.
@@ -402,6 +421,13 @@ void Column::text(std::string key, std::string label, RowStyle style) {
     state->check(key,style);
     state->add({state->graph.qualify(key), std::move(label), style, Role::Text, false, {}, {}, {},state->graph.scope(),state->nextId++});
 }
+ValueIn<std::string> Column::textLabel(std::string key, RowStyle style) {
+    state->check(key,style);
+    auto& g=graph();
+    auto label=g.map<std::string,std::string>(key,[](const std::string& text){ return text; });
+    state->add({g.qualify(key),{},style,Role::Text,false,label.out,{},{},g.scope(),state->nextId++});
+    return label.in;
+}
 void Column::backend(std::string key, RowStyle style) {
     text(std::move(key), {}, style);
     state->rows.back().backend = true;
@@ -464,6 +490,9 @@ ListPorts Column::virtualList(std::string key, std::int64_t count,
     return {first.in,scroll,activate};
 }
 KeyedListPorts Column::keyedList(std::string key, RowStyle style, std::size_t maxRows) {
+    return keyedList(std::move(key),style,maxRows,{});
+}
+KeyedListPorts Column::keyedList(std::string key, RowStyle style, std::size_t maxRows,std::string emptyLabel) {
     auto& s = *state;
     s.check(key,style,true);
     if (style.height < 1 || keyRange >= std::numeric_limits<std::uint64_t>::max()-s.nextId)
@@ -474,7 +503,7 @@ KeyedListPorts Column::keyedList(std::string key, RowStyle style, std::size_t ma
     auto scroll = g.events<std::int64_t>(key+"/scroll");
     auto activate = g.events<std::int64_t>(key+"/activate");
     s.add({g.qualify(key),{},style,Role::Button,false,{},{},{},g.scope(),s.nextId,
-           State::List{0,maxRows,{},first.out,scroll,activate,items.out}});
+           State::List{0,maxRows,{},first.out,scroll,activate,items.out,std::move(emptyLabel)}});
     // Reserve numbers only. No per-item UI objects or translation table.
     s.nextId += keyRange;
     return {items.in,first.in,scroll,activate};
@@ -808,7 +837,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             if (selected) focus = next.rows.size();
             std::string name;
             if (item) {
-                name = item->label;
+                name = item->label.empty() ? r.list->emptyLabel : item->label;
                 if (!old || old->name!=name) ++stats.generated;
             } else if (r.list) {
                 if (old) name = old->name;
@@ -818,6 +847,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 }
             } else name = r.backend ? backend : r.name;
             auto text = r.formatted ? std::any_cast<std::string>(s.graph.internalRead(r.formatted->erase())) : name;
+            if (r.role==Role::Text && r.formatted) name=text;
             auto key = r.list ? r.key+"/"+std::to_string(index) : r.key;
             RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
                             r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};

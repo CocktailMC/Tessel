@@ -1,4 +1,5 @@
 #include <tessel/paint.hpp>
+#include <tessel/search_panel.hpp>
 #include <iostream>
 
 using namespace tessel;
@@ -160,12 +161,50 @@ void lineNumbers() {
     CHECK(hits.size()==2 && hits.at(0).key==3 && hits.at(1).key==4);
     CHECK(hits.at(1).label=="蓝🍵");
     CHECK(&hits.at(1)==&source.at(3));
+    CHECK(source.indexOf(3)==2 && hits.indexOf(3)==0 && !hits.indexOf(1));
+    CHECK(!source.indexOf(0) && !source.indexOf(UINT32_MAX));
+    CHECK(hits.matching("蓝").indexOf(4)==1 && !ListModel{}.indexOf(1));
     CHECK(ListModel::fromLines("1\n\xef\xbb\xbf\n").at(1).label=="\xef\xbb\xbf");
     for (auto bad:{"\r","x\ry","1\t2","a\n\xff\n","a\n\xe2\x80\xa8","b\n\xef\xbb"})
         reject([&]{ ListModel::fromLines(bad); });
 }
 
+void searchPanel() {
+    Graph g;
+    Column ui(g);
+    auto rows=g.source("all",ListModel({{0,""},{UINT32_MAX,"A&B"},{3,"A&B"}}));
+    auto key=g.source<Index>("key",UINT32_MAX);
+    auto start=g.source<Index>("start",0);
+    auto panel=ui.mount("results",SearchPanel{});
+    auto& p=panel.ports;
+    g.wire(rows,p.source);
+    g.wire(rows,p.list.items);
+    g.wire(key,p.selected);
+    g.wire(start,p.list.first);
+    auto first=ui.update(480,340);
+    CHECK(first.rows.size()==5 && !first.rows[1].canFocus());
+    CHECK(first.rows[1].name=="已选第 2 行    A&B" && first.rows[1].name==first.rows[1].text);
+    CHECK(first.rows[2].name=="（空行）" && g.read(rows).at(0).label.empty());
+    CHECK(g.read(rows).indexOf(0)==0 && g.read(rows).indexOf(UINT32_MAX)==1);
+    auto filtered=g.read(rows).matching("A");
+    CHECK(filtered.indexOf(UINT32_MAX,1)==0 && !filtered.indexOf(0,0));
+    CHECK(filtered.indexOf(UINT32_MAX,2)==0 && filtered.indexOf(UINT32_MAX,SIZE_MAX)==0);
+    CHECK(svg(first).find("已选第 2 行    A&amp;B")!=std::string::npos);
+    CHECK(ui.inspect().find("已选第")==std::string::npos);
+    g.set(key,0);
+    auto next=ui.update(480,340);
+    CHECK(g.read(p.selection)=="已选第 1 行    （空行）");
+    CHECK(next.rows[1].name==g.read(p.selection) && first.rows[1].name!=next.rows[1].name);
+    CHECK(ui.stats().painted==1 && ui.stats().reused==4);
+    CHECK(svg(ui.update(480,17)).find("svg")!=std::string::npos);
+    ui.update(65,340);
+    ui.edit([&]{g.unmount(panel.scope);});
+    CHECK(ui.update(480,340).rows.empty());
+    reject([&]{g.read(p.selection);});
+}
+
 int main() try {
+    searchPanel();
     lineNumbers();
     identity();
     recording();

@@ -151,12 +151,26 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
             rows.push_back({key,(key%2 ? "蓝色 #" : "绿色 #")+std::to_string(key)});
         return g.modelSource("data",rows);
     }();
+    auto tape=action=="--search-replay" ? readFile(argument,64*1024*1024) : std::string{};
+    // Recognize the previous example's numeric rows in the initial graph.
+    // replay() still verifies the entire graph, model and every view.
+    auto header=std::string_view(tape).substr(0,tape.find('\n'));
+    bool legacy=header.find(R"({"key":"matches","op":"map")")!=header.npos;
     auto query=g.textField("query","输入关键词筛选");
-    g.label("matchesTitle","匹配行数");
-    auto matches=g.number("matches","匹配行数");
-    g.label("chosenTitle","已选键");
-    auto chosen=g.number("chosen","已选键");
-    auto items=g.keyedList("items");
+    ctg_value_in matches{},chosen{};
+    ctg_keyed_list_ports items;
+    if (legacy) {
+        g.label("matchesTitle","匹配行数");
+        matches=g.number("matches","匹配行数");
+        g.label("chosenTitle","已选键");
+        chosen=g.number("chosen","已选键");
+        items=g.keyedList("items");
+    } else {
+        auto panel=g.searchPanel("items");
+        g.wire(data,panel.source);
+        items=panel.list;
+        chosen=panel.selected;
+    }
     auto filter=g.modelFilter("filter");
     auto position=g.modelPosition("offset");
     auto selected=g.lastIndex("selection");
@@ -166,7 +180,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
     g.wire(filter.out,position.items);
     g.wire(items.scroll,position.scroll);
     g.wire(position.first,items.first);
-    g.wire(position.count,matches);
+    if (legacy) g.wire(position.count,matches);
     g.wire(items.activate,selected.in);
     g.wire(selected.value,chosen);
     if (action=="--search" || action=="--search-pick") {
@@ -180,7 +194,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
             g.update(480,640);
             if (size_t(rank)<=g.modelSize(filter.out)) {
                 if (rank>1) {
-                    g.scroll(60,320,rank-1);
+                    g.scroll(60,176,rank-1);
                     g.update(480,640);
                 }
                 g.route(CTG_ARROW_DOWN);
@@ -193,9 +207,9 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         if (recording) saveNewRecording(recording,g.stop());
     } else if (action=="--search-record") {
         g.record(true);
-        auto frame=[&]{g.update(480,430); std::cout<<g.inspect(true)<<'\n';};
+        auto frame=[&]{g.update(480,282); std::cout<<g.inspect(true)<<'\n';};
         frame();
-        g.scroll(60,320,74100);
+        g.scroll(60,176,74100);
         frame();
         g.route(CTG_TAB);
         g.editText(Edit::Compose,"lan",1,2);
@@ -212,12 +226,12 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         ListItem changed[]={{7,"蓝色同名"},{99999,"蓝色同名"},{42,"绿色"},{UINT32_MAX,"蓝色终点"}};
         g.set(data,changed);
         frame();
-        g.route(CTG_DOWN,60,362);
+        g.route(CTG_DOWN,60,220);
         std::swap(changed[0],changed[1]);
         changed[0].label="蓝色改名";
         g.set(data,changed);
         frame();
-        g.route(CTG_UP,60,362); // The row under the pointer now has a different key.
+        g.route(CTG_UP,60,220); // The row under the pointer now has a different key.
         frame();
         g.route(CTG_ARROW_DOWN);
         g.route(CTG_ENTER);
@@ -241,7 +255,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else {
-        g.replay(readFile(argument,64*1024*1024));
+        g.replay(tape);
         if (!source)
             std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
                      <<g.inspect(true)<<'\n'<<g.svg();

@@ -11,6 +11,7 @@ static_assert(sizeof(ctg_text_field_ports)==32 && sizeof(ctg_text_length_ports)=
 static_assert(sizeof(ctg_count_text_ports)==16 && sizeof(ctg_last_text_ports)==16);
 static_assert(sizeof(ctg_model_filter_ports)==24 && sizeof(ctg_model_position_ports)==40);
 static_assert(sizeof(ctg_keyed_list_ports)==40 && sizeof(ctg_model_out)==8);
+static_assert(sizeof(ctg_search_panel_ports)==72);
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"%d: %s: %s\n",__LINE__,#x,ctg_error()); return 1;} } while(0)
 
 static int lists(void) {
@@ -248,7 +249,45 @@ static int models(void) {
     return 0;
 }
 
+static int search_panel(void) {
+    ctg_graph* g=NULL;
+    ctg_search_panel_ports panel;
+    ctg_model_out rows;
+    ctg_value_out first,key;
+    ctg_text_value_in label;
+    ctg_bytes bytes;
+    CHECK(ctg_create(CTG_ABI_V1,&g)==CTG_OK);
+    CHECK(ctg_search_panel(g,"panel",NULL)==CTG_ARGUMENT);
+    CHECK(ctg_search_panel(g,NULL,&panel)==CTG_ARGUMENT);
+    CHECK(ctg_search_panel(g,"panel",&panel)==CTG_OK);
+    CHECK(ctg_text_label(g,"mirror",NULL)==CTG_ARGUMENT);
+    CHECK(ctg_text_label(g,"mirror",&label)==CTG_OK);
+    CHECK(ctg_text_label(g,"mirror",&label)==CTG_INVALID);
+    CHECK(ctg_model_lines(g,"source",(ctg_bytes){"a\n\nb",4},&rows)==CTG_OK);
+    CHECK(ctg_source(g,"start",0,&first)==CTG_OK);
+    CHECK(ctg_source(g,"chosen",2,&key)==CTG_OK);
+    CHECK(ctg_wire_model(g,rows,panel.source,CTG_BATCHED,NULL)==CTG_OK);
+    CHECK(ctg_wire_model(g,rows,panel.list.items,CTG_BATCHED,NULL)==CTG_OK);
+    CHECK(ctg_wire_value(g,first,panel.list.first,CTG_BATCHED,NULL)==CTG_OK);
+    CHECK(ctg_wire_value(g,key,panel.selected,CTG_BATCHED,NULL)==CTG_OK);
+    CHECK(ctg_wire_text_value(g,(ctg_text_value_out){key.id},label,CTG_BATCHED,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_text_value(g,panel.selection,label,CTG_BATCHED,NULL)==CTG_OK);
+    CHECK(ctg_update(g,480,440)==CTG_OK);
+    CHECK(ctg_read_text(g,panel.summary,&bytes)==CTG_OK && !strcmp(bytes.data,"共 3 行"));
+    CHECK(ctg_read_text(g,panel.selection,&bytes)==CTG_OK && !strcmp(bytes.data,"已选第 2 行    （空行）"));
+    CHECK(ctg_invoke(g,"panel/matches")==CTG_INVALID);
+    CHECK(ctg_invoke(g,"mirror")==CTG_INVALID);
+    CHECK(ctg_set(g,key,-1)==CTG_OK && ctg_update(g,480,440)==CTG_OK);
+    CHECK(ctg_read_text(g,panel.selection,&bytes)==CTG_OK && !strcmp(bytes.data,"尚未选择"));
+    CHECK(ctg_svg(g,&bytes)==CTG_OK);
+    const char* first_match=strstr(bytes.data,"尚未选择");
+    CHECK(first_match && strstr(first_match+1,"尚未选择"));
+    ctg_destroy(g);
+    return 0;
+}
+
 int main(void) {
+    CHECK(search_panel()==0);
     CHECK(lists()==0);
     CHECK(text_inputs()==0);
     CHECK(line_source()==0);

@@ -12,7 +12,7 @@ auto elapsed(Clock::time_point start) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
 }
 
-void bench(int count) {
+void bench(int count,bool withPanel) {
     Graph g;
     auto model=[&] {
         std::string lines;
@@ -23,7 +23,16 @@ void bench(int count) {
         return data;
     }();
     auto field=g.textField("query","搜索");
-    auto items=g.keyedList("items");
+    ctg_search_panel_ports panel{};
+    // Keep a selection near the end, visible for "42" and hidden for "421".
+    auto key=count-58;
+    auto label="行号 #"+std::to_string(key);
+    if (withPanel) {
+        panel=g.searchPanel("items");
+        g.wire(model,panel.source);
+        g.wire(g.source("selected",key),panel.selected);
+    }
+    auto items=withPanel ? panel.list : g.keyedList("items");
     auto filter=g.modelFilter("filter");
     auto position=g.modelPosition("position");
     g.wire(model,filter.items);
@@ -59,6 +68,11 @@ void bench(int count) {
             if (g.needsUpdate() || g.read(position.first)!=0 ||
                 g.read(position.count)!=sample.matches || g.modelSize(filter.out)!=size_t(sample.matches))
                 throw std::runtime_error("unexpected search result");
+            if (withPanel) {
+                auto visible=label.find(sample.query)!=std::string::npos;
+                auto expected="已选第 "+std::to_string(key)+" 行"+(visible ? "" : "（不在结果中）")+"    "+label;
+                if (g.read(panel.selection)!=expected) throw std::runtime_error("selection drift");
+            }
             if (i>=0) sample.micros[i]=time;
         }
     }
@@ -72,9 +86,11 @@ void bench(int count) {
 }
 }
 
-int main() try {
-    bench(100000);
-    bench(1000000);
+int main(int argc,char** argv) try {
+    bool panel=argc==2 && std::string_view(argv[1])=="--panel";
+    if (argc!=1 && !panel) throw std::invalid_argument("search_bench [--panel]");
+    bench(100000,panel);
+    bench(1000000,panel);
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

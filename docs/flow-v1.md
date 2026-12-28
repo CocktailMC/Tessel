@@ -127,6 +127,7 @@ int main() {
 | 统计文本事件次数 | `ctg_count_text` | `countText` | `count_text` |
 | 检查是否需要刷新视图 | `ctg_needs_update` | `needsUpdate` | `needs_update` |
 | 添加固定标签 | `ctg_label` | `label` | `label` |
+| 添加接收文本值的只读标签 | `ctg_text_label` | `textLabel` | `text_label` |
 
 - C 传入的初值和编辑载荷用 `ctg_bytes` 指定地址和字节数，最多 `INT32_MAX` 字节。长度不包含结尾的零字节，空串可传 `(ctg_bytes){0}`。函数返回后即可释放输入。无效 UTF-8、内嵌零和换行会被拒绝。输出字节仍遵循上文的图所有权规则。
 - 光标、选区、预编辑起点、选中长度及字符统计均按 Unicode 标量计算。`CTG_EDIT_COMPOSE` 设置预编辑，起点 -1 表示末尾，空串取消。`CTG_EDIT_INSERT` 提交片段并替换当前选区。`CTG_EDIT_PLACE` 按起点移动，方向键、Home、End 和 Place 可通过 `CTG_SHIFT` 扩选。完整行为见[单行输入框](text-input.md#路由与绘制)。
@@ -147,7 +148,7 @@ ctest --test-dir build-graph -R 'flow_text|graph_abi|graph_parity' --output-on-f
 
 ## 跨语言搜索与模型替换
 
-三种语言都能运行十万行搜索示例。输入 `42` 后应有 3970 项。按 ↓ 进入首项，按 End 再按回车选中键 99942。按 Home 再按 ↑ 返回输入框，清空查询可恢复全部行，并保留已选键。
+三种语言都能运行十万行搜索示例。输入 `42` 后应有 3970 项。按 ↓ 进入首项，按 End 再按回车，面板会显示「已选第 99942 行」及其原文。按 Home 再按 ↑ 返回输入框，把查询改成 `蓝`。第 99942 行是绿色条目，选择区会标出「不在结果中」。清空查询后仍保留选择。
 
 ```sh
 ./build/flow_cpp --search "$FONT"
@@ -155,7 +156,7 @@ ctest --test-dir build-graph -R 'flow_text|graph_abi|graph_parity' --output-on-f
 cargo run --manifest-path rust/Cargo.toml --example flow -- --search "$FONT"
 ```
 
-将输入框的已确认文本和数据源接到筛选节点。筛选结果同时驱动列表和滚动位置。用 `lastIndex` 保存激活事件携带的业务键，初值 -1 表示未选择。下面的无窗口示例中，两个同名项可以分别选择，改名和换序后仍能通过原键定位。
+将输入框的已确认文本和数据源接到筛选节点。筛选结果同时驱动搜索面板的列表和滚动位置。用 `lastIndex` 保存激活事件携带的业务键，初值 -1 表示未选择。下面的无窗口示例中，两个同名项可以分别选择。键 42 在换序后移到第 1 行，选择区会更新行号和原文。
 
 ```cpp
 #include <tessel/flow.hpp>
@@ -167,26 +168,29 @@ int main() {
     auto data = g.modelSource("data", rows);
     auto query = g.textField("query", "搜索");
     auto filter = g.modelFilter("filter");
-    auto list = g.keyedList("items");
+    auto panel = g.searchPanel("items");
+    auto list = panel.list;
     auto pos = g.modelPosition("offset");
     auto selected = g.lastIndex("selection");
     g.wire(data, filter.items);
+    g.wire(data, panel.source);
     g.wire(query.value, filter.query);
     g.wire(filter.out, list.items);
     g.wire(filter.out, pos.items);
     g.wire(list.scroll, pos.scroll);
     g.wire(pos.first, list.first);
     g.wire(list.activate, selected.in);
-    g.update(320, 240);
+    g.wire(selected.value, panel.selected);
+    g.update(480, 360);
     g.route(CTG_TAB);
     g.editText(Edit::Insert, "蓝");
-    g.update(320, 240);
+    g.update(480, 360);
     g.invoke("items/rows/42");
     ListItem next[] = {{42, "深蓝"}, {8, "蓝色"}};
     g.set(data, next);
-    g.update(320, 240);
+    g.update(480, 360);
     return g.read(pos.count) == 2 && g.read(selected.value) == 42 &&
-           g.modelItem(filter.out, 0).key == 42 ? 0 : 1;
+           g.read(panel.selection) == "已选第 1 行    深蓝" ? 0 : 1;
 }
 ```
 
@@ -198,6 +202,7 @@ int main() {
 | 子串筛选 | `ctg_model_filter` | `modelFilter` | `model_filter` |
 | 滚动位置及总数 | `ctg_model_position` | `modelPosition` | `model_position` |
 | 按键标识的虚拟列表 | `ctg_keyed_list` | `keyedList` | `keyed_list` |
+| 搜索结果面板 | `ctg_search_panel` | `searchPanel` | `search_panel` |
 | 连接模型值槽 | `ctg_wire_model` | `wire` | `wire_model` |
 | 读取项数 | `ctg_read_model_size` | `modelSize` | `model_size` |
 | 按显示索引读取一项 | `ctg_read_model_item` | `modelItem` | `model_item` |
@@ -215,7 +220,24 @@ int main() {
 ctest --test-dir build-graph -R 'flow_models|graph_abi|graph_parity' --output-on-failure
 ```
 
-录制头仅记初始模型项数。回放时需要提供相同的初始行、顺序和键，初始数据内容差异可能无法在首帧被发现。录制期间的外部模型替换会保存完整行数据。三个 Flow 示例的 `--search-replay` 使用内置数据。需要在自有文件上录制真实窗口操作时，见 [C++20 搜索应用](text-input.md#搜索应用)。
+录制期间的外部模型替换会保存完整行数据。[新版记录](#录制与回放)校验初始模型的键、顺序和内容。三个示例都能[录制文件搜索](#录制文件搜索)，也能识别之前使用两个数字框的录制头，按旧布局建图并完整校验旧视图。新面板录制需要新版示例和运行时。
+
+### 搜索面板的槽接口
+
+[SearchPanel](../include/tessel/search_panel.hpp) 是带中文状态提示的可挂载模块。原生 C++ 图用 `ui.mount("items", tessel::SearchPanel{})`，通过返回的 `ports` 连接。Flow 的模块作用域是 `panel.list.scope`。只需要列表时仍可单独使用 `keyedList`。
+
+| 端点 | 方向和类型 | 作用 |
+|---|---|---|
+| `source` | 输入模型值 | 未筛选的原表，决定选中行号和原文 |
+| `list.items` | 输入模型值 | 当前结果，须保持原表的键，决定可见行和数量 |
+| `list.first` | 输入整数值 | 结果中的首行索引，从 0 开始 |
+| `list.scroll`、`list.activate` | 输出整数事件 | 滚动增量和激活的业务键 |
+| `selected` | 输入整数值 | 已选业务键。负值表示未选择，0 是合法键 |
+| `summary`、`selection` | 输出文本值 | 结果摘要和选择提示，可读取或接到其他文本值输入 |
+
+- 业务键、原表行号和筛选结果的序号可以不同。行号从 1 开始。当前查询隐藏选中项时，面板仍显示其原文。原表删除该键时显示「已选条目已移除」。应用可以重置选择，也可保留键，待同键数据恢复时重新解析。
+- 空列表、无匹配项和未选择分别提示。空字符串标签在面板显示为「（空行）」，读取数据和命令行输出仍是空字符串。状态行无需焦点，辅助技术通过 `items/matches` 和 `items/chosen` 获取当前文本。窄窗口可能裁剪长文本，文本输出槽保留完整内容。
+- 只读文本标签接受 UTF-8 值线，例如 `g.wire(panel.summary, g.textLabel("copy"))`。它随值变化重绘并更新辅助技术名称，不响应激活。原生图也可以用 `ui.textLabel("copy")` 接收文本值。该标签与固定文案的 `label` 和接收输入事件的 `textField` 分开。
 
 ## 从文件选取一行
 

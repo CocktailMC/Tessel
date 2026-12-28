@@ -74,6 +74,10 @@ public:
     // Total rows in the shared backing store, including non-matches.
     std::size_t retainedRows() const { return data ? data->size() : 0; }
     const ListItem& at(std::size_t i) const;
+    // Display index in this snapshot, including any active filter. A known
+    // source position can speed up sparse keys and is always checked first.
+    std::optional<std::size_t> indexOf(std::uint32_t key,
+        std::optional<std::size_t> sourceIndex = {}) const;
     bool operator==(const ListModel&) const;
     ListModel matching(std::string_view query) const;
     template<class Predicate> ListModel filter(Predicate keep) const {
@@ -182,6 +186,7 @@ public:
     bool invoke(std::uint64_t id);
     bool focus(std::uint64_t id);
     void text(std::string key, std::string label, RowStyle = {});
+    ValueIn<std::string> textLabel(std::string key, RowStyle = {});
     void backend(std::string key, RowStyle = {});
     Number number(std::string key, std::string name = "计数", RowStyle = {64,40});
     Button button(std::string key, std::string label, RowStyle = {48,16});
@@ -193,6 +198,8 @@ public:
     ListPorts virtualList(std::string key, std::int64_t count,
         std::function<std::string(std::int64_t)> label, RowStyle = {}, std::size_t maxRows = 0);
     KeyedListPorts keyedList(std::string key, RowStyle = {}, std::size_t maxRows = 0);
+    // The placeholder is shared by painting and accessibility. Model labels stay unchanged.
+    KeyedListPorts keyedList(std::string key, RowStyle, std::size_t maxRows, std::string emptyLabel);
     void setLayout(Arrange);
     void setPaint(const std::string& key, RowPaint);
     ViewStats stats() const;

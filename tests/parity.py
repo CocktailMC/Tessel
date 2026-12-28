@@ -169,21 +169,46 @@ def verify_search(exes):
             assert tuple(map(int, values.split())) == (count, first, selected)
             assert raw == frames[i], f"search snapshot drift at view {i}"
             rows = json.loads(raw)["rows"]
-            assert (rows[2]["text"], rows[4]["text"]) == (str(count), str(selected))
-            assert [r["key"] for r in rows[5:]] == [f"items/rows/{k}" for k in keys]
+            summary, choice = rows[1:3]
+            assert [summary["key"], choice["key"]] == ["items/matches", "items/chosen"]
+            assert not any(r["invoke"] or r["focus"] for r in (summary, choice))
+            total = 100000 if i < 7 else 4 if i < 15 else 0
+            description = f"共 {total} 行"
+            if not total:
+                description = "列表为空"
+            elif not count:
+                description = "没有匹配项，请尝试其他关键词"
+            elif count != total:
+                description = f"匹配 {count} 行，" + description
+            assert summary["text"] == description
+            if selected == -1:
+                assert choice["text"] == "尚未选择"
+            elif i < 7:
+                assert choice["text"] == f"已选第 {selected} 行    蓝色 #{selected}"
+            else:
+                assert choice["text"] == [
+                    "已选第 2 行    蓝色同名", "已选第 1 行    蓝色改名", "已选第 1 行    蓝色改名",
+                    "已选第 2 行    蓝色同名", "已选第 2 行（不在结果中）    蓝色同名",
+                    "已选第 2 行    蓝色同名", "已选第 2 行    蓝色同名", "已选第 4 行    蓝色终点",
+                    "已选条目已移除",
+                ][i-7]
+            items = rows[3:]
+            assert [r["key"] for r in items] == [f"items/rows/{k}" for k in keys]
             focused = [r["key"].split("/")[-1] for r in rows if r["focus"]]
             assert focused == ([] if focus is None else [str(focus)])
-            for k, row in zip(keys, rows[5:]):
+            for k, row in zip(keys, items):
                 assert ids.setdefault(k, row["id"]) == row["id"]
             assert len(set(ids.values())) == len(ids)
             if i == 2:
                 assert rows[0]["preedit"] == "lan" and not rows[0]["text"]
             if i in (7, 8):
-                assert rows[5]["text"] == ("蓝色同名" if i == 7 else "蓝色改名")
-                assert rows[6]["text"] == "蓝色同名"
+                assert items[0]["text"] == ("蓝色同名" if i == 7 else "蓝色改名")
+                assert items[1]["text"] == "蓝色同名"
+            text = [e.text for e in ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}text")]
+            assert summary["text"] in text and choice["text"] in text
+            assert ("↑ ↓ 浏览   Enter 选中" in text) == bool(count)
             if keys:
-                text = ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}text")
-                assert [e.text for e in text[-len(keys):]] == [r["text"] for r in rows[5:]]
+                assert text[-len(keys):] == [r["text"] for r in items]
 
 
 def verify_files(exes):
@@ -266,6 +291,7 @@ def verify_file_recordings(exes):
         path = root / "search.tape"
         session("1\t条目 #1\n", "")
         session("", "没有结果")
+        session("", '{"key":"matches","op":"map"')
         session("", "42", "3971")
         tape = session("99942\t条目 #99942\n", "42", "3970")
         # Neither row is visible or a match. The view snapshots alone would still agree.

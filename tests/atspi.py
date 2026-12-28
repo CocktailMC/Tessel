@@ -103,51 +103,55 @@ def verify_text(rows):
 def verify_flow_search(window, rows):
     query = rows["query/field"]
     assert query.is_editable_text()
-    assert rows["matches"].get_name() == "匹配行数 100000"
-    assert rows["chosen"].get_name() == "已选键 -1"
+    assert rows["items/matches"].get_name() == "共 100000 行"
+    assert rows["items/chosen"].get_name() == "尚未选择"
+    for key in ("items/matches", "items/chosen"):
+        assert rows[key].get_role() == Atspi.Role.LABEL
+        assert not rows[key].get_state_set().contains(Atspi.StateType.FOCUSABLE)
     assert 5 < len(rows) < 20
 
     def find(key):
         return next((row for row in children(window) if row and row.get_accessible_id() == key), None)
 
     assert query.set_text_contents("42")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 3970")
+    wait_for(lambda: rows["items/matches"].get_name() == "匹配 3970 行，共 100000 行")
     item = wait_for(lambda: find("items/rows/42"))
     assert item.get_name() == "绿色 #42"
     assert item.get_attributes()["posinset"] == "1"
     assert item.get_attributes()["setsize"] == "3970"
     assert item.grab_focus() and item.do_action(0)
-    wait_for(lambda: rows["chosen"].get_name() == "已选键 42")
+    wait_for(lambda: rows["items/chosen"].get_name() == "已选第 42 行    绿色 #42")
     assert query.set_text_contents("无匹配项")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 0")
-    wait_for(lambda: window.get_child_count() == 5)
+    wait_for(lambda: rows["items/matches"].get_name() == "没有匹配项，请尝试其他关键词")
+    wait_for(lambda: window.get_child_count() == 3)
+    assert rows["items/chosen"].get_name() == "已选第 42 行（不在结果中）    绿色 #42"
     assert query.set_text_contents("蓝")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 50000")
+    wait_for(lambda: rows["items/matches"].get_name() == "匹配 50000 行，共 100000 行")
     third = wait_for(lambda: find("items/rows/5"))
     assert third.get_attributes()["posinset"] == "3"
     assert query.set_text_contents("")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 100000")
-    assert rows["chosen"].get_name() == "已选键 42"
+    wait_for(lambda: rows["items/matches"].get_name() == "共 100000 行")
+    assert rows["items/chosen"].get_name() == "已选第 42 行    绿色 #42"
     print("AT-SPI Flow model search, stable selection and clearing passed")
 
 
 def verify_flow_file(window, rows):
     query = rows["query/field"]
-    assert rows["matches"].get_name() == "匹配行数 100000"
+    assert rows["items/matches"].get_name() == "共 100000 行"
     assert rows["items/rows/1"].get_name() == "首行"
     assert query.set_text_contents("铅笔")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 2")
-    wait_for(lambda: window.get_child_count() == 7)
+    wait_for(lambda: rows["items/matches"].get_name() == "匹配 2 行，共 100000 行")
+    wait_for(lambda: window.get_child_count() == 5)
     results = {r.get_accessible_id(): r for r in children(window)}
     item = results["items/rows/99999"]
     assert item.get_name() == results["items/rows/2"].get_name() == "蓝色铅笔"
     assert item.get_attributes()["posinset"] == "2"
     assert item.get_attributes()["setsize"] == "2"
     assert item.grab_focus() and item.do_action(0)
-    wait_for(lambda: rows["chosen"].get_name() == "已选键 99999")
+    wait_for(lambda: rows["items/chosen"].get_name() == "已选第 99999 行    蓝色铅笔")
     assert query.set_text_contents("首行")
-    wait_for(lambda: rows["matches"].get_name() == "匹配行数 1")
-    assert rows["chosen"].get_name() == "已选键 99999"
+    wait_for(lambda: rows["items/matches"].get_name() == "匹配 1 行，共 100000 行")
+    assert rows["items/chosen"].get_name() == "已选第 99999 行（不在结果中）    蓝色铅笔"
 
 
 def verify_search(rows):

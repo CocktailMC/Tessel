@@ -127,12 +127,32 @@ fn search_demo(
             .collect();
         g.model_source("data", &rows)?
     };
+    let tape = if let Search::Replay(path) = action {
+        if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
+            return Err("recording too large".into());
+        }
+        Some(std::fs::read(path)?)
+    } else {
+        None
+    };
+    // Old recordings need the previous numeric rows and wire order.
+    let legacy = tape.as_ref().is_some_and(|bytes| {
+        let header = bytes.split(|&b| b == b'\n').next().unwrap_or_default();
+        let marker = br#"{"key":"matches","op":"map""#;
+        header.windows(marker.len()).any(|w| w == marker)
+    });
     let query = g.text_field("query", "输入关键词筛选", "")?;
-    g.label("matchesTitle", "匹配行数")?;
-    let matches = g.number("matches", "匹配行数")?;
-    g.label("chosenTitle", "已选键")?;
-    let chosen = g.number("chosen", "已选键")?;
-    let items = g.keyed_list("items", 32, 0)?;
+    let (items, matches, chosen) = if legacy {
+        g.label("matchesTitle", "匹配行数")?;
+        let matches = g.number("matches", "匹配行数")?;
+        g.label("chosenTitle", "已选键")?;
+        let chosen = g.number("chosen", "已选键")?;
+        (g.keyed_list("items", 32, 0)?, Some(matches), chosen)
+    } else {
+        let panel = g.search_panel("items")?;
+        g.wire_model(model, panel.source, Policy::Batched)?;
+        (panel.list, None, panel.selected)
+    };
     let filter = g.model_filter("filter")?;
     let position = g.model_position("offset")?;
     let selected = g.last_index("selection", -1)?;
@@ -142,14 +162,13 @@ fn search_demo(
     g.wire_model(filter.out, position.items, Policy::Batched)?;
     g.wire_i64_event(items.scroll, position.scroll, Policy::Batched)?;
     g.wire_value(position.first, items.first, Policy::Batched)?;
-    g.wire_value(position.count, matches, Policy::Batched)?;
+    if let Some(matches) = matches {
+        g.wire_value(position.count, matches, Policy::Batched)?;
+    }
     g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
     g.wire_value(selected.value, chosen, Policy::Batched)?;
-    if let Search::Replay(path) = action {
-        if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
-            return Err("recording too large".into());
-        }
-        g.replay(&std::fs::read(path)?)?;
+    if let Some(tape) = tape {
+        g.replay(&tape)?;
         if source.is_none() {
             println!(
                 "{} {} {}",
@@ -173,7 +192,7 @@ fn search_demo(
             g.update(480, 640)?;
             if rank as usize <= g.model_size(filter.out)? {
                 if rank > 1 {
-                    g.scroll(60., 320., rank - 1)?;
+                    g.scroll(60., 176., rank - 1)?;
                     g.update(480, 640)?;
                 }
                 g.route(Input::ArrowDown, 0., 0., false, false)?;

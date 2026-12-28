@@ -2,6 +2,7 @@
 #include <tessel/counter_panel.hpp>
 #include <tessel/model_position.hpp>
 #include <tessel/paint.hpp>
+#include <tessel/search_panel.hpp>
 #include "editor.hpp"
 #ifdef CTG_GUI
 #include <tessel/native.hpp>
@@ -254,6 +255,21 @@ ctg_status ctg_keyed_list(ctg_graph* g,const char* key,uint32_t height,uint32_t 
 }
 ctg_status ctg_label(ctg_graph* g,const char* key,const char* label) {
     return with(g,[&](auto& c){ c.ui.text(stringArg(key),stringArg(label)); });
+}
+ctg_status ctg_text_label(ctg_graph* g,const char* key,ctg_text_value_in* out) {
+    return result(g,out,[&](ctg_graph& c){
+        return ctg_text_value_in{c.keep(c.ui.textLabel(stringArg(key)))};
+    });
+}
+ctg_status ctg_search_panel(ctg_graph* g,const char* key,ctg_search_panel_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto panel=c.ui.mount(stringArg(key),SearchPanel{});
+        auto& p=panel.ports;
+        ctg_keyed_list_ports list{{c.keep(panel.scope)},{c.keep(p.list.items)},{c.keep(p.list.first)},
+                                  {c.keep(p.list.scroll)},{c.keep(p.list.activate)}};
+        return ctg_search_panel_ports{list,{c.keep(p.source)},{c.keep(p.selected)},
+                                      {c.keep(p.summary)},{c.keep(p.selection)}};
+    });
 }
 ctg_status ctg_text_field(ctg_graph* g,const char* key,const char* label,ctg_bytes initial,ctg_text_field_ports* out) {
     return result(g,out,[&](ctg_graph& c){

@@ -79,7 +79,9 @@ public:
     auto keyedList(const char* key,uint32_t height=32,uint32_t limit=0) {
         return get<ctg_keyed_list_ports>(ctg_keyed_list,key,height,limit);
     }
+    auto searchPanel(const char* key) { return get<ctg_search_panel_ports>(ctg_search_panel,key); }
     void label(const char* key,const char* title) { check(ctg_label(g.get(),key,title)); }
+    auto textLabel(const char* key) { return get<ctg_text_value_in>(ctg_text_label,key); }
     auto textField(const char* key,const char* title,std::string_view initial={}) {
         return get<ctg_text_field_ports>(ctg_text_field,key,title,ctg_bytes{initial.data(),initial.size()});
     }

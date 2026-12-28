@@ -88,6 +88,12 @@ typedef struct {
     ctg_value_in first;
     ctg_i64_event_out scroll,activate;
 } ctg_keyed_list_ports;
+typedef struct {
+    ctg_keyed_list_ports list;
+    ctg_model_in source;
+    ctg_value_in selected;
+    ctg_text_value_out summary,selection;
+} ctg_search_panel_ports;
 
 CTG_API uint32_t ctg_abi_version(void);
 // Error string is thread-local, valid until the next status-returning call.
@@ -122,7 +128,12 @@ CTG_API ctg_status ctg_model_filter(ctg_graph*,const char* key,ctg_model_filter_
 CTG_API ctg_status ctg_model_position(ctg_graph*,const char* key,ctg_model_position_ports*);
 // first is a display index. activate carries a stable key, also used in "<key>/rows/<item key>".
 CTG_API ctg_status ctg_keyed_list(ctg_graph*,const char* key,uint32_t row_height,uint32_t max_rows,ctg_keyed_list_ports*);
+// Chinese search results. Wire the original model to source, the filtered
+// model to list.items and a stable key (negative for none) to selected.
+CTG_API ctg_status ctg_search_panel(ctg_graph*,const char* key,ctg_search_panel_ports*);
 CTG_API ctg_status ctg_label(ctg_graph*,const char* key,const char* label);
+// Read-only label. Its accessible name follows the connected text value.
+CTG_API ctg_status ctg_text_label(ctg_graph*,const char* key,ctg_text_value_in*);
 // Field row key is "<key>/field". Initial and edit bytes are copied by size,
 // without a terminator. NULL data is allowed only for an empty string.
 CTG_API ctg_status ctg_text_field(ctg_graph*,const char* key,const char* label,

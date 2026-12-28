@@ -84,6 +84,16 @@ pub struct KeyedList {
     /// Stable item key, independent of the current display index.
     pub activate: I64EventOut,
 }
+/// Chinese search results with a stable selection in the original model.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SearchPanel {
+    pub list: KeyedList,
+    pub source: ModelIn,
+    pub selected: ValueIn,
+    pub summary: TextValueOut,
+    pub selection: TextValueOut,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TextField {
@@ -317,6 +327,8 @@ unsafe extern "C" {
     fn ctg_read_model_size(g: Raw, model: ModelOut, out: *mut usize) -> i32;
     fn ctg_read_model_item(g: Raw, model: ModelOut, index: usize, out: *mut ReturnedItem) -> i32;
     fn ctg_label(g: Raw, k: *const c_char, title: *const c_char) -> i32;
+    fn ctg_text_label(g: Raw, k: *const c_char, out: *mut TextValueIn) -> i32;
+    fn ctg_search_panel(g: Raw, k: *const c_char, out: *mut SearchPanel) -> i32;
     fn ctg_text_field(
         g: Raw,
         k: *const c_char,
@@ -505,6 +517,14 @@ impl Graph {
     }
     pub fn model_position(&mut self, key: &str) -> Result<ModelPosition> {
         get!(ctg_model_position, self.ptr(), string(key)?.as_ptr())
+    }
+    /// Bind the original model to source and filtered rows to list.items.
+    pub fn search_panel(&mut self, key: &str) -> Result<SearchPanel> {
+        get!(ctg_search_panel, self.ptr(), string(key)?.as_ptr())
+    }
+    /// A non-interactive label driven by a text value slot.
+    pub fn text_label(&mut self, key: &str) -> Result<TextValueIn> {
+        get!(ctg_text_label, self.ptr(), string(key)?.as_ptr())
     }
     pub fn keyed_list(&mut self, key: &str, height: u32, limit: u32) -> Result<KeyedList> {
         get!(
@@ -875,6 +895,34 @@ fn lines_copy_and_validate_before_creating_a_source() -> Result<()> {
     assert_eq!(g.model_item(model, 0)?, (1, "abc".into()));
     assert_eq!(g.model_item(model, 1)?, (2, String::new()));
     assert_eq!(g.model_item(model, 2)?, (3, "abc".into()));
+    Ok(())
+}
+
+#[test]
+fn search_status_tracks_selection_and_original_order() -> Result<()> {
+    use Policy::Batched;
+    let mut g = Graph::new()?;
+    let all = g.model_source("all", &[(10, "红"), (0, "蓝")])?;
+    let hits = g.model_source("hits", &[(10, "红")])?;
+    let first = g.source("start", 0)?;
+    let selected = g.source("selected", 0)?;
+    let panel = g.search_panel("panel")?;
+    let label = g.text_label("copy")?;
+    g.wire_model(all, panel.source, Batched)?;
+    g.wire_model(hits, panel.list.items, Batched)?;
+    g.wire_value(first, panel.list.first, Batched)?;
+    g.wire_value(selected, panel.selected, Batched)?;
+    g.wire_text_value(panel.selection, label, Batched)?;
+    g.update(480, 400)?;
+    assert_eq!(g.read_text(panel.summary)?, "匹配 1 行，共 2 行");
+    let hidden = g.read_text(panel.selection)?;
+    assert_eq!(hidden, "已选第 2 行（不在结果中）    蓝");
+    assert_eq!(g.svg()?.matches(&hidden).count(), 2);
+    g.set_model(all, &[(0, "绿"), (10, "红")])?;
+    g.set_model(hits, &[(0, "绿")])?;
+    g.update(480, 400)?;
+    assert_eq!(g.read_text(panel.selection)?, "已选第 1 行    绿");
+    assert!(!g.inspect(false)?.contains("绿"));
     Ok(())
 }
 

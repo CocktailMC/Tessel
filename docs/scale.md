@@ -99,6 +99,12 @@ int main() {
 
 运行 `ctest --test-dir build-graph -R 'keyed_list|list_search|flow_models' --output-on-failure` 可验证十万项筛选、改名、焦点、回滚、模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。通过动态库使用时，见 [Flow 三语言搜索示例](flow-v1.md#跨语言搜索与模型替换)。
 
+### 选择定位
+
+`model.indexOf(key)` 返回当前快照中从 0 开始的显示索引，键不存在时返回空的 `std::optional`。键 0 和显示索引 0 都是有效值。已知原表索引时可以传给 `hits.indexOf(key, sourceIndex)`。运行时先核对该位置的键，即使原表已换序，过期的提示也不会指向错误的行。
+
+[搜索面板](flow-v1.md#搜索面板的槽接口)只在原表或选择键变化时重新查找行号和原文。查询变化时，用原表索引检查该项是否仍在结果中。对于 `fromLines` 生成的行号键，可直接定位原始行。共享原表的筛选切片按序保存偏移量，已知原表位置时可二分查找。任意业务键找不到有效提示时需要线性查找，以节省常驻索引占用的内存。
+
 ### 连续输入与资源回收
 
 `ListModel::matching(query)` 适合单次查询。连续输入可像上例那样把 `ListMatcher{}` 传给 `combine`，每个筛选节点使用一个实例。Flow 的 `ctg_model_filter` 和原生 `search_list` 已采用该实现。查询区分大小写，按 UTF-8 子串匹配。
@@ -124,9 +130,12 @@ int main() {
 cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DTESSEL_BUILD_GUI=OFF -DBUILD_TESTING=ON
 cmake --build build-bench --target search_bench -j2
 ./build-bench/search_bench
+./build-bench/search_bench --panel
 ```
 
 程序分别加载十万行和百万行，记录解析及创建模型源的耗时。每轮按固定顺序替换输入框文字，覆盖全匹配、逐步缩小、无结果和清空。预热两轮后，每个查询采样 30 次，输出中位数和第 95 百分位耗时，单位为微秒。计时包含编辑事件、图传播、筛选和视图快照更新。文件读取、原生字形排版及 GPU 绘制不在计时范围内。基准检查每步结果，耗时仅用于同机比较。
+
+默认模式使用基础虚拟列表。`--panel` 改用搜索面板，预先选中靠近表尾的行。每轮从 `42` 变为 `421` 时，该行会被筛掉，清空查询后又出现。程序在计时结束后核对面板保留的行号、文本和筛选提示。
 
 ### 结果变化与滚动时序
 
