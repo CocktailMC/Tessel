@@ -3,6 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
 
 #define TRY(expr) do { if ((expr)!=CTG_OK) { fprintf(stderr,"%s\n",ctg_error()); goto end; } } while(0)
 static ctg_status text_frame(ctg_graph* g) {
@@ -67,25 +72,41 @@ end:
     return 1;
 }
 
-static int read_lines(ctg_graph* g,const char* path,ctg_model_out* out) {
+static int load_file(ctg_graph* g,const char* path,ctg_model_out* model) {
     FILE* file=fopen(path,"rb");
-    char* lines=NULL;
+    char* data=NULL;
     int ok=0;
     if (!file || fseek(file,0,SEEK_END)) goto end;
     long size=ftell(file);
-    if (size<0 || size>INT32_MAX || fseek(file,0,SEEK_SET)) goto end;
+    if (size<0 || size>(model ? INT32_MAX : 64*1024*1024) || fseek(file,0,SEEK_SET)) goto end;
     if (size) {
-        lines=malloc((size_t)size);
-        if (!lines || fread(lines,1,(size_t)size,file)!=(size_t)size) goto end;
+        data=malloc((size_t)size);
+        if (!data || fread(data,1,(size_t)size,file)!=(size_t)size) goto end;
     }
     if (fgetc(file)!=EOF || ferror(file)) goto end;
-    ok=ctg_model_lines(g,"data",(ctg_bytes){lines,(size_t)size},out)==CTG_OK;
+    ok=(model ? ctg_model_lines(g,"file",(ctg_bytes){data,(size_t)size},model)
+              : ctg_replay(g,data,(size_t)size))==CTG_OK;
     if (!ok) fprintf(stderr,"%s\n",ctg_error());
 end:
-    free(lines);
+    free(data);
     if (file) fclose(file);
-    if (!ok) fprintf(stderr,"cannot load UTF-8 list: %s\n",path);
+    if (!ok) fprintf(stderr,"cannot load %s: %s\n",model ? "UTF-8 list" : "recording",path);
     return ok;
+}
+
+static int save_recording(const char* path,ctg_bytes tape) {
+#ifdef _WIN32
+    // The legacy Windows CRT may ignore fopen's exclusive 'x' flag.
+    int fd=_open(path,_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,_S_IREAD|_S_IWRITE);
+    if (fd<0) return 0;
+    int n=_write(fd,tape.data,(unsigned)tape.size);
+    return _close(fd)==0 && n>=0 && (size_t)n==tape.size;
+#else
+    FILE* file=fopen(path,"wbx");
+    if (!file) return 0;
+    size_t n=fwrite(tape.data,1,tape.size,file);
+    return fclose(file)==0 && n==tape.size;
+#endif
 }
 
 static int32_t result_rank(const char* text) {
@@ -119,15 +140,21 @@ int main(int argc,char** argv) {
     ctg_value_out left,right;
     ctg_bytes bytes;
     int64_t x,y;
-    FILE* file=NULL;
-    char* data=NULL;
+    const char* recording=NULL;
     int rc=1;
     TRY(ctg_create(CTG_ABI_V1,&g));
+    if (((argc==6 && !strcmp(argv[1],"--search")) ||
+         ((argc==6 || argc==7) && !strcmp(argv[1],"--search-pick"))) &&
+        !strcmp(argv[argc-2],"--record")) {
+        recording=argv[argc-1];
+        argc-=2;
+    }
     int list=argc==3 && (!strcmp(argv[1],"--list") || !strcmp(argv[1],"--list-replay"));
     int pick=(argc==4 || argc==5) && !strcmp(argv[1],"--search-pick");
     int search_window=(argc==3 || argc==4) && !strcmp(argv[1],"--search");
-    int search=pick || search_window || (argc==3 && !strcmp(argv[1],"--search-replay"));
-    const char* source=pick ? argv[2] : (search_window && argc==4 ? argv[3] : NULL);
+    int search_replay=(argc==3 || argc==4) && !strcmp(argv[1],"--search-replay");
+    int search=pick || search_window || search_replay;
+    const char* source=pick ? argv[2] : (search && argc==4 ? argv[3] : NULL);
     int32_t rank=pick && argc==5 ? result_rank(argv[4]) : 1;
     if (!rank) { fputs("invalid result rank\n",stderr); goto end; }
     int text=argc==3 && (!strcmp(argv[1],"--text") || !strcmp(argv[1],"--text-record") || !strcmp(argv[1],"--text-replay"));
@@ -142,7 +169,7 @@ int main(int argc,char** argv) {
         ctg_model_position_ports position;
         ctg_index_ports selected;
         if (source) {
-            if (!read_lines(g,source,&model)) goto end;
+            if (!load_file(g,source,&model)) goto end;
         } else TRY(search_data(g,&model));
         TRY(ctg_text_field(g,"query","输入关键词筛选",(ctg_bytes){0},&field));
         TRY(ctg_label(g,"matchesTitle","匹配行数"));
@@ -215,6 +242,7 @@ int main(int argc,char** argv) {
         right=b.value;
     }
     if (pick || search_window) {
+        if (recording) TRY(ctg_record(g,1));
         TRY(ctg_update(g,480,640));
         TRY(ctg_route(g,CTG_TAB,0,0,0));
         if (pick) {
@@ -226,28 +254,26 @@ int main(int argc,char** argv) {
             }
             TRY(ctg_update(g,480,640));
             TRY(ctg_read_model_size(g,filter.out,&count));
-            if ((size_t)rank>count) { rc=0; goto end; }
-            if (rank>1) {
-                TRY(ctg_scroll(g,60,320,rank-1));
+            if ((size_t)rank<=count) {
+                if (rank>1) {
+                    TRY(ctg_scroll(g,60,320,rank-1));
+                    TRY(ctg_update(g,480,640));
+                }
+                TRY(ctg_route(g,CTG_ARROW_DOWN,0,0,0));
+                TRY(ctg_route(g,CTG_ENTER,0,0,0));
                 TRY(ctg_update(g,480,640));
+                ctg_list_item expected;
+                TRY(ctg_read_model_item(g,filter.out,(size_t)(rank-1),&expected));
+                TRY(ctg_read(g,right,&y));
+                if (y!=expected.key) { fputs("could not select requested result\n",stderr); goto end; }
             }
-            TRY(ctg_route(g,CTG_ARROW_DOWN,0,0,0));
-            TRY(ctg_route(g,CTG_ENTER,0,0,0));
-            TRY(ctg_update(g,480,640));
         } else TRY(ctg_run(g,"Tessel Flow Search",480,640,argv[2]));
-        TRY(ctg_read(g,right,&y));
-        if (pick) {
-            ctg_list_item expected;
-            TRY(ctg_read_model_item(g,filter.out,(size_t)(rank-1),&expected));
-            if (y!=expected.key) { fputs("could not select requested result\n",stderr); goto end; }
+        if (recording) {
+            TRY(ctg_stop(g,&bytes));
+            if (!save_recording(recording,bytes)) { perror("cannot save recording"); goto end; }
         }
-        if (source && y>0) {
-            ctg_list_item item;
-            TRY(ctg_read_model_item(g,model,(size_t)(y-1),&item));
-            printf("%lld\t",(long long)y);
-            fwrite(item.label.data,1,item.label.size,stdout);
-            putchar('\n');
-        }
+    } else if (search_replay && source) {
+        if (!load_file(g,argv[2],NULL)) goto end;
     } else if (text && !strcmp(argv[1],"--text-record")) {
         rc=record_text(g,argv[2]);
         goto end;
@@ -260,13 +286,7 @@ int main(int argc,char** argv) {
     } else if (argc==2) {
         TRY(ctg_run(g,"Tessel Panels",420,440,argv[1]));
     } else if (argc==3 && (list || text || search || !strcmp(argv[1],"--replay"))) {
-        file=fopen(argv[2],"rb");
-        if (!file || fseek(file,0,SEEK_END)) goto end;
-        long n=ftell(file);
-        if (n<=0 || n>64*1024*1024 || fseek(file,0,SEEK_SET)) goto end;
-        data=malloc((size_t)n);
-        if (!data || fread(data,1,(size_t)n,file)!=(size_t)n) goto end;
-        TRY(ctg_replay(g,data,(size_t)n));
+        if (!load_file(g,argv[2],NULL)) goto end;
         TRY(ctg_read(g,left,&x));
         TRY(ctg_read(g,right,&y));
         if (search) {
@@ -288,11 +308,19 @@ int main(int argc,char** argv) {
         puts(bytes.data);
         TRY(ctg_svg(g,&bytes));
         fwrite(bytes.data,1,bytes.size,stdout);
-    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt] | --search-pick lines.txt query [rank] | --search-replay file\n"); goto end; }
+    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt [--record tape]] | --search-pick lines.txt query [rank] [--record tape] | --search-replay tape [lines.txt]\n"); goto end; }
+    if (source) {
+        TRY(ctg_read(g,right,&y));
+        if (y>0) {
+            ctg_list_item item;
+            TRY(ctg_read_model_item(g,model,(size_t)(y-1),&item));
+            printf("%lld\t",(long long)y);
+            fwrite(item.label.data,1,item.label.size,stdout);
+            putchar('\n');
+        }
+    }
     rc=0;
 end:
-    free(data);
-    if (file) fclose(file);
     ctg_destroy(g);
     return rc;
 }

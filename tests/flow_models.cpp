@@ -165,6 +165,10 @@ void lineSource() {
     g.set(data,rows);
     g.tick();
     auto tape=g.stop();
+    Graph changed;
+    auto other=changed.modelLines("data","🍵\n\n茶");
+    rejects(CTG_INVALID,[&]{changed.replay(tape);});
+    CHECK(changed.state().frame==0 && changed.modelItem(other,2)==ListItem{3,"茶"});
     Graph copy;
     auto source=copy.modelLines("data","🍵\n\n🍵");
     copy.replay(tape);

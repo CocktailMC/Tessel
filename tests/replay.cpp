@@ -72,6 +72,7 @@ void inputs() {
     a.g.tick();
     CHECK(a.calls==2 && a.g.read(a.acc.value)==42);
     auto tape=a.g.stopRecording();
+    CHECK(tape.starts_with("TESSEL/1 "));
     b.g.replay(tape);
     CHECK(b.calls==0 && b.g.read(b.acc.value)==42);
     CHECK(b.g.inspect(true)==a.g.inspect(true));
@@ -86,5 +87,59 @@ void inputs() {
     Graph wrong;
     reject([&]{wrong.replay(tape);});
 }
-int main() try { interactive(); inputs(); }
+void models() {
+    ListModel all({{UINT32_MAX,"蓝🍵"},{7,""},{9,"B"}});
+    auto record=[](const ListModel& model,bool payloads=true) {
+        Graph g;
+        g.source("rows",model);
+        g.record(payloads);
+        g.tick();
+        return g.stopRecording();
+    };
+    auto tape=record(all);
+    CHECK(tape.starts_with("TESSEL/2 "));
+    CHECK(tape.ends_with(" 16:b2a87d3b749669df\ntick\nfinish\n"));
+    CHECK(tape.find("蓝🍵")==std::string::npos);
+    CHECK(record(all,false)=="TESSEL/METADATA/1\n1 tick\n1 finish\n");
+    Graph g;
+    auto data=g.source("rows",all);
+    for (auto changed:{
+        ListModel({{UINT32_MAX,"蓝🍵"},{7,""},{8,"B"}}),
+        ListModel({{UINT32_MAX,"蓝🍵"},{7,""},{9,"A"}}),
+        ListModel({{UINT32_MAX,"蓝🍵"},{9,"B"},{7,""}})
+    }) {
+        reject([&]{g.replay(record(changed));});
+        CHECK(!g.frame() && g.read(data)==all);
+    }
+    auto at=tape.find(" 16:");
+    CHECK(at!=std::string::npos);
+    auto suffix=tape.substr(tape.find('\n'));
+    reject([&]{g.replay(tape.substr(0,at)+" 0:"+suffix);});
+    reject([&]{g.replay(tape.substr(0,at)+" 16:abc");});
+    g.replay(tape);
+    CHECK(g.frame()==1 && g.read(data)==all);
+
+    Graph legacy;
+    legacy.source("rows",all);
+    auto v1=tape.substr(0,at)+suffix;
+    v1[7]='1';
+    legacy.replay(v1);
+    CHECK(legacy.frame()==1);
+
+    // Distinct slices can share the same underlying storage and size.
+    auto first=all.matching("蓝"),last=all.matching("B");
+    Graph a,b;
+    a.source("left",first);
+    a.source("right",last);
+    b.source("left",first);
+    b.source("right",first);
+    a.record(true);
+    auto slices=a.stopRecording();
+    reject([&]{b.replay(slices);});
+    Graph equivalent;
+    equivalent.source("left",ListModel({{UINT32_MAX,"蓝🍵"}}));
+    equivalent.source("right",ListModel({{9,"B"}}));
+    equivalent.replay(slices);
+}
+int main() try { interactive(); inputs(); models(); }
 catch (const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

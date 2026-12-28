@@ -245,21 +245,46 @@ TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml \
 
 三个命令都应输出行号 4 和 `蓝色钢笔`。用 `'' 3` 替换 `蓝 2` 则选取原文件第三行。若只有 C++ 编译器，可省略 `-DTESSEL_BUILD_C23=ON`，只构建 `flow_cpp`。
 
+### 录制文件搜索
+
+三个程序都支持在文件搜索命令末尾加 `--record 新文件`。可录制原生窗口的实际操作，也可录制无窗口选行。沿用上面的四行文件，下面用 C23 录制，再用 C++ 和 Rust 回放。三次都应选中第 4 行。
+
+```sh
+session="$(mktemp -d)"
+./build-graph/flow_c23 --search-pick build-graph/items.txt 蓝 2 --record "$session/pick.tape"
+./build-graph/flow_cpp --search-replay "$session/pick.tape" build-graph/items.txt
+TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml \
+  --no-default-features --example flow -- --search-replay "$session/pick.tape" build-graph/items.txt
+```
+
+要录制窗口，先准备 GUI 构建和字体。正常关闭窗口后，下面的第二条命令可以在无窗口环境复核选行。
+
+```sh
+./build/flow_cpp --search "$FONT" build-graph/items.txt --record "$session/window.tape"
+./build-graph/flow_c23 --search-replay "$session/window.tape" build-graph/items.txt
+```
+
+- 录制在选行结束或窗口关闭后独占创建文件。请指定可写的新路径。已有文件会保留，保存失败时命令返回非零状态。未选中、查询无结果或序号超出结果范围也可录制，回放成功后标准输出同样为空。
+- 回放须提供相同的逻辑行和顺序。路径、可选的 UTF-8 BOM 和 LF 或 CRLF 换行方式可以不同。回放从原始行号取回最后一次选中的文本，即便随后改变了查询。省略文件参数的 `--search-replay` 仍用于内置示例。
+- 文件搜索的记录省去原文件路径和整份初始行表，仍可能包含输入、预编辑、屏幕上出现的行和所选内容。只回放可信记录，分享前先检查隐私。
+
 ### 文件格式和内存
 
 - 由应用读入文件字节。传给 `ctg_model_lines` 的是 `ctg_bytes`，C++20 接收 `std::string_view`，Rust 接收 `&[u8]`。三者都调用同一个解析器，返回可用 `set` 或 `set_model` 替换的模型源。直接链接 `tessel_graph` 的程序也可用 `ListModel::fromLines` 构造快照。
 - 使用 UTF-8，允许开头有一个 BOM。换行可以是 LF 或 CRLF。空行占一个行号，重复行和行首尾空格都会保留。末尾换行结束最后一项。空文件和只含 BOM 的文件均为零行。标签遵循单行输入约束，拒绝无效 UTF-8、制表符、NUL、单独的 CR 等控制字符，并报告出错行号。
 - 行号在同一份文件的各次筛选中保持不变。跨文件重排或增删行时若需保留业务身份，请改用显式键的 `modelSource`。Flow v1 单次输入上限为 `INT32_MAX` 字节。加载期间原始字节和解析出的行同时占用内存，函数返回后即可释放输入。筛选仍在图线程同步执行，首次查询或改写关键词可能扫描全表。
 
-Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-file "$FONT"`。该测试自行创建十万行的临时文件，通过辅助技术接口在两个同名结果中选择原始第 99999 行，改变查询后再核对退出时输出的行号和标签。
+Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-file "$FONT"`。该测试自行创建十万行的临时文件，通过辅助技术接口在两个同名结果中选择原始第 99999 行，改变查询后再核对退出时和无窗口回放时输出的行号与标签。
 
 ## 录制与回放
 
 默认不录制。调用 `record()` 只保存操作类型和逻辑帧序号，不足以回放。只有 `record(true)` 才保存可回放载荷。原 C++ 图用 `g.record(true)` 或 `ui.record(true)`，UI 已有首帧时用后者。ABI 使用 `ctg_record(g,1)`。首次交互前开始，在空闲点调用 `stopRecording()` 或 `ctg_stop`。记录和带值快照可能含私有数据，分享前先检查。
 
-- 在新的同构图上调用 `ui.replay(tape)` 或 `ctg_replay`。录制头包含初始拓扑与可编码的初值。自定义计算函数必须保持一致且为纯函数。记录采用独立的 TESSEL/1 格式，字符串按字节长度编码，不依赖本机指针或 RTTI 名称。
+- 在新的同构图上调用 `ui.replay(tape)` 或 `ctg_replay`。录制头包含初始拓扑与可编码的初值。自定义计算函数必须保持一致且为纯函数。记录格式独立于 Flow v1 ABI，字符串按字节长度编码，不依赖本机指针或 RTTI 名称。
+- 含初始 `ListModel` 输出的载荷记录使用 `TESSEL/2`。在原图描述之后追加一个长度字段，按检查器的节点顺序拼接每个模型的 16 位小写十六进制校验值。每个值使用 FNV-1a 64，依次输入行数、每行的键、标签字节数和标签原始字节。键使用 32 位无符号整数，两个长度使用 64 位无符号整数，均为小端序。校验在首个操作前发现数据偏差，不能用于鉴别来源或防篡改。
+- 没有初始模型输出时沿用 `TESSEL/1`。旧记录仍可回放，但旧格式只能核对初始项数与后续视图，可能漏掉屏外变化。读取新版模型记录需要更新运行时。只记元数据的格式保持不变。
 - 以 tick 为逻辑时钟，保存批次边界、输入、外部数据、异步完成值、焦点、尺寸、后端标记、事务改线及卸载。回放不启动真实任务，不执行 effect，按记录注入结果。实时钟或随机数应作为源输入。回放不重现墙钟等待时间。
-- 记录支持 Unit、int、int64、bool、有限 float/double、UTF-8 输入和 C++20 的 [ListModel 更新](scale.md#可更新列表与筛选)。纯内部自定义事件由原节点重新派生。无法从记录构造任意新节点工厂，载荷录制期间添加节点或挂载新模块会拒绝该事务。需在拓扑搭好后开始录制。总回放输入上限 64 MiB，单字段上限 16 MiB。使用可信记录。格式错误、初始图不匹配或视图校验失败会回滚回放。
+- 记录支持 Unit、int、int64、bool、有限 float/double、UTF-8 输入和 C++20 的 [ListModel 更新](scale.md#可更新列表与筛选)。纯内部自定义事件由原节点重新派生。无法从记录构造任意新节点工厂，载荷录制期间添加节点或挂载新模块会拒绝该事务。需在拓扑搭好后开始录制。单字段上限 16 MiB。可回放记录总上限 64 MiB，录制超出总量后仍可交互，停止录制时报错并丢弃超限记录。使用可信记录。格式错误、初始图不匹配或视图校验失败会回滚回放。
 - [Painter](../include/tessel/paint.hpp) 从不可变 Snapshot 接收圆角矩形和文本。原生窗口和无窗口 SVG 共用命令生成过程。可多次向不同目标绘制同一快照，不会额外消费事件。SVG 使用查看器字体和裁剪，适合验证结构、数值和几何，字形栅格与原生折行仍由真实窗口测试覆盖。
 
 ## 检查与热重连

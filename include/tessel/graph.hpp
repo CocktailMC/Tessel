@@ -111,8 +111,10 @@ class Graph {
     void exposeSlot(Slot);
     std::stop_source launch(Scope, Slot, std::function<Any(std::stop_token)>);
     void collect();
+    bool recordingPayloads() const;
     void note(std::string);
     void noteSource(std::size_t, const Any&, std::uint64_t origin, std::size_t horizon);
+    std::string modelChecks() const;
     void play(const std::string&,Column*);
     std::size_t lookup(const std::string&) const;
     void transaction(const std::function<void()>&, bool preview);

@@ -1,9 +1,15 @@
 #include <tessel/flow.hpp>
 #include <charconv>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <iomanip>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
 
 using namespace tessel::flow;
 
@@ -110,18 +116,35 @@ static int32_t resultRank(std::string_view text) {
     return rank;
 }
 
+static std::string readFile(const char* path,std::streamoff limit) {
+    std::ifstream file(path,std::ios::binary|std::ios::ate);
+    std::streamoff size=file.tellg();
+    if (size<0 || size>limit) throw std::runtime_error("cannot read file or file too large");
+    std::string bytes(size_t(size),'\0');
+    if (!file.seekg(0).read(bytes.data(),size) || file.peek()!=EOF || file.bad())
+        throw std::runtime_error("cannot read file");
+    return bytes;
+}
+
+static void saveNewRecording(const char* path,const std::string& tape) {
+    // Exclusive creation also protects aliases and hard links to the source.
+#ifdef _WIN32
+    int fd=_open(path,_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,_S_IREAD|_S_IWRITE);
+    if (fd<0) throw std::runtime_error("cannot create recording, use a new path");
+    auto n=_write(fd,tape.data(),unsigned(tape.size()));
+    if (_close(fd) || n<0 || size_t(n)!=tape.size()) throw std::runtime_error("cannot write recording");
+#else
+    auto file=std::fopen(path,"wbx");
+    if (!file) throw std::runtime_error("cannot create recording, use a new path");
+    auto written=std::fwrite(tape.data(),1,tape.size(),file);
+    if (std::fclose(file) || written!=tape.size()) throw std::runtime_error("cannot write recording");
+#endif
+}
+
 static void searchDemo(Graph& g,const std::string& action,const char* argument,
-                       const char* source=nullptr,int32_t rank=1) {
+                       const char* source,const char* recording,int32_t rank=1) {
     auto data=[&] {
-        if (source) {
-            std::ifstream file(source,std::ios::binary|std::ios::ate);
-            std::streamoff size=file.tellg();
-            if (size<0 || size>INT32_MAX) throw std::runtime_error("cannot read list or file too large");
-            std::string lines(size_t(size),'\0');
-            if (!file.seekg(0).read(lines.data(),size) || file.peek()!=EOF || file.bad())
-                throw std::runtime_error("cannot read list");
-            return g.modelLines("data",lines);
-        }
+        if (source) return g.modelLines("file",readFile(source,INT32_MAX));
         std::vector<ListItem> rows;
         rows.reserve(100000);
         for (uint32_t key=1;key<=100000;++key)
@@ -147,6 +170,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
     g.wire(items.activate,selected.in);
     g.wire(selected.value,chosen);
     if (action=="--search" || action=="--search-pick") {
+        if (recording) g.record(true);
         g.update(480,640);
         g.route(CTG_TAB);
         if (action=="--search-pick") {
@@ -154,20 +178,19 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
             if (!queryText.empty() && !g.editText(Edit::Insert,queryText))
                 throw std::runtime_error("query was not accepted");
             g.update(480,640);
-            if (size_t(rank)>g.modelSize(filter.out)) return;
-            if (rank>1) {
-                g.scroll(60,320,rank-1);
+            if (size_t(rank)<=g.modelSize(filter.out)) {
+                if (rank>1) {
+                    g.scroll(60,320,rank-1);
+                    g.update(480,640);
+                }
+                g.route(CTG_ARROW_DOWN);
+                g.route(CTG_ENTER);
                 g.update(480,640);
+                if (g.read(selected.value)!=g.modelItem(filter.out,size_t(rank-1)).key)
+                    throw std::runtime_error("could not select requested result");
             }
-            g.route(CTG_ARROW_DOWN);
-            g.route(CTG_ENTER);
-            g.update(480,640);
-            if (g.read(selected.value)!=g.modelItem(filter.out,size_t(rank-1)).key)
-                throw std::runtime_error("could not select requested result");
         } else g.run("Tessel Flow Search",480,640,argument);
-        // Resolve against the original model even if the last query hid the selection.
-        auto key=g.read(selected.value);
-        if (source && key>0) std::cout<<key<<'\t'<<g.modelItem(data,size_t(key-1)).label<<'\n';
+        if (recording) saveNewRecording(recording,g.stop());
     } else if (action=="--search-record") {
         g.record(true);
         auto frame=[&]{g.update(480,430); std::cout<<g.inspect(true)<<'\n';};
@@ -218,11 +241,14 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else {
-        std::ifstream file(argument,std::ios::binary);
-        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
-        std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
-                 <<g.inspect(true)<<'\n'<<g.svg();
+        g.replay(readFile(argument,64*1024*1024));
+        if (!source)
+            std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
+                     <<g.inspect(true)<<'\n'<<g.svg();
     }
+    // Resolve against the original model even if the last query hid the selection.
+    auto key=g.read(selected.value);
+    if (source && key>0) std::cout<<key<<'\t'<<g.modelItem(data,size_t(key-1)).label<<'\n';
 }
 
 static void listDemo(Graph& g,const std::string& action,const char* path) {
@@ -289,13 +315,19 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
 int main(int argc,char** argv) try {
     Graph g;
     std::string arg=argc>1?argv[1]:"";
+    const char* recording=nullptr;
+    if (((argc==6 && arg=="--search") || ((argc==6 || argc==7) && arg=="--search-pick")) &&
+        std::string_view(argv[argc-2])=="--record") {
+        recording=argv[argc-1];
+        argc-=2;
+    }
     if ((argc==4 || argc==5) && arg=="--search-pick") {
-        searchDemo(g,arg,argv[3],argv[2],argc==5 ? resultRank(argv[4]) : 1);
+        searchDemo(g,arg,argv[3],argv[2],recording,argc==5 ? resultRank(argv[4]) : 1);
         return 0;
     }
-    if (((argc==3 || argc==4) && arg=="--search") ||
-        (argc==3 && (arg=="--search-record" || arg=="--search-replay"))) {
-        searchDemo(g,arg,argv[2],argc==4 ? argv[3] : nullptr);
+    if (((argc==3 || argc==4) && (arg=="--search" || arg=="--search-replay")) ||
+        (argc==3 && arg=="--search-record")) {
+        searchDemo(g,arg,argv[2],argc==4 ? argv[3] : nullptr,recording);
         return 0;
     }
     if (argc==3 && (arg=="--text" || arg=="--text-record" || arg=="--text-replay")) {
@@ -340,7 +372,7 @@ int main(int argc,char** argv) try {
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
-    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt] | --search-pick lines.txt query [rank] | --search-record file | --search-replay file\n"; return 2; }
+    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt [--record tape]] | --search-pick lines.txt query [rank] [--record tape] | --search-record file | --search-replay tape [lines.txt]\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

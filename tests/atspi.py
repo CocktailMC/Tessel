@@ -238,7 +238,9 @@ if is_file:
     tmp = tempfile.TemporaryDirectory()
     source = Path(tmp.name) / "items.txt"
     source.write_bytes(("\ufeff首行\r\n蓝色铅笔\r\n" + "其他\n"*99996 + "蓝色铅笔\n尾行").encode())
-    process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source], stdout=subprocess.PIPE)
+    tape = Path(tmp.name) / "selection.tape"
+    process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source, "--record", tape],
+                               stdout=subprocess.PIPE)
 else:
     process = subprocess.Popen(sys.argv[1:])
 try:
@@ -264,8 +266,9 @@ finally:
     if process.poll() is None:
         process.terminate()
     output, _ = process.communicate(timeout=5)
-    if is_file:
-        tmp.cleanup()
 if is_file:
-    assert process.returncode == 0 and output == "99999\t蓝色铅笔\n".encode(), (process.returncode, output)
-    print("AT-SPI file search, duplicate labels and retained selection passed")
+    with tmp:
+        assert process.returncode == 0 and output == "99999\t蓝色铅笔\n".encode(), (process.returncode, output)
+        replay = subprocess.check_output([sys.argv[1], "--search-replay", tape, source], timeout=10)
+        assert replay == output, replay
+    print("AT-SPI file search, duplicate labels, retained selection and replay passed")

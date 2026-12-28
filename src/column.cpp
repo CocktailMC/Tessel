@@ -85,8 +85,7 @@ ListModel ListMatcher::operator()(const ListModel& input,std::string_view query)
         hint={};
         return input;
     }
-    // A filtered source has its own identity, even when its siblings share data.
-    std::shared_ptr<const void> source=input.order ? std::shared_ptr<const void>(input.order) : input.data;
+    auto source=input.identity();
     auto candidates=input;
     if (hint.source.lock()==source && query.starts_with(hint.query)) {
         if (hint.empty) return {};
@@ -619,10 +618,10 @@ bool Column::editText(TextEdit e) {
     if (e.kind!=Compose && e.kind!=Insert && !s.composition.preedit.empty()) return false;
     if (e.kind==Insert && e.text.empty()) return false;
     int count=detail::validateText(e.text);
-    if (graph().recording()) {
+    if (graph().recordingPayloads()) {
         graph().note("text "+std::to_string(int(e.kind))+" "+std::to_string(e.start)+" "+
                      std::to_string(e.length)+" "+std::to_string(e.extend)+" "+detail::field(e.text));
-    }
+    } else if (graph().recording()) graph().note("text");
     s.interactionDirty=true;
     s.entry.reset();
     if (e.kind==Compose) {
@@ -914,6 +913,10 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
 }
 
 void Column::noteView() const {
+    if (!graph().recordingPayloads()) {
+        graph().note("view");
+        return;
+    }
     auto& v = snapshot();
     graph().note("view "+std::to_string(v.width)+" "+std::to_string(v.height)+" "+
                  detail::field(state->backendName)+" "+detail::field(rowsJson(true)));

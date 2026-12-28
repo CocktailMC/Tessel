@@ -230,9 +230,67 @@ def verify_files(exes):
         pick("", "", "100001")
 
 
+def verify_file_recordings(exes):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source, equivalent, changed = (root / name for name in ("original.txt", "copy.txt", "edited.txt"))
+        rows = [f"条目 #{n}" for n in range(1, 100001)]
+        fixture = ("\ufeff" + "\r\n".join(rows) + "\r\n").encode()
+        source.write_bytes(fixture)
+        equivalent.write_bytes("\n".join(rows).encode())
+
+        def reject(*args):
+            for exe in exes:
+                p = subprocess.run([exe, *args], capture_output=True, timeout=15)
+                assert p.returncode > 0 and not p.stdout and p.stderr, (exe, args, p)
+
+        def session(expected, *args):
+            tapes = []
+            for index, exe in enumerate(exes):
+                dest = root / f"session {index}.tape"
+                result = output(exe, "--search-pick", source, *args, "--record", dest)
+                assert result == expected.encode(), (exe, args, result)
+                tapes.append(dest.read_bytes())
+                dest.unlink()
+            # Every language writes the same tape, so replay that tape with all readers.
+            assert all(tape == tapes[0] for tape in tapes)
+            tape = tapes[0]
+            assert tape.startswith(b"TESSEL/2 ") and len(tape) < 64 * 1024
+            assert b"original.txt" not in tape and rows[50100].encode() not in tape
+            path.write_bytes(tape)
+            for exe in exes:
+                result = output(exe, "--search-replay", path, equivalent)
+                assert result == expected.encode(), (exe, args, result)
+            return tape
+
+        path = root / "search.tape"
+        session("1\t条目 #1\n", "")
+        session("", "没有结果")
+        session("", "42", "3971")
+        tape = session("99942\t条目 #99942\n", "42", "3970")
+        # Neither row is visible or a match. The view snapshots alone would still agree.
+        rows[50100], rows[50101] = rows[50101], rows[50100]
+        changed.write_bytes("\n".join(rows).encode())
+        reject("--search-replay", path, changed)
+        rows[50100] = "另一条目"
+        changed.write_bytes("\n".join(rows).encode())
+        reject("--search-replay", path, changed)
+        reject("--search-replay", path)
+        reject("--search-pick", source, "42", "--record", source)
+        reject("--search-pick", source, "42", "--record", path)
+        assert source.read_bytes() == fixture and path.read_bytes() == tape
+        path.unlink()
+        reject("--search-pick", source, "bad\nquery", "--record", path)
+        assert not path.exists()
+        reject("--search-replay", path, source)
+        path.write_bytes(tape[:-4])
+        reject("--search-replay", path, source)
+
+
 if __name__ == "__main__":
     verify(sys.argv[1:])
     verify_lists(sys.argv[1:])
     verify_text(sys.argv[1:])
     verify_search(sys.argv[1:])
     verify_files(sys.argv[1:])
+    verify_file_recordings(sys.argv[1:])

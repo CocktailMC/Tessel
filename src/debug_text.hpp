@@ -19,11 +19,15 @@ inline std::string quote(std::string_view s) {
     }
     return out+'"';
 }
-// Length-delimited fields allow spaces, newlines and arbitrary UTF-8 keys.
-inline std::string field(std::string_view v) { return std::to_string(v.size())+":"+std::string(v); }
+// Keep writers and readers in sync. Fields can include newlines and UTF-8.
+inline constexpr std::size_t maxFieldSize=16*1024*1024;
+inline std::string field(std::string_view v) {
+    if (v.size()>maxFieldSize) throw std::invalid_argument("recording field too large");
+    return std::to_string(v.size())+":"+std::string(v);
+}
 inline std::string readField(std::istream& stream) {
     std::size_t n;
-    if (!(stream>>n) || n>16*1024*1024 || stream.get()!=':') throw std::invalid_argument("invalid recording field");
+    if (!(stream>>n) || n>maxFieldSize || stream.get()!=':') throw std::invalid_argument("invalid recording field");
     std::string data(n,' ');
     if (!stream.read(data.data(),n)) throw std::invalid_argument("truncated recording");
     return data;

@@ -106,12 +106,13 @@ fn search_demo(
     mut g: Graph,
     action: Search<'_>,
     source: Option<&str>,
+    recording: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let model = if let Some(file) = source {
         if std::fs::metadata(file)?.len() > i32::MAX as u64 {
             return Err("list file too large".into());
         }
-        g.model_lines("data", &std::fs::read(file)?)?
+        g.model_lines("file", &std::fs::read(file)?)?
     } else {
         let labels: Vec<_> = (1..=100_000)
             .map(|key| {
@@ -145,40 +146,52 @@ fn search_demo(
     g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
     g.wire_value(selected.value, chosen, Policy::Batched)?;
     if let Search::Replay(path) = action {
+        if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
+            return Err("recording too large".into());
+        }
         g.replay(&std::fs::read(path)?)?;
-        println!(
-            "{} {} {}",
-            g.model_size(filter.out)?,
-            g.read(position.first)?,
-            g.read(selected.value)?
-        );
-        println!("{}", g.inspect(true)?);
-        print!("{}", g.svg()?);
-        return Ok(());
-    }
-    g.update(480, 640)?;
-    g.route(Input::Tab, 0., 0., false, false)?;
-    if let Search::Pick { query, rank } = action {
-        if !query.is_empty() && !g.edit_text(TextEdit::Insert(query))? {
-            return Err("query was not accepted".into());
+        if source.is_none() {
+            println!(
+                "{} {} {}",
+                g.model_size(filter.out)?,
+                g.read(position.first)?,
+                g.read(selected.value)?
+            );
+            println!("{}", g.inspect(true)?);
+            print!("{}", g.svg()?);
+        }
+    } else {
+        if recording.is_some() {
+            g.record(true)?;
         }
         g.update(480, 640)?;
-        if rank as usize > g.model_size(filter.out)? {
-            return Ok(());
-        }
-        if rank > 1 {
-            g.scroll(60., 320., rank - 1)?;
+        g.route(Input::Tab, 0., 0., false, false)?;
+        if let Search::Pick { query, rank } = action {
+            if !query.is_empty() && !g.edit_text(TextEdit::Insert(query))? {
+                return Err("query was not accepted".into());
+            }
             g.update(480, 640)?;
+            if rank as usize <= g.model_size(filter.out)? {
+                if rank > 1 {
+                    g.scroll(60., 320., rank - 1)?;
+                    g.update(480, 640)?;
+                }
+                g.route(Input::ArrowDown, 0., 0., false, false)?;
+                g.route(Input::Enter, 0., 0., false, false)?;
+                g.update(480, 640)?;
+                let (expected, _) = g.model_item(filter.out, (rank - 1) as usize)?;
+                if g.read(selected.value)? != i64::from(expected) {
+                    return Err("could not select requested result".into());
+                }
+            }
+        } else if let Search::Window(font) = action {
+            g.run("Tessel Flow Search", 480, 640, font)?;
         }
-        g.route(Input::ArrowDown, 0., 0., false, false)?;
-        g.route(Input::Enter, 0., 0., false, false)?;
-        g.update(480, 640)?;
-        let (expected, _) = g.model_item(filter.out, (rank - 1) as usize)?;
-        if g.read(selected.value)? != i64::from(expected) {
-            return Err("could not select requested result".into());
+        if let Some(path) = recording {
+            use std::io::Write;
+            let tape = g.stop()?;
+            std::fs::File::create_new(path)?.write_all(&tape)?;
         }
-    } else if let Search::Window(font) = action {
-        g.run("Tessel Flow Search", 480, 640, font)?;
     }
     let key = g.read(selected.value)?;
     if source.is_some() && key > 0 {
@@ -194,11 +207,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<_, _>>()?;
-    match args.as_slice() {
-        [op, font, rest @ ..] if op == "--search" && rest.len() <= 1 => {
-            return search_demo(g, Search::Window(font), rest.first().map(String::as_str));
+    let (search_args, recording) = match args.as_slice() {
+        [base @ .., flag, path]
+            if flag == "--record"
+                && (matches!(base, [op, _, _] if op == "--search")
+                    || matches!(base, [op, _, _] | [op, _, _, _] if op == "--search-pick")) =>
+        {
+            (base, Some(path.as_str()))
         }
-        [op, path] if op == "--search-replay" => return search_demo(g, Search::Replay(path), None),
+        all => (all, None),
+    };
+    match search_args {
+        [op, font, rest @ ..] if op == "--search" && rest.len() <= 1 => {
+            return search_demo(
+                g,
+                Search::Window(font),
+                rest.first().map(String::as_str),
+                recording,
+            );
+        }
+        [op, path, rest @ ..] if op == "--search-replay" && rest.len() <= 1 => {
+            return search_demo(
+                g,
+                Search::Replay(path),
+                rest.first().map(String::as_str),
+                None,
+            );
+        }
         [op, file, query, rest @ ..] if op == "--search-pick" && rest.len() <= 1 => {
             let rank = rest.first().map_or("1", String::as_str);
             if !rank.bytes().all(|b| b.is_ascii_digit()) {
@@ -208,7 +243,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if rank == 0 {
                 return Err("invalid result rank".into());
             }
-            return search_demo(g, Search::Pick { query, rank }, Some(file));
+            return search_demo(g, Search::Pick { query, rank }, Some(file), recording);
         }
         _ => (),
     }
@@ -245,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", g.inspect(true)?);
             print!("{}", g.svg()?);
         }
-        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt] | --search-pick lines.txt query [rank] | --search-replay file".into()),
+        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt [--record tape]] | --search-pick lines.txt query [rank] [--record tape] | --search-replay tape [lines.txt]".into()),
     }
     Ok(())
 }

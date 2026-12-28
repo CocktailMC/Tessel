@@ -42,8 +42,12 @@ def verify(root):
     data.write_bytes("\ufeff铅笔\r\n蓝色钢笔\r\n橡皮\n蓝色钢笔".encode())
 
     def pick(binary):
-        out = run(str(binary) + suffix, "--search-pick", data, "蓝", "2", stdout=subprocess.PIPE)
+        tape = root / "file search.tape"
+        out = run(str(binary) + suffix, "--search-pick", data, "蓝", "2", "--record", tape, stdout=subprocess.PIPE)
         assert out.stdout.splitlines() == ["4\t蓝色钢笔".encode()], out.stdout
+        replay = run(str(binary) + suffix, "--search-replay", tape, data, stdout=subprocess.PIPE)
+        assert replay.stdout == out.stdout
+        tape.unlink()
 
     tools = prefix / bindir / "tessel"
     pick(tools / "flow_cpp")

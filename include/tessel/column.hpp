@@ -56,9 +56,15 @@ struct ListItem {
 // An immutable value. Copies share the data. Filtering keeps just the selected
 // offsets into the original storage, even when applied to an existing filter.
 class ListModel {
+    friend class Graph;
     friend class ListMatcher;
     std::shared_ptr<const std::vector<ListItem>> data;
     std::shared_ptr<const std::vector<std::uint32_t>> order;
+    // Two filtered slices of the same data may have different rows.
+    std::shared_ptr<const void> identity() const {
+        if (order) return order;
+        return data;
+    }
 public:
     ListModel() = default;
     explicit ListModel(std::vector<ListItem>);

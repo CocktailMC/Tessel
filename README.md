@@ -25,6 +25,8 @@
 
 使用动态库时，[C++20、C23 和 Rust 2024 搜索示例](docs/flow-v1.md#跨语言搜索与模型替换)分别通过 Flow v1 连接输入框、可替换的数据源、筛选和虚拟列表。运行 `./build/flow_cpp --search "$FONT"` 或 `./build/flow_c23 --search "$FONT"`，输入 `42` 后可用方向键、翻页键和回车选择结果。也可[从文件选取一行](docs/flow-v1.md#从文件选取一行)，关闭窗口后输出原始行号与文本。无窗口构建可直接运行 `./build-graph/flow_cpp --search-pick CMakeLists.txt tessel_graph 2`，选取第二条匹配行。
 
+在上述文件选行命令末尾加 `--record pick.tape`，再运行 `./build-graph/flow_c23 --search-replay pick.tape CMakeLists.txt`，可[跨语言复核选行](docs/flow-v1.md#录制文件搜索)。录制路径须为新文件。原生窗口录下的操作也能在无窗口环境回放。
+
 ## Vulkan 后端
 
 - [绘制接口](src/renderer.hpp) 将窗口运行时和 GPU 资源分开。Vulkan 路径自行管理实例、物理设备选择、图形队列、交换链、命令缓冲区、管线和同步对象。
