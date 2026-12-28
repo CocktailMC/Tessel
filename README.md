@@ -2,6 +2,8 @@
 
 原生桌面 GUI 框架，当前为 0.1 开发原型。C++20 核心通过 C ABI 向 C23 和 Rust 2024 提供同一套窗口、绘制与交互功能。C++ 原生计数器已接入持久数据流图，可用鼠标或键盘操作。
 
+[安装与独立项目接入](docs/install.md)介绍如何用 `cmake --install` 安装搜索应用、CMake 包和 Rust 绑定。只试用文件搜索时可以选择无窗口构建，无需 SDL、Vulkan 或字体。
+
 ## 架构
 
 | 层 | 实现 |
@@ -94,7 +96,7 @@ SDL_VIDEO_DRIVER=wayland ./build/c23_test "$FONT"
 
 ### Rust 2024
 
-Rust 默认链接仓库根目录下 build 中的动态库。其他目录可通过环境变量 `TESSEL_LIB_DIR` 指定绝对路径。
+源码树中的 Rust 绑定默认链接仓库根目录下 build 中的动态库。[安装后的 Rust 绑定](docs/install.md#rust-2024)按安装目录定位动态库。两者均可通过环境变量 `TESSEL_LIB_DIR` 指定其他库目录的绝对路径。
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml

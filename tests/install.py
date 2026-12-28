@@ -1,0 +1,106 @@
+"""Exercise the installed package from fresh CMake and Cargo projects after moving it."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def verify(root):
+    cmake, build, config, bindir, libdir, datadir, includedir, gui, c23, cargo, component = sys.argv[1:]
+    build = Path(build)
+    repo = Path(__file__).resolve().parents[1]
+    suffix = ".exe" if os.name == "nt" else ""
+    env = os.environ.copy()
+    for name in ("DESTDIR", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CocktailTessel_DIR", "TESSEL_LIB_DIR"):
+        env.pop(name, None)
+    config_args = ["--config", config] if config else []
+
+    def run(*cmd, **kw):
+        return subprocess.run(cmd, check=True, cwd=root, env=env, **kw)
+
+    stage = root / "stage"
+    prefix = root / "moved sdk"
+    for dest in (bindir, libdir, datadir, includedir):
+        if Path(dest).is_absolute() or ".." in Path(dest).parts:
+            raise ValueError(f"Install destination outside the test prefix: {dest}")
+    # A component install leaves the user's full install_manifest.txt intact.
+    run(cmake, "--install", build, "--prefix", stage, "--component", component, *config_args)
+    stage.rename(prefix)
+    lib = prefix / libdir
+    package = lib / "cmake" / "CocktailTessel"
+    assert (package / "CocktailTesselConfig.cmake").is_file()
+    for path in package.glob("*.cmake"):
+        text = path.read_text(encoding="utf-8")
+        for original in (repo, build, stage):
+            assert original.as_posix() not in text, (path, original)
+    if os.name == "nt":
+        env["PATH"] = str(prefix / bindir) + os.pathsep + env["PATH"]
+
+    data = root / "rows.txt"
+    data.write_bytes("\ufeff铅笔\r\n蓝色钢笔\r\n橡皮\n蓝色钢笔".encode())
+
+    def pick(binary):
+        out = run(str(binary) + suffix, "--search-pick", data, "蓝", "2", stdout=subprocess.PIPE)
+        assert out.stdout.splitlines() == ["4\t蓝色钢笔".encode()], out.stdout
+
+    tools = prefix / bindir / "tessel"
+    pick(tools / "flow_cpp")
+    run(tools / ("search_list" + suffix), "--verify")
+    if c23 == "1":
+        pick(tools / "flow_c23")
+
+    # Match the producer's generator, toolchain and standard library ABI, including debug iterators.
+    cache = {}
+    for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.startswith("CMAKE_"):
+            cache[key.split(":")[0]] = value
+    setup = ["-G", cache["CMAKE_GENERATOR"], "-DCMAKE_PREFIX_PATH=" + prefix.as_posix()]
+    if libdir not in ("lib", "lib64"):
+        setup.append("-DCocktailTessel_DIR=" + package.as_posix())
+    for option, key in [("-A", "CMAKE_GENERATOR_PLATFORM"), ("-T", "CMAKE_GENERATOR_TOOLSET")]:
+        if cache.get(key):
+            setup.extend([option, cache[key]])
+    for key in ("CMAKE_BUILD_TYPE", "CMAKE_MAKE_PROGRAM", "CMAKE_TOOLCHAIN_FILE", "CMAKE_EXE_LINKER_FLAGS"):
+        if cache.get(key):
+            setup.append(f"-D{key}={cache[key]}")
+    source = root / "consumer"
+    source.mkdir()
+    shutil.copy(repo / "tests/consumer/CMakeLists.txt", source)
+    for name in ("flow.cpp", "flow.c", "search_list.cpp"):
+        shutil.copy(repo / "examples" / name, source)
+    for lang in (["CXX", "C"] if c23 == "1" else ["CXX"]):
+        dest = root / lang
+        flags = []
+        for key in (f"CMAKE_{lang}_COMPILER", f"CMAKE_{lang}_FLAGS"):
+            if cache.get(key):
+                flags.append(f"-D{key}={cache[key]}")
+        run(cmake, "-S", source, "-B", dest, *setup, *flags, f"-DWITH_GUI={gui}",
+            f"-DC_ONLY={int(lang == 'C')}")
+        run(cmake, "--build", dest, *config_args)
+        pick(dest / "bin" / "pick")
+        if lang == "CXX":
+            run(dest / "bin" / ("search" + suffix), "--verify")
+
+    if cargo and not cargo.endswith("-NOTFOUND"):
+        crate = prefix / datadir / "CocktailTessel" / "rust"
+        hint = (crate / "tessel-libdir.txt").read_text(encoding="utf-8").strip()
+        assert not Path(hint).is_absolute() and (crate / hint).samefile(lib)
+        (root / "src").mkdir()
+        shutil.copy(crate / "examples/flow.rs", root / "src/main.rs")
+        (root / "Cargo.toml").write_text(
+            '[package]\nname = "sdk-client"\nversion = "0.1.0"\nedition = "2024"\n'
+            '[dependencies.cocktail-tessel]\n'
+            f'path = "{crate.relative_to(root).as_posix()}"\n'
+            f'default-features = {"true" if gui == "1" else "false"}\n', encoding="utf-8")
+        run(cargo, "build", "--offline", "--target-dir", root / "target")
+        if os.name != "nt":
+            env["DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"] = str(lib)
+        pick(root / "target" / "debug" / "sdk-client")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=sys.argv[2], prefix="consumer-") as work:
+        verify(Path(work))

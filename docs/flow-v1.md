@@ -2,7 +2,7 @@
 
 ## ABI 与所有权
 
-C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 `tessel_graph` 或 `tessel_ui`。跨动态库的应用链接 `tessel_flow`，只依赖 [graph.h](../include/tessel/graph.h) 的 C 布局。C++20 [flow.hpp](../include/tessel/flow.hpp) 和 Rust [graph.rs](../rust/src/graph.rs) 是同一 ABI 的封装。库的 Linux SONAME 为 `libtessel_flow.so.1`，只导出 `TESSEL_FLOW_1` 的 `ctg_*` 符号。CMake 目标可直接用于子项目。
+C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 `tessel_graph` 或 `tessel_ui`。跨动态库的应用链接 `tessel_flow`，只依赖 [graph.h](../include/tessel/graph.h) 的 C 布局。C++20 [flow.hpp](../include/tessel/flow.hpp) 和 Rust [graph.rs](../rust/src/graph.rs) 是同一 ABI 的封装。库的 Linux SONAME 为 `libtessel_flow.so.1`，只导出 `TESSEL_FLOW_1` 的 `ctg_*` 符号。独立项目可[安装 CMake 包](install.md)并链接 `Tessel::flow`。
 
 - 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽支持有符号 64 位整数、UTF-8 文本和列表模型。事件槽支持 Unit、64 位整数和 UTF-8 文本。每种方向、槽种类和载荷类型使用独立句柄。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
 - C 调用方在单个线程拥有图，窗口在主线程运行。图拥有节点、行、作用域和槽。仅对成功创建的图调用一次 `ctg_destroy`，销毁后不可再传入该指针。C++ 由 RAII 释放，Rust 由 Drop 释放且图不跨线程。槽句柄可按值复制，跨图、错误种类、方向和失效代次在使用时重新检查。线序号只在所属图中有意义。
