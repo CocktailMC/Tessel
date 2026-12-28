@@ -20,10 +20,7 @@ struct Scene {
     KeyedListPorts list = ui.keyedList("items",{20},3);
     Fold<Index,Index> selected = g.fold<Index>("selected",Index{-1},[](Index,Index key){return key;});
     Scene() {
-        auto hits = g.combine<ListModel,std::string,ListModel>("filter",[](const ListModel& m,const std::string& s) {
-            if (s.empty()) return m;
-            return m.filter([&](const ListItem& item){return item.label.find(s)!=std::string::npos;});
-        });
+        auto hits = g.combine<ListModel,std::string,ListModel>("filter",ListMatcher{});
         g.wire(data,hits.left);
         g.wire(query,hits.right);
         g.wire(hits.out,list.items);

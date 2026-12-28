@@ -230,8 +230,7 @@ ctg_status ctg_set_model(ctg_graph* g,ctg_model_out h,const ctg_list_item* items
 }
 ctg_status ctg_model_filter(ctg_graph* g,const char* key,ctg_model_filter_ports* out) {
     return result(g,out,[&](ctg_graph& c){
-        auto n=c.graph.combine<ListModel,std::string,ListModel>(stringArg(key),
-            [](const ListModel& rows,const std::string& query){return rows.matching(query);});
+        auto n=c.graph.combine<ListModel,std::string,ListModel>(stringArg(key),ListMatcher{});
         return ctg_model_filter_ports{{c.keep(n.left)},{c.keep(n.right)},{c.keep(n.out)}};
     });
 }

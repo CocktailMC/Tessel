@@ -56,6 +56,7 @@ struct ListItem {
 // An immutable value. Copies share the data. Filtering keeps just the selected
 // offsets into the original storage, even when applied to an existing filter.
 class ListModel {
+    friend class ListMatcher;
     std::shared_ptr<const std::vector<ListItem>> data;
     std::shared_ptr<const std::vector<std::uint32_t>> order;
 public:
@@ -64,22 +65,49 @@ public:
     // LF or CRLF, optional UTF-8 BOM. Keys are one-based source line numbers.
     static ListModel fromLines(std::string_view text);
     std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
+    // Total rows in the shared backing store, including non-matches.
+    std::size_t retainedRows() const { return data ? data->size() : 0; }
     const ListItem& at(std::size_t i) const;
     bool operator==(const ListModel&) const;
-    ListModel matching(std::string_view query) const {
-        if (query.empty()) return *this;
-        return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
-    }
+    ListModel matching(std::string_view query) const;
     template<class Predicate> ListModel filter(Predicate keep) const {
-        auto indices = std::make_shared<std::vector<std::uint32_t>>();
-        for (std::size_t i=0; i<size(); ++i)
-            if (keep(at(i))) indices->push_back(order ? (*order)[i] : std::uint32_t(i));
-        if (indices->size()==size()) return *this;
+        // Pin the input while calling user code. Defer building an index until
+        // the first rejection, without invoking the predicate a second time.
+        const auto input=*this;
+        const auto n=input.size();
+        auto index=[&](std::size_t i){ return input.order ? (*input.order)[i] : std::uint32_t(i); };
+        std::size_t first=0;
+        while (first<n && keep((*input.data)[index(first)])) ++first;
+        if (first==n) return input;
+        std::vector<std::uint32_t> indices;
+        // A long prefix followed by one more hit should not double the capacity.
+        indices.reserve(first>n/2 ? n-1 : first);
+        for (std::size_t i=0;i<first;++i) indices.push_back(index(i));
+        for (auto i=first+1;i<n;++i) {
+            auto offset=index(i);
+            if (keep((*input.data)[offset])) indices.push_back(offset);
+        }
+        if (indices.empty()) return {};
         ListModel result;
-        result.data = data;
-        result.order = std::move(indices);
+        result.data=input.data;
+        result.order=std::make_shared<const std::vector<std::uint32_t>>(std::move(indices));
         return result;
     }
+};
+// One matcher per search node, used on the graph's single writer thread.
+// Hints affect work only. No model or result index is kept alive by the matcher.
+class ListMatcher {
+    struct Hint {
+        std::weak_ptr<const void> source;
+        std::weak_ptr<const std::vector<std::uint32_t>> indices;
+        std::string query;
+        bool empty=false;
+    };
+    mutable Hint hint;
+    mutable std::size_t scanned=0;
+public:
+    ListModel operator()(const ListModel& input,std::string_view query) const;
+    std::size_t examined() const { return scanned; }
 };
 struct KeyedListPorts {
     ValueIn<ListModel> items;

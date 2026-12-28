@@ -66,10 +66,40 @@ const ListItem& ListModel::at(std::size_t i) const {
     return (*data)[order ? (*order)[i] : i];
 }
 bool ListModel::operator==(const ListModel& other) const {
-    if (data==other.data && order==other.order) return true;
+    // Within a single immutable source each offset identifies a unique key.
+    if (data==other.data)
+        return order==other.order || (order && other.order && *order==*other.order);
     if (size()!=other.size()) return false;
     for (std::size_t i=0;i<size();++i) if (at(i)!=other.at(i)) return false;
     return true;
+}
+ListModel ListModel::matching(std::string_view query) const {
+    if (query.empty()) return *this;
+    if (query.size()==1)
+        return filter([c=query.front()](const ListItem& item){return item.label.find(c)!=std::string::npos;});
+    return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
+}
+ListModel ListMatcher::operator()(const ListModel& input,std::string_view query) const {
+    scanned=0;
+    if (query.empty() || !input.size()) {
+        hint={};
+        return input;
+    }
+    // A filtered source has its own identity, even when its siblings share data.
+    std::shared_ptr<const void> source=input.order ? std::shared_ptr<const void>(input.order) : input.data;
+    auto candidates=input;
+    if (hint.source.lock()==source && query.starts_with(hint.query)) {
+        if (hint.empty) return {};
+        if (auto previous=hint.indices.lock()) {
+            candidates.order=std::move(previous);
+            if (query==hint.query) return candidates;
+        }
+    }
+    auto result=candidates.matching(query);
+    if (result.size()==input.size()) hint={};
+    else hint={source,result.order,std::string(query),!result.size()};
+    scanned=candidates.size();
+    return result;
 }
 
 struct Column::State {

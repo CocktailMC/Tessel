@@ -103,6 +103,31 @@ void transaction() {
     CHECK(g.state().revision==1 && g.modelItem(s.hits.out,0)==rows[0]);
 }
 
+void extendQuery() {
+    Scene s;
+    auto& g=s.g;
+    s.draw();
+    g.route(CTG_TAB);
+    CHECK(g.editText(Edit::Insert,"蓝"));
+    s.draw();
+    CHECK(g.read(s.pos.count)==3);
+    CHECK(g.editText(Edit::Insert,"色"));
+    s.draw();
+    CHECK(g.read(s.pos.count)==2 && g.modelItem(s.hits.out,1).key==2);
+    CHECK(g.editText(Edit::Insert,"笔"));
+    s.draw();
+    CHECK(g.read(s.pos.count)==0);
+    // An extended miss cannot be reused when the source changes in the same tick.
+    ListItem replacement[]={{2,"绿"},{9,"蓝色笔记"},{8,"蓝色笔"},{7,"蓝色笔记"}};
+    g.set(s.data,replacement);
+    CHECK(g.editText(Edit::Insert,"记"));
+    s.draw();
+    CHECK(g.read(s.pos.count)==2 && g.modelItem(s.hits.out,1).key==7);
+    CHECK(g.editText(Edit::Backspace));
+    s.draw();
+    CHECK(g.read(s.pos.count)==3 && g.modelItem(s.hits.out,1).key==8);
+}
+
 void replay() {
     Scene s(Policy::Deferred);
     auto& g=s.g;
@@ -150,6 +175,7 @@ void lineSource() {
 int main() try {
     lineSource();
     changes();
+    extendQuery();
     transaction();
     replay();
 } catch (const std::exception& e) {

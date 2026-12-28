@@ -76,8 +76,7 @@ int main() {
     ListModel colors({{8, "红色"}, {42, "浅蓝"}, {2, "深蓝"}});
     auto data = g.source("data", colors);
     auto query = g.source("query", std::string{});
-    auto hits = g.combine<ListModel, std::string, ListModel>("filter",
-        [](const ListModel& items, const std::string& text) { return items.matching(text); });
+    auto hits = g.combine<ListModel, std::string, ListModel>("filter", ListMatcher{});
     auto list = ui.keyedList("colors");
     auto pos = g.mount("offset", ModelPosition{}).ports;
     g.wire(data, hits.left);
@@ -95,10 +94,39 @@ int main() {
 - 修改数据时用 `g.set(data, ListModel({{2, "深蓝"}, {42, "天蓝"}}))` 提交新版本。重复键会在构造模型时被拒绝。同一键始终代表同一业务项，允许改名和换序。业务项改变时须分配新键。
 - `first` 是筛选结果中的显示位置。`scroll` 传递相对行数，`activate` 提交稳定键，载荷均为 `int64_t`。[ModelPosition](../include/tessel/model_position.hpp) 同时提供首行和匹配总数。结果的键、顺序或文字变化时，首行归零。过滤掉的行发生变化且筛选结果相同时，保留首行。
 - 指针捕获与焦点跟随仍然可见的键。按下后若该项移动，原位置上的新项不会接收这次释放。项目移出视口时清除捕获与焦点。相邻列表可以有相同的键。
-- 模型持有全部文字，复制模型只共享只读存储。`filter` 对当前结果做一次线性扫描，保留匹配项在原始存储中的位置。重绘只检查可见行。已知总数且标签能按需生成时，`virtualList` 可以省下完整数据集的存储。
+- 模型持有全部文字，复制模型只共享只读存储。`filter` 按顺序对每一行调用一次谓词。全部命中时直接复用输入，部分命中时只保存匹配项在原始存储中的位置，零命中时返回独立空模型。重绘只检查可见行。已知总数且标签能按需生成时，`virtualList` 可以省下完整数据集的存储。
 - 录制头和检查器只显示模型项数。回放时应提供相同的初始模型。载荷录制会保存外部提交的新模型及标签，单次编码上限为 16 MiB。大数据集适合固定初始模型，录制查询词并在回放时重新计算筛选结果。
 
-运行 `ctest --test-dir build-graph -R 'keyed_list|flow_models' --output-on-failure` 可验证十万项筛选、改名、焦点、相邻模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。通过动态库使用时，见 [Flow 三语言搜索示例](flow-v1.md#跨语言搜索与模型替换)。
+运行 `ctest --test-dir build-graph -R 'keyed_list|list_search|flow_models' --output-on-failure` 可验证十万项筛选、改名、焦点、回滚、模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。通过动态库使用时，见 [Flow 三语言搜索示例](flow-v1.md#跨语言搜索与模型替换)。
+
+### 连续输入与资源回收
+
+`ListModel::matching(query)` 适合单次查询。连续输入可像上例那样把 `ListMatcher{}` 传给 `combine`，每个筛选节点使用一个实例。Flow 的 `ctg_model_filter` 和原生 `search_list` 已采用该实现。查询区分大小写，按 UTF-8 子串匹配。
+
+对同一份不可变输入，追加字符只会缩小结果集。以“行号 #1”到“行号 #1000000”为例，按顺序输入时的工作量如下。
+
+| 查询 | 需要检查的行数 | 匹配行数 |
+|---|---:|---:|
+| `4` | 1,000,000 | 468,559 |
+| `42` | 468,559 | 49,401 |
+| `421` | 49,401 | 3,999 |
+| 清空 | 0 | 1,000,000 |
+
+- 当新查询以前一次查询为前缀，且上次结果索引仍然存活时，只检查上次匹配的行。已知没有匹配的前缀可以直接返回空结果。首次查询、缩短、改写、换数据源或索引已释放时可能需要重新扫描全部输入行。不同筛选切片即使来自同一份原始数据也会单独判断。
+- 匹配器只保存一个查询及弱引用。它不延长源模型和结果索引的寿命。非空结果与原始模型共享存储，保存历史结果会保留整份原始数据。`size()` 是结果行数，`retainedRows()` 是背后共享的总行数，多个切片的总行数不能直接相加。
+- 直接调用 `matcher(model, query)` 时，保留返回值直到下次调用即可复用索引。图会持有已提交的输出。`matcher.examined()` 返回该实例最近一次调用检查的行数。匹配器包含可变的查询记录，请在图的单写线程使用。
+
+### 无窗口搜索基准
+
+使用 Release 构建运行[搜索基准](../tools/search_bench.cpp)。该目标需要开启 `BUILD_TESTING`，默认构建不会编译它。
+
+```sh
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DTESSEL_BUILD_GUI=OFF -DBUILD_TESTING=ON
+cmake --build build-bench --target search_bench -j2
+./build-bench/search_bench
+```
+
+程序分别加载十万行和百万行，记录解析及创建模型源的耗时。每轮按固定顺序替换输入框文字，覆盖全匹配、逐步缩小、无结果和清空。预热两轮后，每个查询采样 30 次，输出中位数和第 95 百分位耗时，单位为微秒。计时包含编辑事件、图传播、筛选和视图快照更新。文件读取、原生字形排版及 GPU 绘制不在计时范围内。基准检查每步结果，耗时仅用于同机比较。
 
 ### 结果变化与滚动时序
 

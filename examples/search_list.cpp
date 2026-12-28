@@ -56,8 +56,8 @@ struct Search {
         auto count=ui.number("matches","匹配行数",{32,15});
         auto chosen=ui.number("chosen","已选行号",{32,15});
         auto list=ui.keyedList("items",{38,16});
-        auto hits=g.map<std::string,ListModel>("filter",[all](const std::string& text){
-            return all.matching(text);
+        auto hits=g.map<std::string,ListModel>("filter",[all,match=ListMatcher{}](const std::string& text){
+            return match(all,text);
         });
         auto size=g.map<ListModel,Index>("size",[](const auto& rows){return Index(rows.size());});
         g.wire(query.value,hits.in);
