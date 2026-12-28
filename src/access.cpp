@@ -1,5 +1,7 @@
 #include "access.hpp"
 #ifdef TESSEL_ATSPI
+#include "access_text.hpp"
+#include "editor.hpp"
 #include "sd_bus.hpp"
 #include <algorithm>
 #include <string_view>
@@ -14,6 +16,8 @@ constexpr auto accessible = "org.a11y.atspi.Accessible";
 constexpr auto application = "org.a11y.atspi.Application";
 constexpr auto action = "org.a11y.atspi.Action";
 constexpr auto component = "org.a11y.atspi.Component";
+constexpr auto textApi = "org.a11y.atspi.Text";
+constexpr auto editableApi = "org.a11y.atspi.EditableText";
 constexpr auto objectEvent = "org.a11y.atspi.Event.Object";
 constexpr auto cache = "/org/a11y/atspi/cache";
 constexpr auto itemType = "((so)(so)(so)iiassusau)";
@@ -32,6 +36,8 @@ struct Object {
     std::uint64_t id;
     ct_rect rect;
     std::optional<ListPosition> position{};
+    std::optional<AccessibleText> field{};
+    unsigned highStates() const { return field ? 1u<<(38-32) : 0; } // selectable text
     bool button() const { return role == 43; }
     const char* parent() const { return role == 75 || role == 23 ? root : window; }
     const char* roleName() const {
@@ -48,6 +54,7 @@ struct Object {
         sd_bus_message_append(m,"s",accessible);
         sd_bus_message_append(m,"s",role == 75 ? application : component);
         if (button()) sd_bus_message_append(m,"s",action);
+        if (field) sd_bus_message_append(m,"ss",textApi,editableApi);
         sd_bus_message_close_container(m);
     }
 };
@@ -66,6 +73,51 @@ class Atspi final : public Accessibility {
         catch (...) {
             return sd_bus_reply_method_errorf(m,"org.freedesktop.DBus.Error.Failed","Tessel request failed");
         }
+    }
+    int textRequest(Msg* m,const Object& o,std::string_view iface,std::string_view method) {
+        const auto& t=*o.field;
+        auto reply=[&](bool ok) { return sd_bus_reply_method_return(m,"b",int(ok)); };
+        int start,end,index;
+        if (iface==editableApi) {
+            const char* value;
+            if (method=="SetTextContents" && sd_bus_message_read(m,"s",&value)>0)
+                return reply(setAccessibleText(ui,o.id,value));
+            if (method=="InsertText" && sd_bus_message_read(m,"isi",&start,&value,&end)>0) {
+                if (end < -1) return reply(false);
+                std::string_view bytes(value);
+                if (end>=0) bytes=bytes.substr(0,byteAt(bytes,end));
+                return reply(replaceAccessibleRange(ui,o.id,start,start,std::string(bytes)));
+            }
+            if (method=="DeleteText" && sd_bus_message_read(m,"ii",&start,&end)>0)
+                return reply(replaceAccessibleRange(ui,o.id,start,end,{}));
+            if (method=="CutText" || method=="PasteText") return reply(false);
+            return 0;
+        }
+        if (method=="GetText" && sd_bus_message_read(m,"ii",&start,&end)>0)
+            return sd_bus_reply_method_return(m,"s",t.slice(start,end).c_str());
+        if (method=="GetCharacterAtOffset" && sd_bus_message_read(m,"i",&start)>0)
+            return sd_bus_reply_method_return(m,"i",t.character(start));
+        unsigned granularity;
+        if (method=="GetStringAtOffset" && sd_bus_message_read(m,"iu",&index,&granularity)>0) {
+            auto [lo,hi]=t.rangeAt(index,granularity);
+            return sd_bus_reply_method_return(m,"sii",t.slice(lo,hi).c_str(),lo,hi);
+        }
+        if (method=="SetCaretOffset" && sd_bus_message_read(m,"i",&start)>0)
+            return reply(selectAccessibleText(ui,o.id,start,start));
+        bool selected=t.anchor!=t.caret;
+        if (method=="GetNSelections") return sd_bus_reply_method_return(m,"i",int(selected));
+        if (method=="GetSelection" && sd_bus_message_read(m,"i",&index)>0) {
+            auto [lo,hi]=t.selection();
+            if (!selected || index!=0) lo=hi=-1;
+            return sd_bus_reply_method_return(m,"ii",lo,hi);
+        }
+        if (method=="AddSelection" && sd_bus_message_read(m,"ii",&start,&end)>0)
+            return reply(!selected && start!=end && selectAccessibleText(ui,o.id,start,end));
+        if (method=="SetSelection" && sd_bus_message_read(m,"iii",&index,&start,&end)>0)
+            return reply(selected && index==0 && selectAccessibleText(ui,o.id,start,end));
+        if (method=="RemoveSelection" && sd_bus_message_read(m,"i",&index)>0)
+            return reply(selected && index==0 && selectAccessibleText(ui,o.id,t.caret,t.caret));
+        return 0;
     }
     int request(Msg* m) {
         std::string_view path = sd_bus_message_get_path(m);
@@ -86,7 +138,7 @@ class Atspi final : public Accessibility {
                     sd_bus_message_append(out,"(so)(so)(so)ii",self,o.path.c_str(),self,root,
                         o.role==75 ? desktop.c_str() : self,o.parent(),o.index,o.children);
                     o.interfaces(out);
-                    sd_bus_message_append(out,"susau",o.name.c_str(),o.role,"",2,o.states,0u);
+                    sd_bus_message_append(out,"susau",o.name.c_str(),o.role,"",2,o.states,o.highStates());
                     sd_bus_message_close_container(out);
                 }
                 sd_bus_message_close_container(out);
@@ -104,6 +156,10 @@ class Atspi final : public Accessibility {
                 return sd_bus_reply_method_return(m,"");
             }
             if (method!="Get") return 0;
+            if (o.field && std::string_view(api)==textApi) {
+                if (prop=="CharacterCount") return sd_bus_reply_method_return(m,"v","i",o.field->count);
+                if (prop=="CaretOffset") return sd_bus_reply_method_return(m,"v","i",o.field->caret);
+            }
             auto text = [&](const char* v){ return sd_bus_reply_method_return(m,"v","s",v); };
             if (prop=="Name") return text(o.name.c_str());
             if (prop=="AccessibleId") return text(o.key.c_str());
@@ -121,7 +177,7 @@ class Atspi final : public Accessibility {
             if (method=="GetRole") return sd_bus_reply_method_return(m,"u",o.role);
             if (method=="GetRoleName" || method=="GetLocalizedRoleName")
                 return sd_bus_reply_method_return(m,"s",o.roleName());
-            if (method=="GetState") return sd_bus_reply_method_return(m,"au",2,o.states,0u);
+            if (method=="GetState") return sd_bus_reply_method_return(m,"au",2,o.states,o.highStates());
             if (method=="GetApplication") return sd_bus_reply_method_return(m,"(so)",self,root);
             if (method=="GetIndexInParent") return sd_bus_reply_method_return(m,"i",o.index);
             if (method=="GetInterfaces") return array([&](Msg* out){o.interfaces(out);});
@@ -144,6 +200,7 @@ class Atspi final : public Accessibility {
                 return sd_bus_reply_method_return(m,"(so)",self,pos[i+1].path.c_str());
             }
         }
+        if (o.field && (iface==textApi || iface==editableApi)) return textRequest(m,o,iface,method);
         if (iface==action && o.button()) {
             if (method=="GetActions") return sd_bus_reply_method_return(m,"a(sss)",1,"click","","Space");
             int i;
@@ -160,6 +217,23 @@ class Atspi final : public Accessibility {
             if (method=="GetSize") return sd_bus_reply_method_return(m,"ii",int(o.rect.w),int(o.rect.h));
         }
         return 0;
+    }
+    void textChanges(const Object& o,const AccessibleText& before) {
+        const auto& t=*o.field;
+        auto path=o.path.c_str();
+        if (t.value!=before.value) {
+            auto [start,oldEnd,newEnd]=t.changeFrom(before);
+            if (oldEnd>start)
+                sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextChanged","siiva{sv}","delete",
+                                   start,oldEnd-start,"s",before.slice(start,oldEnd).c_str(),0);
+            if (newEnd>start)
+                sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextChanged","siiva{sv}","insert",
+                                   start,newEnd-start,"s",t.slice(start,newEnd).c_str(),0);
+        }
+        if (t.caret!=before.caret)
+            sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextCaretMoved","siiva{sv}","",t.caret,0,"i",0,0);
+        if ((t.anchor!=t.caret || before.anchor!=before.caret) && t.selection()!=before.selection())
+            sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextSelectionChanged","siiva{sv}","",0,0,"i",0,0);
     }
 public:
     Atspi(Column& c,const char* t) : ui(c),title(t) {}
@@ -190,10 +264,11 @@ public:
             if (r.editor) states |= (1u<<7)|(1u<<26); // editable, single-line
             if (r.focused) states |= 1u<<12;
             if (r.pressed) states |= 1u<<20;
-            auto label = r.role==Role::Number || (r.editor && !r.text.empty()) ? r.name+" "+r.text : r.name;
+            auto label = r.role==Role::Number ? r.name+" "+r.text : r.name;
             next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
                 std::move(label),r.key,r.role==Role::Button ? 43u : r.editor ? 79u : 29u,
                 states,int(next.size())-2,0,r.id,r.bounds,r.position});
+            if (r.editor) next.back().field.emplace(r);
         }
         if (!registered) {
             objects.swap(next);
@@ -226,6 +301,7 @@ public:
             if (o.name != prev->name)
                 sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"PropertyChange","siiva{sv}",
                                    "accessible-name",0,0,"s",o.name.c_str(),0);
+            if (o.field && prev->field) textChanges(o,*prev->field);
             for (auto [bit,state] : {std::pair{12,"focused"},{8,"enabled"},{20,"pressed"},{25,"showing"}})
                 if ((o.states^prev->states)&(1u<<bit))
                     sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"StateChanged","siiva{sv}",
@@ -234,7 +310,9 @@ public:
         objects.swap(next);
     }
     void process() override {
-        for (int i=0;i<64 && sd_bus_process(bus.ptr,nullptr)>0;++i) {}
+        // Commit each accepted input before servicing dependent reads or edits.
+        for (int i=0;i<64 && sd_bus_process(bus.ptr,nullptr)>0;++i)
+            if (ui.pending()) break;
     }
 };
 }

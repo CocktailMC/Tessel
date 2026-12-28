@@ -82,6 +82,9 @@ def verify_search(rows):
     assert query.get_state_set().contains(Atspi.StateType.EDITABLE)
     assert query.get_state_set().contains(Atspi.StateType.SINGLE_LINE)
     assert query.get_state_set().contains(Atspi.StateType.FOCUSABLE)
+    assert query.get_state_set().contains(Atspi.StateType.SELECTABLE_TEXT)
+    assert query.is_text() and query.is_editable_text()
+    assert not rows["items/2"].is_editable_text()
     assert rows["matches"].get_name() == "匹配行数 100000"
     attrs = rows["items/2"].get_attributes()
     assert attrs["posinset"] == "2" and attrs["setsize"] == "100000"
@@ -91,7 +94,65 @@ def verify_search(rows):
     wait_for(lambda: rows["chosen"].get_name() == "已选行号 2")
     assert query.grab_focus()
     wait_for(lambda: query.get_state_set().contains(Atspi.StateType.FOCUSED))
-    print("AT-SPI text entry, list selection and focus return passed")
+    events = []
+
+    def on_text(event, data):
+        if event.source == query:
+            events.append((event.type, event.detail1, event.detail2, event.any_data))
+
+    listener = Atspi.EventListener.new(on_text, None)
+    watched = ("object:text-changed", "object:text-caret-moved", "object:text-selection-changed")
+    for kind in watched:
+        assert listener.register(kind)
+    try:
+        assert query.get_character_count() == 0 and Atspi.Text.get_text(query, 0, -1) == ""
+        assert query.set_text_contents("浅蓝")
+        wait_for(lambda: rows["matches"].get_name() == "匹配行数 25000")
+        assert query.get_name() == "输入关键词筛选"
+        assert query.get_character_count() == 2 and query.get_caret_offset() == 2
+        assert Atspi.Text.get_text(query, 0, -1) == "浅蓝" and Atspi.Text.get_text(query, 1, 2) == "蓝"
+        assert query.insert_text(1, "🍵茶", 1)
+        wait_for(lambda: rows["matches"].get_name() == "匹配行数 0")
+        assert Atspi.Text.get_text(query, 0, -1) == "浅🍵蓝"
+        assert query.get_character_at_offset(1) == ord("🍵")
+        char = query.get_string_at_offset(1, Atspi.TextGranularity.CHAR)
+        assert (char.content, char.start_offset, char.end_offset) == ("🍵", 1, 2)
+        line = query.get_string_at_offset(1, Atspi.TextGranularity.LINE)
+        assert (line.content, line.start_offset, line.end_offset) == ("浅🍵蓝", 0, 3)
+        assert query.set_caret_offset(1)
+        assert query.get_caret_offset() == 1 and not query.set_caret_offset(4)
+        assert query.add_selection(0, 2) and not query.add_selection(1, 3)
+        assert query.get_n_selections() == 1
+        selected = Atspi.Text.get_selection(query, 0)
+        assert (selected.start_offset, selected.end_offset) == (0, 2)
+        assert query.set_selection(0, 1, 3)
+        selected = Atspi.Text.get_selection(query, 0)
+        assert (selected.start_offset, selected.end_offset) == (1, 3)
+        assert query.remove_selection(0) and query.get_n_selections() == 0
+        assert not query.set_text_contents("bad\nline")
+        assert not query.delete_text(-1, 1) and not query.delete_text(2, 1)
+        assert not query.insert_text(4, "x", 1)
+        assert Atspi.Text.get_text(query, 0, -1) == "浅🍵蓝"
+        assert query.delete_text(1, 2)
+        wait_for(lambda: Atspi.Text.get_text(query, 0, -1) == "浅蓝")
+        assert query.set_text_contents("蓝")
+        wait_for(lambda: rows["matches"].get_name() == "匹配行数 50000")
+        assert query.set_text_contents("")
+        wait_for(lambda: rows["matches"].get_name() == "匹配行数 100000")
+        wait_for(lambda: ("object:text-changed:delete", 0, 1, "蓝") in events)
+        assert [e for e in events if e[0].startswith("object:text-changed")] == [
+            ("object:text-changed:insert", 0, 2, "浅蓝"),
+            ("object:text-changed:insert", 1, 1, "🍵"),
+            ("object:text-changed:delete", 1, 1, "🍵"),
+            ("object:text-changed:delete", 0, 1, "浅"),
+            ("object:text-changed:delete", 0, 1, "蓝"),
+        ], events
+        assert any(e[0] == "object:text-caret-moved" and e[1] == 1 for e in events)
+        assert any(e[0] == "object:text-selection-changed" for e in events)
+    finally:
+        for kind in watched:
+            listener.deregister(kind)
+    print("AT-SPI text editing, events, filtering, list selection and focus return passed")
 
 
 is_list = sys.argv[2:3] == ["--list"]

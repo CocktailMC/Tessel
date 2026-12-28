@@ -1,4 +1,6 @@
 #include "access.hpp"
+#include "access_text.hpp"
+#include "editor.hpp"
 #include <SDL3/SDL.h>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,6 +11,9 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#ifdef TESSEL_TESTING
+#include "access_win_test.hpp"
+#endif
 
 namespace tessel::detail {
 namespace {
@@ -20,13 +25,21 @@ struct Item {
     bool button, enabled, focused;
     bool field=false;
     std::optional<ListPosition> position{};
+    std::string value{};
+    bool composing=false;
 };
 using Items = std::vector<Item>;
+enum class Operation { Focus, Invoke, SetValue };
+struct Request {
+    Id id;
+    Operation operation;
+    std::string value;
+};
 struct Shared {
     HWND hwnd;
     std::mutex mutex;
     std::shared_ptr<const Items> items;
-    std::vector<std::pair<Id,bool>> requests;
+    std::vector<Request> requests;
     std::shared_ptr<const Items> snapshot() {
         std::lock_guard lock(mutex);
         return items;
@@ -43,27 +56,30 @@ BSTR utf16(const std::string& s) {
 // Providers can outlive the window. Use immutable snapshots and post requests
 // by generation, never call the graph from a COM thread.
 class Provider final : public IRawElementProviderSimple, public IRawElementProviderFragment,
-                       public IRawElementProviderFragmentRoot, public IInvokeProvider {
+                       public IRawElementProviderFragmentRoot, public IInvokeProvider, public IValueProvider {
     std::atomic<ULONG> refs{1};
     std::shared_ptr<Shared> shared;
     Id id;
-    bool button;
-    HRESULT request(bool invoke) {
+    bool button, field;
+    HRESULT request(Operation operation,std::string value={}) {
         std::lock_guard lock(shared->mutex);
         if (!shared->items) return UIA_E_ELEMENTNOTAVAILABLE;
         auto it = std::ranges::find(*shared->items,id,&Item::id);
         if (it == shared->items->end()) return UIA_E_ELEMENTNOTAVAILABLE;
-        if ((!it->button && (invoke || !it->field)) || !it->enabled) return UIA_E_ELEMENTNOTENABLED;
-        try { shared->requests.emplace_back(id,invoke); }
+        if (!it->enabled || (!it->button && !it->field)) return UIA_E_ELEMENTNOTENABLED;
+        if ((operation==Operation::Invoke && !it->button) ||
+            (operation==Operation::SetValue && (!it->field || it->composing))) return UIA_E_INVALIDOPERATION;
+        try { shared->requests.push_back({id,operation,std::move(value)}); }
         catch (...) { return E_OUTOFMEMORY; }
         return S_OK;
     }
     HRESULT fragment(const Item& item, IRawElementProviderFragment** out) {
-        *out = new(std::nothrow) Provider(shared,item.id,item.button);
+        *out = new(std::nothrow) Provider(shared,item.id,item.button,item.field);
         return *out ? S_OK : E_OUTOFMEMORY;
     }
 public:
-    Provider(std::shared_ptr<Shared> s, Id i=0, bool b=false) : shared(std::move(s)),id(i),button(b) {}
+    Provider(std::shared_ptr<Shared> s, Id i=0, bool b=false, bool f=false)
+        : shared(std::move(s)),id(i),button(b),field(f) {}
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override {
         auto left = --refs;
@@ -80,6 +96,7 @@ public:
         else if (!id && iid==__uuidof(IRawElementProviderFragmentRoot))
             *out = static_cast<IRawElementProviderFragmentRoot*>(this);
         else if (button && iid==__uuidof(IInvokeProvider)) *out = static_cast<IInvokeProvider*>(this);
+        else if (field && iid==__uuidof(IValueProvider)) *out = static_cast<IValueProvider*>(this);
         else return E_NOINTERFACE;
         AddRef();
         return S_OK;
@@ -91,6 +108,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern,IUnknown** out) override {
         *out = nullptr;
         if (button && pattern==UIA_InvokePatternId) { *out = static_cast<IInvokeProvider*>(this); AddRef(); }
+        if (field && pattern==UIA_ValuePatternId) { *out = static_cast<IValueProvider*>(this); AddRef(); }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID property,VARIANT* out) override {
@@ -112,6 +130,15 @@ public:
             if (!out->bstrVal) return E_OUTOFMEMORY;
             break;
         case UIA_IsControlElementPropertyId: case UIA_IsContentElementPropertyId: flag(true); break;
+        case UIA_IsValuePatternAvailablePropertyId: flag(it->field); break;
+        case UIA_ValueIsReadOnlyPropertyId: if (it->field) flag(false); break;
+        case UIA_ValueValuePropertyId:
+            if (it->field) {
+                out->vt=VT_BSTR;
+                out->bstrVal=utf16(it->value);
+                if (!out->bstrVal) return E_OUTOFMEMORY;
+            }
+            break;
         case UIA_IsKeyboardFocusablePropertyId: flag((button || it->field) && it->enabled); break;
         case UIA_PositionInSetPropertyId: case UIA_SizeOfSetPropertyId:
             if (it->position) {
@@ -165,8 +192,41 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY** out) override { *out=nullptr; return S_OK; }
-    HRESULT STDMETHODCALLTYPE SetFocus() override { return request(false); }
-    HRESULT STDMETHODCALLTYPE Invoke() override { return request(true); }
+    HRESULT STDMETHODCALLTYPE SetFocus() override { return request(Operation::Focus); }
+    HRESULT STDMETHODCALLTYPE Invoke() override { return request(Operation::Invoke); }
+    HRESULT STDMETHODCALLTYPE get_Value(BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out=nullptr;
+        VARIANT result{};
+        auto hr=GetPropertyValue(UIA_ValueValuePropertyId,&result);
+        if (FAILED(hr)) return hr;
+        if (result.vt!=VT_BSTR) return UIA_E_INVALIDOPERATION;
+        *out=result.bstrVal;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL* out) override {
+        if (!out) return E_POINTER;
+        VARIANT result{};
+        auto hr=GetPropertyValue(UIA_ValueIsReadOnlyPropertyId,&result);
+        if (FAILED(hr)) return hr;
+        if (result.vt!=VT_BOOL) return UIA_E_INVALIDOPERATION;
+        *out=result.boolVal!=VARIANT_FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetValue(LPCWSTR text) override {
+        if (!text) return E_INVALIDARG;
+        try {
+            int bytes=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,-1,nullptr,0,nullptr,nullptr);
+            if (!bytes) return E_INVALIDARG;
+            std::string value(bytes,'\0');
+            if (!WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,-1,value.data(),bytes,nullptr,nullptr))
+                return E_INVALIDARG;
+            value.pop_back();
+            validateText(value);
+            return request(Operation::SetValue,std::move(value));
+        } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+        catch (...) { return E_INVALIDARG; }
+    }
     HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** out) override {
         *out = new(std::nothrow) Provider(shared);
         return *out ? S_OK : E_OUTOFMEMORY;
@@ -201,6 +261,9 @@ class Automation final : public Accessibility {
         return DefSubclassProc(hwnd,msg,w,l);
     }
 public:
+#ifdef TESSEL_TESTING
+    IRawElementProviderFragment* retainRoot() { root->AddRef(); return root; }
+#endif
     Automation(Column& c,HWND hwnd,const char* text) : ui(c),title(text) {
         shared->hwnd=hwnd;
         SetWindowSubclass(hwnd,proc,1,reinterpret_cast<DWORD_PTR>(root));
@@ -212,10 +275,11 @@ public:
         root->Release();
     }
     void process() override {
-        std::vector<std::pair<Id,bool>> pending;
+        std::vector<Request> pending;
         { std::lock_guard lock(shared->mutex); pending.swap(shared->requests); }
-        for (auto [id,invoke] : pending) {
-            if (invoke) ui.invoke(id);
+        for (auto& [id,op,value] : pending) {
+            if (op==Operation::Invoke) ui.invoke(id);
+            else if (op==Operation::SetValue) setAccessibleText(ui,id,std::move(value));
             else ui.focus(id);
         }
     }
@@ -229,10 +293,11 @@ public:
         items->push_back({0,title,"window",{double(p.x),double(p.y),double(r.right),double(r.bottom)},false,true,false});
         for (auto& row:view.rows) {
             auto b=row.bounds;
-            auto label=row.role==Role::Number || (row.editor && !row.text.empty()) ? row.name+" "+row.text : row.name;
+            auto label=row.role==Role::Number ? row.name+" "+row.text : row.name;
             items->push_back({row.id,std::move(label),row.key,
                 {p.x+b.x*sx,p.y+b.y*sy,b.w*sx,b.h*sy},row.role==Role::Button,
-                row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value(),row.position});
+                row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value(),row.position,
+                row.editor ? row.text : std::string{},row.editor && !row.editor->preedit.empty()});
         }
         auto old=shared->snapshot();
         { std::lock_guard lock(shared->mutex); shared->items=items; }
@@ -243,24 +308,35 @@ public:
             bool added=prev==old->end();
             if (added) structure=true;
             bool focus=item.focused && (added || !prev->focused);
-            if (!focus && (added || item.name==prev->name)) continue;
-            auto* target=new Provider(shared,item.id,item.button);
+            bool valueChanged=!added && item.field && item.value!=prev->value;
+            bool nameChanged=!added && item.name!=prev->name;
+            if (!focus && !nameChanged && !valueChanged) continue;
+            auto* target=new Provider(shared,item.id,item.button,item.field);
             if (focus) UiaRaiseAutomationEvent(target,UIA_AutomationFocusChangedEventId);
-            if (!added && item.name!=prev->name) {
+            auto changed=[&](PROPERTYID property,const std::string& a,const std::string& b) {
                 VARIANT before{},after{};
                 before.vt=after.vt=VT_BSTR;
-                before.bstrVal=utf16(prev->name);
-                after.bstrVal=utf16(item.name);
-                UiaRaiseAutomationPropertyChangedEvent(target,UIA_NamePropertyId,before,after);
+                before.bstrVal=utf16(a);
+                after.bstrVal=utf16(b);
+                UiaRaiseAutomationPropertyChangedEvent(target,property,before,after);
                 VariantClear(&before);
                 VariantClear(&after);
-            }
+            };
+            if (nameChanged) changed(UIA_NamePropertyId,prev->name,item.name);
+            if (valueChanged) changed(UIA_ValueValuePropertyId,prev->value,item.value);
             target->Release();
         }
         if (structure) UiaRaiseStructureChangedEvent(root,StructureChangeType_ChildrenInvalidated,nullptr,0);
     }
 };
 }
+#ifdef TESSEL_TESTING
+std::unique_ptr<Accessibility> testAutomation(Column& ui,HWND hwnd,IRawElementProviderFragment** out) {
+    auto bridge=std::make_unique<Automation>(ui,hwnd,"Tessel UIA");
+    *out=bridge->retainRoot();
+    return bridge;
+}
+#endif
 std::unique_ptr<Accessibility> accessibility(Column& ui,SDL_Window* win,const char* title) {
     HWND hwnd=static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(win),SDL_PROP_WINDOW_WIN32_HWND_POINTER,nullptr));
     if (!hwnd) return {};

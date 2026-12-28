@@ -118,7 +118,7 @@ $env:TESSEL_RENDERER = "direct3d11"
 - 参考 [C23 示例](examples/counter.c)、[C++ 示例](examples/counter.cpp) 和 [Rust 示例](rust/examples/counter.rs)。主线程一次运行一个窗口。即时模式应用在回调外持有状态，窗口曝光、大小变化和鼠标事件会触发绘制。
 - 坐标原点在左上角，矩形参数依次为 x、y、宽、高，颜色为 `0xRRGGBB`。即时模式按钮需要稳定、唯一且非零的 ID，在同一按钮内按下并释放时返回一次成功。
 - 文字支持 UTF-8 解码、无效序列替换、CRLF、制表符展开、基础中文逐字折行、ASCII 单词折行、超长词拆分和左中右对齐。缺字显示问号。当前仅支持单字体、从左到右的基础排版，尚未实现字素簇断行、复杂文字塑形、双向排版、中文标点禁则和字体回退。
-- 图模式支持按钮焦点、语义快照、Linux AT-SPI 和 Windows UI Automation 适配器。输入法、文本编辑和多窗口仍待开发。
+- 图模式支持键盘焦点、语义快照、Linux AT-SPI 和 Windows UI Automation 适配器。C++20 的[单行输入框](docs/text-input.md)支持中文输入法组合与选区。多窗口仍待开发。
 
 ## P0 无窗口数据流图（C++20）
 
@@ -219,13 +219,14 @@ cancellation.request_stop();   // 可选，成功卸载作用域时也会请求�
 
 ### 平台验证
 
-- Linux 检测到 libsystemd 时默认启用 [AT-SPI](src/access.cpp)。可用 `-DTESSEL_ATSPI=OFF` 禁用。没有可用的辅助技术总线时，原生 GUI 仍可运行。桥接提供名称、角色、按钮操作、焦点及状态变化。数字的可读名称包含当前值。范围使用窗口逻辑坐标，尚未提供跨屏全局定位。
-- [Windows UI Automation](src/access_win.cpp) 通过窗口提供程序公开快照与 Invoke 操作，UI 线程按 ID 复核目标。已用 MinGW 交叉编译并链接模块测试，尚未在 Windows 桌面验证。
+- Linux 检测到 libsystemd 时默认启用 [AT-SPI](src/access.cpp)。可用 `-DTESSEL_ATSPI=OFF` 禁用。没有可用的辅助技术总线时，原生 GUI 仍可运行。桥接提供名称、角色、按钮操作、焦点及状态变化。数字的可读名称包含当前值。输入框通过 [Text 和 EditableText](docs/text-input.md#辅助技术读写) 提供已确认的文本、选区和编辑操作。范围使用窗口逻辑坐标，尚未提供跨屏全局定位。
+- [Windows UI Automation](src/access_win.cpp) 通过窗口提供程序公开快照、按钮 Invoke 和输入框 Value 操作。UI 线程按 ID 复核目标。MinGW 已交叉编译并链接 [UIA 测试](tests/uia.cpp)，尚未在 Windows 桌面验证。
 - [无窗口测试](tests/modules.cpp) 纳入 CTest。真实桌面测试需要已登录的图形会话、中文字体以及安装了 PyGObject 和 Atspi typelib 的 Python。集成测试只操作自己启动的示例进程。
 
 ```sh
 ctest --test-dir build --output-on-failure
 SDL_VIDEO_DRIVER=x11 /usr/bin/python3 tests/atspi.py ./build/panels "$FONT"
+SDL_VIDEO_DRIVER=x11 /usr/bin/python3 tests/atspi.py ./build/search_list "$FONT"
 SDL_VIDEO_DRIVER=wayland /usr/bin/python3 tests/atspi.py ./build/panels "$FONT"
 ```
 

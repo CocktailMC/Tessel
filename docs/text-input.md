@@ -60,8 +60,6 @@ cmake --build build-graph --target search_list -j2
 ./build-graph/search_list --verify
 ```
 
-Linux 的 AT-SPI 会话可运行 `/usr/bin/python3 tests/atspi.py ./build/search_list "$FONT"`，验证输入框角色、结果激活和焦点恢复。
-
 ## 端口和时序
 
 | 端口 | 类型 | 何时产生输出 |
@@ -80,13 +78,32 @@ Linux 的 AT-SPI 会话可运行 `/usr/bin/python3 tests/atspi.py ./build/search
 - `RowSnapshot::text` 只含已确认的内容。只读的 `editor` 包含选区锚点、光标和预编辑状态。自绘可读取这些字段。SVG 用估算字宽，原生窗口复用现有字体度量和文字排版器。
 - 元数据录制和 `inspect(false)` 隐去输入内容。显式载荷录制会保存输入、预编辑和选择位置。回放只需要同构图，不需要再次启动输入法。分享带值的快照或录制前请检查私有信息。
 
+## 辅助技术读写
+
+输入框的可读名称始终是创建时传入的标签。读屏程序从独立的文本接口读取已确认的内容。预编辑字符串只参与绘制，候选词改变不会发出文本变化通知。辅助编辑先按行 ID 检查当前焦点域和可见性，成功后聚焦输入框，再通过相同的编辑事件槽修改选区或内容。目标已卸载、被遮蔽到零面积、处于焦点域外或正在预编辑时，写入会被拒绝。
+
+| 平台接口 | 支持的操作 | 限制 |
+|---|---|---|
+| Linux AT-SPI Text | 读取字符数、文本区间、单个字符、光标和单个选区，移动光标，添加、修改和删除选区 | 使用从零开始的 Unicode 标量偏移，结束位置不含在区间内。`GetText(0, -1)` 读取全文。`GetStringAtOffset` 用空白划分词，用常见句末标点划分句子，不做中文分词 |
+| Linux AT-SPI EditableText | 替换全文、按位置插入、删除指定区间 | 不支持剪贴板操作。每次发布快照时，按新旧文本的差异报告删除和插入，单独通知光标和选区变化 |
+| Windows UI Automation Value | 读取、替换全文，通知值变化 | COM 调用读取不可变快照。写入成功表示请求已入队，UI 线程重新检查目标后才更新值。尚未提供 TextPattern 选区与范围操作 |
+
+例如，搜索 `浅蓝` 有 25000 条匹配。在偏移 1 插入一个 `🍵` 后，文本为 `浅🍵蓝`，匹配数为零。删除区间 `[1, 2)` 后恢复原来的匹配。下面的 Linux 测试会在独立的搜索窗口里执行这组操作，同时检查文本事件、焦点和结果选择。需要可用的 AT-SPI 桌面会话、PyGObject、Atspi typelib 和中文字体。
+
+```sh
+/usr/bin/python3 tests/atspi.py ./build/search_list --record build/accessible.tape "$FONT"
+./build-graph/search_list --replay build/accessible.tape > build/accessible.svg
+```
+
+Windows 的 `uia_value` 测试创建隐藏窗口，直接调用提供程序，检查跨线程写入、焦点域限制和窗口销毁后的旧引用。可在 Windows GUI 构建目录中运行 `ctest --test-dir build -C Release -R uia_value --output-on-failure`。该测试还需在 Windows 桌面执行验证。
+
 ## 范围与验证
 
-当前偏移量按 Unicode 标量计数。组合字符和由多个码点构成的表情可能分步删除。仅支持单行、从左到右的文本，拒绝无效 UTF-8、换行和控制字符。不提供密码框、剪贴板和撤销历史。平台辅助技术桥接提供输入框角色、焦点和已确认文本的名称提示，完整的文本读写接口仍待扩展。Flow v1 保持原有接口。
+当前偏移量按 Unicode 标量计数。组合字符和由多个码点构成的表情可能分步删除。仅支持单行、从左到右的文本，拒绝无效 UTF-8、换行和控制字符。不提供密码框、剪贴板和撤销历史。Flow v1 保持原有接口。
 
 ```sh
 cmake --build build-graph -j2
-ctest --test-dir build-graph -R text_input --output-on-failure
+ctest --test-dir build-graph -R 'text_input|access_text' --output-on-failure
 cmake --build build --target native_test -j2
 ./build/native_test "$FONT"
 ```

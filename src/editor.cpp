@@ -17,12 +17,10 @@ int validateText(std::string_view bytes) {
     }
     return count;
 }
-namespace {
 std::size_t byteAt(std::string_view bytes,int offset) {
     auto total=bytes.size();
     for (int i=0; i<offset && !bytes.empty(); ++i) nextScalar(bytes);
     return total-bytes.size();
-}
 }
 Editor reduceEdit(Editor state,const TextEdit& e) {
     using enum EditKind;
