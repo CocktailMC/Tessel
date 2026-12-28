@@ -1,0 +1,139 @@
+#include <tessel/flow.hpp>
+#include <iostream>
+
+using namespace tessel::flow;
+#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(#__VA_ARGS__); } while(false)
+template<class A,class B>
+concept Connects=requires(Graph& g,A a,B b) { g.wire(a,b); };
+static_assert(Connects<ctg_model_out,ctg_model_in>);
+static_assert(!Connects<ctg_model_in,ctg_model_out>);
+static_assert(!Connects<ctg_text_value_out,ctg_model_in>);
+static_assert(!Connects<ctg_model_out,ctg_value_in>);
+
+template<class F>
+void rejects(int status,F f) {
+    try { f(); }
+    catch (const Error& e) { CHECK(e.status==status); return; }
+    throw std::runtime_error("unexpected success");
+}
+
+namespace {
+const ListItem rows[]={{8,"蓝色"},{9,"红"},{2,"蓝色"},{UINT32_MAX,"深蓝"}};
+
+struct Scene {
+    Graph g;
+    ctg_model_out data=g.modelSource("data",rows);
+    ctg_model_out backup=g.modelSource("backup",std::span(rows).first(2));
+    ctg_text_field_ports query=g.textField("query","搜索");
+    ctg_keyed_list_ports list=g.keyedList("list",32,2);
+    ctg_model_filter_ports hits=g.modelFilter("hits");
+    ctg_model_position_ports pos=g.modelPosition("pos");
+    ctg_index_ports selected=g.lastIndex("selected");
+    uint64_t input;
+    explicit Scene(Policy policy=Policy::Batched) {
+        input=g.wire(data,hits.items,policy);
+        g.wire(query.value,hits.query);
+        g.wire(hits.out,list.items);
+        g.wire(hits.out,pos.items);
+        g.wire(list.scroll,pos.scroll);
+        g.wire(pos.first,list.first);
+        g.wire(list.activate,selected.in);
+    }
+    void draw() {
+        g.update(320,200);
+        CHECK(g.read(pos.count)==int64_t(g.modelSize(hits.out)));
+    }
+};
+
+void changes() {
+    Scene s;
+    auto& g=s.g;
+    s.draw();
+    auto saved=g.modelItem(s.data,3);
+    CHECK(saved==rows[3]);
+    g.scroll(40,90,INT32_MAX);
+    s.draw();
+    CHECK(g.read(s.pos.first)==3);
+    g.set(s.data,rows);
+    s.draw();
+    CHECK(g.read(s.pos.first)==3);
+    g.route(CTG_TAB);
+    CHECK(g.editText(Edit::Insert,"蓝"));
+    s.draw();
+    CHECK(g.read(s.pos.first)==0 && g.modelSize(s.hits.out)==3);
+    CHECK(g.modelItem(s.hits.out,1)==rows[2]);
+    g.scroll(40,90,1);
+    s.draw();
+    CHECK(g.read(s.pos.first)==1);
+    // A changed non-match leaves the filtered model and its offset intact.
+    ListItem next[]={rows[0],{9,"绿"},rows[2],rows[3]};
+    g.set(s.data,next);
+    s.draw();
+    CHECK(g.read(s.pos.first)==1);
+    std::swap(next[0],next[2]);
+    g.set(s.data,next);
+    g.scroll(40,90,1); // The old viewport's wheel action cannot scroll new results.
+    s.draw();
+    CHECK(g.read(s.pos.first)==0 && !g.needsUpdate());
+    CHECK(g.modelSize(s.hits.out)==3 && g.modelItem(s.hits.out,0)==rows[2]);
+    g.invoke("list/rows/2");
+    s.draw();
+    CHECK(g.read(s.selected.value)==2);
+    g.set(s.data,{});
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==0 && g.read(s.selected.value)==2 && saved==rows[3]);
+    rejects(CTG_ARGUMENT,[&]{(void)g.modelItem(s.hits.out,0);});
+}
+
+void transaction() {
+    Scene s;
+    auto& g=s.g;
+    s.draw();
+    g.scroll(40,90,2);
+    s.draw();
+    rejects(CTG_INVALID,[&]{g.rewire(0,s.input,"hits.out",Policy::Deferred);});
+    rejects(CTG_INVALID,[&]{g.rewire(0,s.input,"query/field/value.out",Policy::Batched);});
+    g.rewire(0,s.input,"backup.out",Policy::Batched,true);
+    CHECK(g.state().revision==0 && g.read(s.pos.first)==2 && g.read(s.pos.count)==4);
+    g.rewire(0,s.input,"backup.out",Policy::Batched);
+    CHECK(g.read(s.pos.first)==0 && g.read(s.pos.count)==2 && g.needsUpdate());
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==2 && !g.needsUpdate());
+    rejects(CTG_INVALID,[&]{g.unmount(s.list.scope);});
+    CHECK(g.state().revision==1 && g.modelItem(s.hits.out,0)==rows[0]);
+}
+
+void replay() {
+    Scene s(Policy::Deferred);
+    auto& g=s.g;
+    g.record(true);
+    s.draw();
+    ListItem replacement[]={{42,"新:🍵"},{7,"后一项"}};
+    g.set(s.data,replacement);
+    replacement[0].label.clear();
+    s.draw();
+    CHECK(g.modelSize(s.data)==2 && g.modelSize(s.hits.out)==4 && g.needsUpdate());
+    s.draw();
+    CHECK(g.modelItem(s.hits.out,0)==ListItem{42,"新:🍵"});
+    CHECK(g.modelSize(s.hits.out)==2 && !g.needsUpdate());
+    auto tape=g.stop(), bad=tape;
+    auto at=bad.find("42 8:新:🍵");
+    CHECK(at!=std::string::npos);
+    bad.replace(at,2,"7");
+    Scene copy(Policy::Deferred);
+    rejects(CTG_INVALID,[&]{copy.g.replay(bad);});
+    CHECK(copy.g.state().frame==0 && copy.g.modelSize(copy.data)==4);
+    copy.g.replay(tape);
+    CHECK(copy.g.inspect(true)==g.inspect(true) && copy.g.svg()==g.svg());
+    CHECK(copy.g.modelItem(copy.data,1)==replacement[1]);
+}
+}
+
+int main() try {
+    changes();
+    transaction();
+    replay();
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

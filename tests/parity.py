@@ -1,4 +1,4 @@
-"""Replay panel, virtual-list and text tapes to every view boundary in each language."""
+"""Replay panels, lists, text and search to every view boundary in each language."""
 import json
 from pathlib import Path
 import subprocess
@@ -130,7 +130,64 @@ def verify_text(exes):
             ]
 
 
+def verify_search(exes):
+    # (matches, first display index, selected key, visible keys, focus)
+    end = 2**32 - 1
+    expected = [
+        (100000, 0, -1, [1, 2, 3], None),
+        (100000, 74100, -1, [74101, 74102, 74103], None),
+        (100000, 74100, -1, [74101, 74102, 74103], "field"),
+        (50000, 0, -1, [1, 3, 5], 1),
+        (50000, 0, 1, [1, 3, 5], 1),
+        (50000, 49997, 1, [99995, 99997, 99999], 99999),
+        (50000, 49997, 99999, [99995, 99997, 99999], 99999),
+        (3, 0, 99999, [7, 99999, end], 99999),
+        (3, 0, 99999, [99999, 7, end], 99999),
+        (3, 0, 99999, [99999, 7, end], 99999),
+        (3, 0, 7, [99999, 7, end], 7),
+        (0, 0, 7, [], "field"),
+        (4, 0, 7, [99999, 7, 42], "field"),
+        (4, 1, 7, [7, 42, end], end),
+        (4, 1, end, [7, 42, end], end),
+        (0, 0, end, [], None),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "search.tape"
+        frames = output(exes[0], "--search-record", path).splitlines()
+        tape = path.read_bytes().splitlines(keepends=True)
+        # The 100k initial rows are provided by each program, not serialized per view.
+        assert path.stat().st_size < 256_000
+        ends = [i+1 for i, line in enumerate(tape) if line.startswith(b"view ")]
+        assert len(ends) == len(expected) == len(frames)
+        ids = {}
+        for i, (stop, state) in enumerate(zip(ends, expected)):
+            count, first, selected, keys, focus = state
+            path.write_bytes(b"".join(tape[:stop])+b"finish\n")
+            runs = [output(exe, "--search-replay", path) for exe in exes]
+            assert all(data == runs[0] for data in runs), f"search mismatch at view {i}"
+            values, raw, svg = runs[0].split(b"\n", 2)
+            assert tuple(map(int, values.split())) == (count, first, selected)
+            assert raw == frames[i], f"search snapshot drift at view {i}"
+            rows = json.loads(raw)["rows"]
+            assert (rows[2]["text"], rows[4]["text"]) == (str(count), str(selected))
+            assert [r["key"] for r in rows[5:]] == [f"items/rows/{k}" for k in keys]
+            focused = [r["key"].split("/")[-1] for r in rows if r["focus"]]
+            assert focused == ([] if focus is None else [str(focus)])
+            for k, row in zip(keys, rows[5:]):
+                assert ids.setdefault(k, row["id"]) == row["id"]
+            assert len(set(ids.values())) == len(ids)
+            if i == 2:
+                assert rows[0]["preedit"] == "lan" and not rows[0]["text"]
+            if i in (7, 8):
+                assert rows[5]["text"] == ("蓝色同名" if i == 7 else "蓝色改名")
+                assert rows[6]["text"] == "蓝色同名"
+            if keys:
+                text = ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}text")
+                assert [e.text for e in text[-len(keys):]] == [r["text"] for r in rows[5:]]
+
+
 if __name__ == "__main__":
     verify(sys.argv[1:])
     verify_lists(sys.argv[1:])
     verify_text(sys.argv[1:])
+    verify_search(sys.argv[1:])

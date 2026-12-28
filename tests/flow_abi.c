@@ -9,6 +9,8 @@ static_assert(sizeof(ctg_panel_ports)==24 && sizeof(ctg_state)==24);
 static_assert(sizeof(ctg_list_ports)==32 && sizeof(ctg_index_ports)==16);
 static_assert(sizeof(ctg_text_field_ports)==32 && sizeof(ctg_text_length_ports)==16);
 static_assert(sizeof(ctg_count_text_ports)==16 && sizeof(ctg_last_text_ports)==16);
+static_assert(sizeof(ctg_model_filter_ports)==24 && sizeof(ctg_model_position_ports)==40);
+static_assert(sizeof(ctg_keyed_list_ports)==40 && sizeof(ctg_model_out)==8);
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"%d: %s: %s\n",__LINE__,#x,ctg_error()); return 1;} } while(0)
 
 static int lists(void) {
@@ -145,9 +147,85 @@ static int text_inputs(void) {
     return 0;
 }
 
+static int models(void) {
+    ctg_graph *g=NULL,*other=NULL;
+    CHECK(ctg_create(CTG_ABI_V1,&g)==0 && ctg_create(CTG_ABI_V1,&other)==0);
+    ctg_model_out model,foreign;
+    ctg_model_filter_ports filter;
+    ctg_keyed_list_ports list;
+    ctg_model_position_ports pos;
+    ctg_text_field_ports query;
+    ctg_index_ports selected;
+    char label[]={'x','y'};
+    ctg_list_item source[]={{UINT32_MAX,{label,2}},{0,{"xy",2}},{9,{NULL,0}}};
+    CHECK(ctg_model_source(g,"source",NULL,1,&model)==CTG_ARGUMENT);
+    CHECK(ctg_model_source(g,"source",source,SIZE_MAX,&model)==CTG_ARGUMENT);
+    CHECK(ctg_model_source(g,"source",source,3,&model)==0);
+    CHECK(ctg_model_source(other,"source",NULL,0,&foreign)==0);
+    label[0]='z';
+    CHECK(ctg_text_field(g,"query","Query",(ctg_bytes){0},&query)==0);
+    CHECK(ctg_model_filter(g,"filter",&filter)==0);
+    CHECK(ctg_keyed_list(g,"items",0,2,&list)==CTG_INVALID);
+    CHECK(ctg_keyed_list(g,"items",32,2,&list)==0);
+    CHECK(ctg_model_position(g,"offset",&pos)==0);
+    CHECK(ctg_last_index(g,"selected",-1,&selected)==0);
+    CHECK(ctg_wire_model(g,foreign,filter.items,0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_model(g,(ctg_model_out){query.value.id},filter.items,0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_model(g,model,(ctg_model_in){filter.out.id},0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_model(g,model,filter.items,999,NULL)==CTG_ARGUMENT);
+    CHECK(ctg_wire_model(g,model,filter.items,CTG_IMMEDIATE,NULL)==0);
+    CHECK(ctg_wire_text_value(g,query.value,filter.query,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_wire_model(g,filter.out,list.items,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_wire_model(g,filter.out,pos.items,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_wire_value(g,pos.first,list.first,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_wire_i64_event(g,list.scroll,pos.scroll,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_wire_i64_event(g,list.activate,selected.in,CTG_BATCHED,NULL)==0);
+    CHECK(ctg_update(g,300,200)==0);
+    ctg_list_item row;
+    size_t size;
+    CHECK(ctg_read_model_size(g,foreign,&size)==CTG_HANDLE);
+    CHECK(ctg_read_model_size(g,model,NULL)==CTG_ARGUMENT);
+    CHECK(ctg_read_model_size(g,filter.out,&size)==0 && size==3);
+    CHECK(ctg_read_model_item(g,model,0,&row)==0 && row.key==UINT32_MAX);
+    CHECK(row.label.size==2 && !memcmp(row.label.data,"xy",2));
+    CHECK(ctg_read_model_item(g,filter.out,2,&row)==0 && row.key==9 && !row.label.size);
+    CHECK(ctg_read_model_item(g,filter.out,3,&row)==CTG_ARGUMENT);
+    CHECK(ctg_read_model_item(g,model,SIZE_MAX,&row)==CTG_ARGUMENT);
+    CHECK(ctg_set_model(g,filter.out,NULL,0)==CTG_STATE);
+    CHECK(ctg_set_model(g,foreign,NULL,0)==CTG_HANDLE);
+    source[0].key=0;
+    CHECK(ctg_set_model(g,model,source,3)==CTG_INVALID);
+    source[0].label=(ctg_bytes){"x\0y",3};
+    CHECK(ctg_set_model(g,model,source,1)==CTG_INVALID);
+    source[0].label=(ctg_bytes){"\xff",1};
+    CHECK(ctg_set_model(g,model,source,1)==CTG_INVALID);
+    source[0].label=(ctg_bytes){NULL,5};
+    CHECK(ctg_set_model(g,model,source,1)==CTG_ARGUMENT);
+    uint32_t dirty;
+    CHECK(ctg_needs_update(g,&dirty)==0 && !dirty);
+    CHECK(ctg_invoke(g,"items/rows/4294967295")==0 && ctg_update(g,300,200)==0);
+    int64_t key;
+    CHECK(ctg_read(g,selected.value,&key)==0 && key==UINT32_MAX);
+    source[0].label=(ctg_bytes){label,2};
+    CHECK(ctg_set_model(g,model,source,1)==0);
+    label[0]='-';
+    CHECK(ctg_read_model_size(g,model,&size)==0 && size==3);
+    CHECK(ctg_update(g,300,200)==0);
+    CHECK(ctg_read_model_item(g,filter.out,0,&row)==0 && row.key==0 && !memcmp(row.label.data,"zy",2));
+    CHECK(ctg_invoke(g,"items/rows/4294967295")==CTG_INVALID);
+    CHECK(ctg_invoke(g,"items/rows/0")==0);
+    CHECK(ctg_set_model(g,model,NULL,0)==0 && ctg_update(g,300,200)==0);
+    CHECK(ctg_read(g,selected.value,&key)==0 && key==0);
+    CHECK(ctg_read_model_size(g,filter.out,&size)==0 && !size);
+    ctg_destroy(g);
+    ctg_destroy(other);
+    return 0;
+}
+
 int main(void) {
     CHECK(lists()==0);
     CHECK(text_inputs()==0);
+    CHECK(models()==0);
     ctg_graph *g=NULL,*other=NULL;
     CHECK(ctg_abi_version()==CTG_ABI_V1);
     CHECK(ctg_create(0,&g)==CTG_VERSION && !g && *ctg_error());

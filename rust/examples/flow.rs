@@ -96,10 +96,64 @@ fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+fn search_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let model = {
+        let labels: Vec<_> = (1..=100_000)
+            .map(|key| {
+                let color = if key % 2 == 1 { "蓝色" } else { "绿色" };
+                format!("{color} #{key}")
+            })
+            .collect();
+        let rows: Vec<_> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i as u32 + 1, s.as_str()))
+            .collect();
+        g.model_source("data", &rows)?
+    };
+    let query = g.text_field("query", "输入关键词筛选", "")?;
+    g.label("matchesTitle", "匹配行数")?;
+    let matches = g.number("matches", "匹配行数")?;
+    g.label("chosenTitle", "已选键")?;
+    let chosen = g.number("chosen", "已选键")?;
+    let items = g.keyed_list("items", 32, 0)?;
+    let filter = g.model_filter("filter")?;
+    let position = g.model_position("offset")?;
+    let selected = g.last_index("selection", -1)?;
+    g.wire_model(model, filter.items, Policy::Batched)?;
+    g.wire_text_value(query.value, filter.query, Policy::Batched)?;
+    g.wire_model(filter.out, items.items, Policy::Batched)?;
+    g.wire_model(filter.out, position.items, Policy::Batched)?;
+    g.wire_i64_event(items.scroll, position.scroll, Policy::Batched)?;
+    g.wire_value(position.first, items.first, Policy::Batched)?;
+    g.wire_value(position.count, matches, Policy::Batched)?;
+    g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
+    g.wire_value(selected.value, chosen, Policy::Batched)?;
+    if op == "--search" {
+        g.update(480, 640)?;
+        g.route(Input::Tab, 0., 0., false, false)?;
+        g.run("Tessel Flow Search", 480, 640, path)?;
+    } else {
+        g.replay(&std::fs::read(path)?)?;
+        println!(
+            "{} {} {}",
+            g.model_size(filter.out)?,
+            g.read(position.first)?,
+            g.read(selected.value)?
+        );
+        println!("{}", g.inspect(true)?);
+        print!("{}", g.svg()?);
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut g = Graph::new()?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [op, path] = args.as_slice() {
+        if matches!(op.as_str(), "--search" | "--search-replay") {
+            return search_demo(g, op, path);
+        }
         if matches!(op.as_str(), "--text" | "--text-record" | "--text-replay") {
             return text_demo(g, op, path);
         }
@@ -132,7 +186,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", g.inspect(true)?);
             print!("{}", g.svg()?);
         }
-        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file".into()),
+        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> | --search-replay file".into()),
     }
     Ok(())
 }

@@ -67,7 +67,7 @@ ui.update(800, 480);
 C++20 的 `Column::keyedList` 把数据集也作为值槽。每项有一个列表内唯一的 32 位无符号键。下面的示例将查询词改为“蓝”，筛选后第一项的键仍然是 42。
 
 ```cpp
-#include <tessel/column.hpp>
+#include <tessel/model_position.hpp>
 
 int main() {
     using namespace tessel;
@@ -77,17 +77,15 @@ int main() {
     auto data = g.source("data", colors);
     auto query = g.source("query", std::string{});
     auto hits = g.combine<ListModel, std::string, ListModel>("filter",
-        [](const ListModel& items, const std::string& text) {
-            if (text.empty()) return items;
-            return items.filter([&](const ListItem& item) {
-                return item.label.find(text) != std::string::npos;
-            });
-        });
+        [](const ListModel& items, const std::string& text) { return items.matching(text); });
     auto list = ui.keyedList("colors");
+    auto pos = g.mount("offset", ModelPosition{}).ports;
     g.wire(data, hits.left);
     g.wire(query, hits.right);
     g.wire(hits.out, list.items);
-    g.wire(g.source<std::int64_t>("offset", 0), list.first);
+    g.wire(hits.out, pos.items);
+    g.wire(list.scroll, pos.scroll);
+    g.wire(pos.first, list.first);
     ui.update(320, 240);
     g.set(query, std::string("蓝"));
     return ui.update(320, 240).rows.front().key == "colors/42" ? 0 : 1;
@@ -95,12 +93,18 @@ int main() {
 ```
 
 - 修改数据时用 `g.set(data, ListModel({{2, "深蓝"}, {42, "天蓝"}}))` 提交新版本。重复键会在构造模型时被拒绝。同一键始终代表同一业务项，允许改名和换序。业务项改变时须分配新键。
-- `first` 是筛选结果中的显示位置，窗口会把它限制在有效范围。需要在查询变化时回到顶部的应用，应同步将滚动位置设为 0。`scroll` 仍传递相对行数，`activate` 提交稳定键，载荷均为 `int64_t`。
+- `first` 是筛选结果中的显示位置。`scroll` 传递相对行数，`activate` 提交稳定键，载荷均为 `int64_t`。[ModelPosition](../include/tessel/model_position.hpp) 同时提供首行和匹配总数。结果的键、顺序或文字变化时，首行归零。过滤掉的行发生变化且筛选结果相同时，保留首行。
 - 指针捕获与焦点跟随仍然可见的键。按下后若该项移动，原位置上的新项不会接收这次释放。项目移出视口时清除捕获与焦点。相邻列表可以有相同的键。
 - 模型持有全部文字，复制模型只共享只读存储。`filter` 对当前结果做一次线性扫描，保留匹配项在原始存储中的位置。重绘只检查可见行。已知总数且标签能按需生成时，`virtualList` 可以省下完整数据集的存储。
 - 录制头和检查器只显示模型项数。回放时应提供相同的初始模型。载荷录制会保存外部提交的新模型及标签，单次编码上限为 16 MiB。大数据集适合固定初始模型，录制查询词并在回放时重新计算筛选结果。
 
-运行 `ctest --test-dir build-graph -R keyed_list --output-on-failure` 可验证十万项筛选、改名、焦点、相邻模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。
+运行 `ctest --test-dir build-graph -R 'keyed_list|flow_models' --output-on-failure` 可验证十万项筛选、改名、焦点、相邻模块卸载和回放。原生 `native_test` 还会在按住鼠标时筛选中文标签，然后测试松手和回车。通过动态库使用时，见 [Flow 三语言搜索示例](flow-v1.md#跨语言搜索与模型替换)。
+
+### 结果变化与滚动时序
+
+`Graph::resetFold<C, E, T>` 使用值输入 `reset` 的初值建立状态。该值变化时，初始化函数根据新值重建状态。事件输入 `in` 每收到一个事件，都用归约函数更新状态，输出到值槽 `value`。该节点遵守组合环路检查。初始化和归约应保持纯函数语义。
+
+例如当前首行是 80，本批又滚动 5 行并收到新结果。默认 Batched 先处理滚动事件，再计算本批的最终结果。结果改变时，位置在本次提交中重置为 0，下一次绘制直接显示新列表的开头。如果结果相同，位置保留为 85，越界时会截到末项。Immediate 和 Deferred 按各自的实际投递时机触发重置或滚动。
 
 ## 增量计划
 

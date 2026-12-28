@@ -58,6 +58,7 @@ template<class T> using EventOut = Port<T, Kind::Event, Direction::Out>;
 template<class I, class O> struct Unary { I in; O out; };
 template<class A, class B, class O> struct Binary { A left; B right; O out; };
 template<class E, class T> struct Fold { EventIn<E> in; ValueOut<T> value; };
+template<class C, class E, class T> struct ResetFold { ValueIn<C> reset; EventIn<E> in; ValueOut<T> value; };
 struct Counter { EventIn<Unit> inc; ValueOut<std::int64_t> value; };
 
 struct Delivery {
@@ -76,7 +77,7 @@ struct GraphStats {
 // Single writer. validate() initializes values and seals topology.
 // Only source outputs accept set/emit. read() observes committed snapshots.
 class Graph {
-    enum class Op { Source, Compute, Fold, Relay, Effect, FilterMap, Delay, DelayEvent, Changes };
+    enum class Op { Source, Compute, Fold, Relay, Effect, FilterMap, Delay, DelayEvent, Changes, ResetFold };
     using Any = std::any;
     using Eval = std::function<Any(const Any&, const Any&)>;
     using Equal = bool (*)(const Any&, const Any&);
@@ -185,6 +186,17 @@ public:
         auto i = add(std::move(key), Op::Fold, {event<E>("in"), value<T>("value")}, std::move(initial),
             [reduce](const Any& state, const Any& e) -> Any { return T(reduce(as<T>(state), as<E>(e))); });
         return {port<EventIn<E>>(i), port<ValueOut<T>>(i+1)};
+    }
+    // Initialize from a value input and reinitialize whenever that value changes.
+    // Between resets each event reduces the current state in delivery order.
+    template<class C, class E, class T, class Init, class Reduce>
+    ResetFold<C,E,T> resetFold(std::string key, Init init, Reduce reduce) {
+        auto i=add(std::move(key), Op::ResetFold, {value<C>("reset"), event<E>("in"), value<T>("value")}, {},
+            [init=std::move(init),reduce=std::move(reduce)](const Any& a,const Any& e) -> Any {
+                if (!e.has_value()) return T(init(as<C>(a)));
+                return T(reduce(as<T>(a),as<E>(e)));
+            });
+        return {port<ValueIn<C>>(i),port<EventIn<E>>(i+1),port<ValueOut<T>>(i+2)};
     }
     Counter counter(std::string key, std::int64_t initial = 0) {
         auto c = fold<Unit>(std::move(key), initial, [](std::int64_t n, Unit) {

@@ -101,6 +101,93 @@ static void textDemo(Graph& g,const std::string& action,const char* path) {
     }
 }
 
+static void searchDemo(Graph& g,const std::string& action,const char* path) {
+    auto data=[&] {
+        std::vector<ListItem> rows;
+        rows.reserve(100000);
+        for (uint32_t key=1;key<=100000;++key)
+            rows.push_back({key,(key%2 ? "蓝色 #" : "绿色 #")+std::to_string(key)});
+        return g.modelSource("data",rows);
+    }();
+    auto query=g.textField("query","输入关键词筛选");
+    g.label("matchesTitle","匹配行数");
+    auto matches=g.number("matches","匹配行数");
+    g.label("chosenTitle","已选键");
+    auto chosen=g.number("chosen","已选键");
+    auto items=g.keyedList("items");
+    auto filter=g.modelFilter("filter");
+    auto position=g.modelPosition("offset");
+    auto selected=g.lastIndex("selection");
+    g.wire(data,filter.items);
+    g.wire(query.value,filter.query);
+    g.wire(filter.out,items.items);
+    g.wire(filter.out,position.items);
+    g.wire(items.scroll,position.scroll);
+    g.wire(position.first,items.first);
+    g.wire(position.count,matches);
+    g.wire(items.activate,selected.in);
+    g.wire(selected.value,chosen);
+    if (action=="--search") {
+        g.update(480,640);
+        g.route(CTG_TAB);
+        g.run("Tessel Flow Search",480,640,path);
+    } else if (action=="--search-record") {
+        g.record(true);
+        auto frame=[&]{g.update(480,430); std::cout<<g.inspect(true)<<'\n';};
+        frame();
+        g.scroll(60,320,74100);
+        frame();
+        g.route(CTG_TAB);
+        g.editText(Edit::Compose,"lan",1,2);
+        frame();
+        g.editText(Edit::Insert,"蓝");
+        g.route(CTG_ARROW_DOWN);
+        g.route(CTG_ENTER);
+        frame();
+        frame();
+        g.route(CTG_LIST_END);
+        g.route(CTG_ENTER);
+        frame();
+        frame();
+        ListItem changed[]={{7,"蓝色同名"},{99999,"蓝色同名"},{42,"绿色"},{UINT32_MAX,"蓝色终点"}};
+        g.set(data,changed);
+        frame();
+        g.route(CTG_DOWN,60,362);
+        std::swap(changed[0],changed[1]);
+        changed[0].label="蓝色改名";
+        g.set(data,changed);
+        frame();
+        g.route(CTG_UP,60,362); // The row under the pointer now has a different key.
+        frame();
+        g.route(CTG_ARROW_DOWN);
+        g.route(CTG_ENTER);
+        frame();
+        g.route(CTG_DOWN,60,40);
+        g.route(CTG_UP,60,40);
+        g.editText(Edit::SelectAll);
+        g.editText(Edit::Insert,"空");
+        frame();
+        g.editText(Edit::SelectAll);
+        g.editText(Edit::Backspace);
+        frame();
+        g.route(CTG_ARROW_DOWN);
+        g.route(CTG_LIST_END);
+        g.route(CTG_ENTER);
+        frame();
+        frame();
+        g.set(data,{});
+        frame();
+        std::ofstream file(path,std::ios::binary);
+        file.exceptions(std::ios::badbit|std::ios::failbit);
+        file<<g.stop();
+    } else {
+        std::ifstream file(path,std::ios::binary);
+        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
+                 <<g.inspect(true)<<'\n'<<g.svg();
+    }
+}
+
 static void listDemo(Graph& g,const std::string& action,const char* path) {
     constexpr int64_t count=1'000'000;
     auto label=g.number("chosen","选中索引");
@@ -165,6 +252,10 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
 int main(int argc,char** argv) try {
     Graph g;
     std::string arg=argc>1?argv[1]:"";
+    if (argc==3 && (arg=="--search" || arg=="--search-record" || arg=="--search-replay")) {
+        searchDemo(g,arg,argv[2]);
+        return 0;
+    }
     if (argc==3 && (arg=="--text" || arg=="--text-record" || arg=="--text-replay")) {
         textDemo(g,arg,argv[2]);
         return 0;
@@ -207,7 +298,7 @@ int main(int argc,char** argv) try {
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
-    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file\n"; return 2; }
+    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> | --search-record file | --search-replay file\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

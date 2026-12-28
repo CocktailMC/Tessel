@@ -4,7 +4,7 @@
 
 C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 `tessel_graph` 或 `tessel_ui`。跨动态库的应用链接 `tessel_flow`，只依赖 [graph.h](../include/tessel/graph.h) 的 C 布局。C++20 [flow.hpp](../include/tessel/flow.hpp) 和 Rust [graph.rs](../rust/src/graph.rs) 是同一 ABI 的封装。库的 Linux SONAME 为 `libtessel_flow.so.1`，只导出 `TESSEL_FLOW_1` 的 `ctg_*` 符号。CMake 目标可直接用于子项目。
 
-- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽支持有符号 64 位整数和 UTF-8 文本。事件槽支持 Unit、64 位整数和 UTF-8 文本。每种方向、槽种类和载荷类型使用独立句柄。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
+- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽支持有符号 64 位整数、UTF-8 文本和列表模型。事件槽支持 Unit、64 位整数和 UTF-8 文本。每种方向、槽种类和载荷类型使用独立句柄。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
 - C 调用方在单个线程拥有图，窗口在主线程运行。图拥有节点、行、作用域和槽。仅对成功创建的图调用一次 `ctg_destroy`，销毁后不可再传入该指针。C++ 由 RAII 释放，Rust 由 Drop 释放且图不跨线程。槽句柄可按值复制，跨图、错误种类、方向和失效代次在使用时重新检查。线序号只在所属图中有意义。
 - 键、标题、字体路径是以零结尾的 UTF-8。库复制输入，回放记录通过指针和长度传入。返回的 `ctg_bytes` 由图持有，有效期到下一次返回字节的调用或销毁为止。需要长期保存时按 size 复制。Rust 和 C++ 封装已复制。不要跨库释放内存。
 - 状态码 0 代表成功。失败后立即读取当前线程的 `ctg_error()`，下一次状态调用会覆盖它。所有 C++ 异常在 ABI 边界转换为错误码。关闭 GUI 构建时 `ctg_run` 仍可链接并返回 `CTG_UNAVAILABLE`。
@@ -132,7 +132,7 @@ int main() {
 - 光标、选区、预编辑起点、选中长度及字符统计均按 Unicode 标量计算。`CTG_EDIT_COMPOSE` 设置预编辑，起点 -1 表示末尾，空串取消。`CTG_EDIT_INSERT` 提交片段并替换当前选区。`CTG_EDIT_PLACE` 按起点移动，方向键、Home、End 和 Place 可通过 `CTG_SHIFT` 扩选。完整行为见[单行输入框](text-input.md#路由与绘制)。
 - 先调用一次 `update` 建立视图，再通过 Tab、指针或焦点域聚焦。编辑返回成功时还要检查 `accepted`，C++ 和 Rust 对应布尔返回值。没有焦点、空插入或预编辑期间被抑制的操作返回假。
 - 首次布局、预编辑变化和单独调用 `tick` 提交新图状态后，`ctg_needs_update` 都会报告需要刷新。此时图的 `pending` 可以为零。用 `update` 发布视图，`inspect(true)` 可读取选区和预编辑内容。
-- 文本功能增加 v1 符号，使用时需部署配套动态库。旧客户端可继续运行。可更新列表模型和自定义筛选节点仍使用 C++20 原生接口。
+- 文本功能增加 v1 符号，使用时需部署配套动态库。旧客户端可继续运行。
 
 三个示例都能独立录制或回放。下面由 C23 录制，最后一次回放会打印整行文本、最近插入的片段、统计值 `2 5 1`、完整 JSON 和 SVG。
 
@@ -144,6 +144,77 @@ ctest --test-dir build-graph -R 'flow_text|graph_abi|graph_parity' --output-on-f
 ```
 
 [跨语言测试](../tests/parity.py)比较独立生成的录制文件，并在 11 个视图边界分别核对已确认文本、光标、预编辑、插入与提交次数、完整 JSON 和 SVG。Linux 桌面可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --text "$FONT"`，也可将程序替换为 C23 或 Rust 示例。
+
+## 跨语言搜索与模型替换
+
+三种语言都能运行十万行搜索示例。输入 `42` 后应有 3970 项。按 ↓ 进入首项，按 End 再按回车选中键 99942。按 Home 再按 ↑ 返回输入框，清空查询可恢复全部行，并保留已选键。
+
+```sh
+./build/flow_cpp --search "$FONT"
+./build/flow_c23 --search "$FONT"
+cargo run --manifest-path rust/Cargo.toml --example flow -- --search "$FONT"
+```
+
+将输入框的已确认文本和数据源接到筛选节点。筛选结果同时驱动列表和滚动位置。用 `lastIndex` 保存激活事件携带的业务键，初值 -1 表示未选择。下面的无窗口示例中，两个同名项可以分别选择，改名和换序后仍能通过原键定位。
+
+```cpp
+#include <tessel/flow.hpp>
+
+int main() {
+    using namespace tessel::flow;
+    Graph g;
+    ListItem rows[] = {{3, "红色"}, {8, "蓝色"}, {42, "蓝色"}};
+    auto data = g.modelSource("data", rows);
+    auto query = g.textField("query", "搜索");
+    auto filter = g.modelFilter("filter");
+    auto list = g.keyedList("items");
+    auto pos = g.modelPosition("offset");
+    auto selected = g.lastIndex("selection");
+    g.wire(data, filter.items);
+    g.wire(query.value, filter.query);
+    g.wire(filter.out, list.items);
+    g.wire(filter.out, pos.items);
+    g.wire(list.scroll, pos.scroll);
+    g.wire(pos.first, list.first);
+    g.wire(list.activate, selected.in);
+    g.update(320, 240);
+    g.route(CTG_TAB);
+    g.editText(Edit::Insert, "蓝");
+    g.update(320, 240);
+    g.invoke("items/rows/42");
+    ListItem next[] = {{42, "深蓝"}, {8, "蓝色"}};
+    g.set(data, next);
+    g.update(320, 240);
+    return g.read(pos.count) == 2 && g.read(selected.value) == 42 &&
+           g.modelItem(filter.out, 0).key == 42 ? 0 : 1;
+}
+```
+
+| 操作 | [C23](../examples/flow.c) | [C++20](../examples/flow.cpp) | [Rust 2024](../rust/examples/flow.rs) |
+|---|---|---|---|
+| 创建值源 | `ctg_model_source` | `modelSource` | `model_source` |
+| 提交替换数据 | `ctg_set_model` | `set` | `set_model` |
+| 子串筛选 | `ctg_model_filter` | `modelFilter` | `model_filter` |
+| 滚动位置及总数 | `ctg_model_position` | `modelPosition` | `model_position` |
+| 按键标识的虚拟列表 | `ctg_keyed_list` | `keyedList` | `keyed_list` |
+| 连接模型值槽 | `ctg_wire_model` | `wire` | `wire_model` |
+| 读取项数 | `ctg_read_model_size` | `modelSize` | `model_size` |
+| 按显示索引读取一项 | `ctg_read_model_item` | `modelItem` | `model_item` |
+
+- 每次提交完整快照。C23 传入 `ctg_list_item` 数组，每项包含无符号 32 位键和按字节计长的 `ctg_bytes` 标签。Rust 传入 `&[(u32, &str)]`。库在返回前复制数据，最多接收 `UINT32_MAX` 项。标签允许为空或重复，必须是单行 UTF-8。重复键或无效标签会使整个请求失败。用空数组清空模型。
+- 只有模型源可以写。提交后，下一次 `update` 或 `tick` 才能读到新值。读取模型项可访问屏幕外的结果，索引从零开始。C 返回的标签遵循图的字节缓冲区寿命。列表仅为可见项创建视觉和辅助对象。
+- 筛选按区分大小写的 UTF-8 子串匹配，保留顺序和业务键。空查询返回全部项。一次筛选扫描整个模型，匹配项共享原始文本。`first` 是当前结果中的显示索引，`activate` 通过整数事件槽输出业务键。已选键可以暂时不在当前结果中。
+- 结果内容或顺序变化时，即使数量不变也会重置首行。给列表和滚动位置连接同一个结果值槽，保持两根线的策略一致。详见[结果变化与滚动时序](scale.md#结果变化与滚动时序)。
+
+以下命令用 C++ 录制搜索和模型替换操作，再由三种语言逐视图回放。16 个视图覆盖中文预编辑、跨页选择、按下时换序、重名、无匹配项和空模型。最后输出 `0 0 4294967295`，表示结果为空、首行位置为零，保留上次选中的最大无符号 32 位键。
+
+```sh
+./build-graph/flow_cpp --search-record build-graph/models.tape > build-graph/models.jsonl
+./build-graph/flow_c23 --search-replay build-graph/models.tape
+ctest --test-dir build-graph -R 'flow_models|graph_abi|graph_parity' --output-on-failure
+```
+
+录制头仅记初始模型项数。回放时需要提供相同的初始行、顺序和键，初始数据内容差异可能无法在首帧被发现。录制期间的外部模型替换会保存完整行数据。加载自有文本文件可使用 [C++20 搜索应用](text-input.md#搜索应用)。
 
 ## 录制与回放
 

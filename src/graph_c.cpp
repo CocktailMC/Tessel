@@ -1,5 +1,6 @@
 #include <tessel/graph.h>
 #include <tessel/counter_panel.hpp>
+#include <tessel/model_position.hpp>
 #include <tessel/paint.hpp>
 #include "editor.hpp"
 #ifdef CTG_GUI
@@ -24,7 +25,9 @@ using TextIn=ValueIn<std::string>;
 using TextOut=ValueOut<std::string>;
 using InsertIn=EventIn<std::string>;
 using InsertOut=EventOut<std::string>;
-using Handle=std::variant<VI,VO,EI,EO,Scope,IndexIn,IndexOut,TextIn,TextOut,InsertIn,InsertOut>;
+using ModelIn=ValueIn<ListModel>;
+using ModelOut=ValueOut<ListModel>;
+using Handle=std::variant<VI,VO,EI,EO,Scope,IndexIn,IndexOut,TextIn,TextOut,InsertIn,InsertOut,ModelIn,ModelOut>;
 thread_local char lastError[1024];
 std::atomic<std::uint64_t> serial{1};
 struct Failure { int code; const char* reason; };
@@ -40,6 +43,18 @@ std::string textArg(ctg_bytes bytes) {
     if ((!bytes.data && bytes.size) || bytes.size>INT32_MAX)
         throw Failure{CTG_ARGUMENT,"invalid text buffer"};
     return bytes.size ? std::string(bytes.data,bytes.size) : std::string{};
+}
+ListModel modelArg(const ctg_list_item* items,size_t count) {
+    if ((!items && count) || count>UINT32_MAX || count>SIZE_MAX/sizeof(ctg_list_item))
+        throw Failure{CTG_ARGUMENT,"invalid list item array"};
+    std::vector<ListItem> rows;
+    rows.reserve(count);
+    for (size_t i=0;i<count;++i) {
+        auto label=textArg(items[i].label);
+        detail::validateText(label);
+        rows.push_back({items[i].key,std::move(label)});
+    }
+    return ListModel(std::move(rows));
 }
 bool flag(uint32_t i) {
     if (i>1) throw Failure{CTG_ARGUMENT,"invalid flag"};
@@ -195,6 +210,42 @@ ctg_status ctg_last_index(ctg_graph* g,const char* key,int64_t initial,ctg_index
         return indexPorts(c,c.graph.fold<int64_t>(stringArg(key),initial,[](int64_t,int64_t next){return next;}));
     });
 }
+ctg_status ctg_model_source(ctg_graph* g,const char* key,const ctg_list_item* items,size_t count,ctg_model_out* out) {
+    return result(g,out,[&](ctg_graph& c){
+        return ctg_model_out{c.keep(c.graph.source(stringArg(key),modelArg(items,count)))};
+    });
+}
+ctg_status ctg_set_model(ctg_graph* g,ctg_model_out h,const ctg_list_item* items,size_t count) {
+    return with(g,[&](ctg_graph& c){
+        auto source=c.get<ModelOut>(h);
+        c.graph.set(source,modelArg(items,count));
+    });
+}
+ctg_status ctg_model_filter(ctg_graph* g,const char* key,ctg_model_filter_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.combine<ListModel,std::string,ListModel>(stringArg(key),
+            [](const ListModel& rows,const std::string& query){return rows.matching(query);});
+        return ctg_model_filter_ports{{c.keep(n.left)},{c.keep(n.right)},{c.keep(n.out)}};
+    });
+}
+ctg_status ctg_model_position(ctg_graph* g,const char* key,ctg_model_position_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.mount(stringArg(key),ModelPosition{});
+        return ctg_model_position_ports{{c.keep(n.scope)},{c.keep(n.ports.items)},{c.keep(n.ports.scroll)},
+                                        {c.keep(n.ports.first)},{c.keep(n.ports.count)}};
+    });
+}
+ctg_status ctg_keyed_list(ctg_graph* g,const char* key,uint32_t height,uint32_t limit,ctg_keyed_list_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto list=c.ui.mount(stringArg(key),[&](Graph& graph,Column& ui) {
+            auto p=ui.keyedList("rows",{float(height)},limit);
+            return KeyedListPorts{graph.expose(p.items),graph.expose(p.first),
+                                  graph.expose(p.scroll),graph.expose(p.activate)};
+        });
+        return ctg_keyed_list_ports{{c.keep(list.scope)},{c.keep(list.ports.items)},{c.keep(list.ports.first)},
+                                    {c.keep(list.ports.scroll)},{c.keep(list.ports.activate)}};
+    });
+}
 ctg_status ctg_label(ctg_graph* g,const char* key,const char* label) {
     return with(g,[&](auto& c){ c.ui.text(stringArg(key),stringArg(label)); });
 }
@@ -254,6 +305,9 @@ ctg_status ctg_wire_text_value(ctg_graph* g,ctg_text_value_out src,ctg_text_valu
 ctg_status ctg_wire_text_event(ctg_graph* g,ctg_text_event_out src,ctg_text_event_in dst,uint32_t p,uint64_t* id) {
     return connect<InsertOut,InsertIn>(g,src,dst,p,id);
 }
+ctg_status ctg_wire_model(ctg_graph* g,ctg_model_out src,ctg_model_in dst,uint32_t p,uint64_t* id) {
+    return connect<ModelOut,ModelIn>(g,src,dst,p,id);
+}
 ctg_status ctg_validate(ctg_graph* g) { return with(g,[](auto& c){ c.graph.validate(); }); }
 ctg_status ctg_set(ctg_graph* g,ctg_value_out h,int64_t v) {
     return with(g,[&](ctg_graph& c){ c.graph.set(c.get<VO>(h),v); });
@@ -266,6 +320,17 @@ ctg_status ctg_read(ctg_graph* g,ctg_value_out h,int64_t* out) {
 }
 ctg_status ctg_read_text(ctg_graph* g,ctg_text_value_out h,ctg_bytes* out) {
     return result(g,out,[&](ctg_graph& c){ return c.bytes(c.graph.read(c.get<TextOut>(h))); });
+}
+ctg_status ctg_read_model_size(ctg_graph* g,ctg_model_out h,size_t* out) {
+    return result(g,out,[&](ctg_graph& c){return c.graph.read(c.get<ModelOut>(h)).size();});
+}
+ctg_status ctg_read_model_item(ctg_graph* g,ctg_model_out h,size_t index,ctg_list_item* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto rows=c.graph.read(c.get<ModelOut>(h));
+        if (index>=rows.size()) throw Failure{CTG_ARGUMENT,"model index out of range"};
+        auto& item=rows.at(index);
+        return ctg_list_item{item.key,c.bytes(item.label)};
+    });
 }
 ctg_status ctg_tick(ctg_graph* g) { return with(g,[](auto& c){ c.graph.tick(); }); }
 ctg_status ctg_get_state(ctg_graph* g,ctg_state* out) {

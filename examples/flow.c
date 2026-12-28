@@ -66,6 +66,25 @@ end:
     return 1;
 }
 
+static ctg_status search_data(ctg_graph* g,ctg_model_out* out) {
+    const size_t count=100000;
+    ctg_list_item* rows=malloc(count*sizeof(*rows));
+    char (*labels)[32]=malloc(count*sizeof(*labels));
+    ctg_status status=CTG_RUNTIME;
+    if (!rows || !labels) { fputs("cannot allocate search rows\n",stderr); goto done; }
+    for (size_t i=0;i<count;++i) {
+        unsigned key=(unsigned)i+1;
+        int n=snprintf(labels[i],sizeof labels[i],"%s #%u",key%2 ? "蓝色" : "绿色",key);
+        if (n<0 || (size_t)n>=sizeof labels[i]) goto done;
+        rows[i]=(ctg_list_item){key,{labels[i],(size_t)n}};
+    }
+    status=ctg_model_source(g,"data",rows,count,out);
+done:
+    free(labels);
+    free(rows);
+    return status;
+}
+
 int main(int argc,char** argv) {
     ctg_graph* g=NULL;
     ctg_value_out left,right;
@@ -76,11 +95,40 @@ int main(int argc,char** argv) {
     int rc=1;
     TRY(ctg_create(CTG_ABI_V1,&g));
     int list=argc==3 && (!strcmp(argv[1],"--list") || !strcmp(argv[1],"--list-replay"));
+    int search=argc==3 && (!strcmp(argv[1],"--search") || !strcmp(argv[1],"--search-replay"));
     int text=argc==3 && (!strcmp(argv[1],"--text") || !strcmp(argv[1],"--text-record") || !strcmp(argv[1],"--text-replay"));
     ctg_text_field_ports field;
     ctg_text_length_ports length;
     ctg_last_text_ports last;
-    if (text) {
+    ctg_model_filter_ports filter;
+    if (search) {
+        ctg_model_out model;
+        ctg_value_in matches,chosen;
+        ctg_keyed_list_ports items;
+        ctg_model_position_ports position;
+        ctg_index_ports selected;
+        TRY(search_data(g,&model));
+        TRY(ctg_text_field(g,"query","输入关键词筛选",(ctg_bytes){0},&field));
+        TRY(ctg_label(g,"matchesTitle","匹配行数"));
+        TRY(ctg_number(g,"matches","匹配行数",&matches));
+        TRY(ctg_label(g,"chosenTitle","已选键"));
+        TRY(ctg_number(g,"chosen","已选键",&chosen));
+        TRY(ctg_keyed_list(g,"items",32,0,&items));
+        TRY(ctg_model_filter(g,"filter",&filter));
+        TRY(ctg_model_position(g,"offset",&position));
+        TRY(ctg_last_index(g,"selection",-1,&selected));
+        TRY(ctg_wire_model(g,model,filter.items,CTG_BATCHED,NULL));
+        TRY(ctg_wire_text_value(g,field.value,filter.query,CTG_BATCHED,NULL));
+        TRY(ctg_wire_model(g,filter.out,items.items,CTG_BATCHED,NULL));
+        TRY(ctg_wire_model(g,filter.out,position.items,CTG_BATCHED,NULL));
+        TRY(ctg_wire_i64_event(g,items.scroll,position.scroll,CTG_BATCHED,NULL));
+        TRY(ctg_wire_value(g,position.first,items.first,CTG_BATCHED,NULL));
+        TRY(ctg_wire_value(g,position.count,matches,CTG_BATCHED,NULL));
+        TRY(ctg_wire_i64_event(g,items.activate,selected.in,CTG_BATCHED,NULL));
+        TRY(ctg_wire_value(g,selected.value,chosen,CTG_BATCHED,NULL));
+        left=position.first;
+        right=selected.value;
+    } else if (text) {
         ctg_count_text_ports inserts;
         ctg_counter_ports submits;
         TRY(ctg_text_field(g,"query","输入文字，按回车提交",(ctg_bytes){0},&field));
@@ -130,7 +178,11 @@ int main(int argc,char** argv) {
         left=a.value;
         right=b.value;
     }
-    if (text && !strcmp(argv[1],"--text-record")) {
+    if (search && !strcmp(argv[1],"--search")) {
+        TRY(ctg_update(g,480,640));
+        TRY(ctg_route(g,CTG_TAB,0,0,0));
+        TRY(ctg_run(g,"Tessel Flow Search",480,640,argv[2]));
+    } else if (text && !strcmp(argv[1],"--text-record")) {
         rc=record_text(g,argv[2]);
         goto end;
     } else if (text && !strcmp(argv[1],"--text")) {
@@ -141,7 +193,7 @@ int main(int argc,char** argv) {
         TRY(ctg_run(g,"Tessel List",420,540,argv[2]));
     } else if (argc==2) {
         TRY(ctg_run(g,"Tessel Panels",420,440,argv[1]));
-    } else if (argc==3 && (list || text || !strcmp(argv[1],"--replay"))) {
+    } else if (argc==3 && (list || text || search || !strcmp(argv[1],"--replay"))) {
         file=fopen(argv[2],"rb");
         if (!file || fseek(file,0,SEEK_END)) goto end;
         long n=ftell(file);
@@ -151,6 +203,11 @@ int main(int argc,char** argv) {
         TRY(ctg_replay(g,data,(size_t)n));
         TRY(ctg_read(g,left,&x));
         TRY(ctg_read(g,right,&y));
+        if (search) {
+            size_t count;
+            TRY(ctg_read_model_size(g,filter.out,&count));
+            printf("%zu ",count);
+        }
         if (text) {
             int64_t scalars;
             TRY(ctg_read_text(g,field.value,&bytes));
@@ -165,7 +222,7 @@ int main(int argc,char** argv) {
         puts(bytes.data);
         TRY(ctg_svg(g,&bytes));
         fwrite(bytes.data,1,bytes.size,stdout);
-    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file\n"); goto end; }
+    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> | --search-replay file\n"); goto end; }
     rc=0;
 end:
     free(data);

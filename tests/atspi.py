@@ -1,4 +1,4 @@
-"""Run with panels FONT, search_list FONT or a Flow example --list/--text FONT."""
+"""Run with panels FONT, search_list FONT or a Flow example --list/--text/--search FONT."""
 import subprocess
 import sys
 import time
@@ -99,6 +99,37 @@ def verify_text(rows):
     print("AT-SPI Flow text value and insertion events passed")
 
 
+def verify_flow_search(window, rows):
+    query = rows["query/field"]
+    assert query.is_editable_text()
+    assert rows["matches"].get_name() == "匹配行数 100000"
+    assert rows["chosen"].get_name() == "已选键 -1"
+    assert 5 < len(rows) < 20
+
+    def find(key):
+        return next((row for row in children(window) if row and row.get_accessible_id() == key), None)
+
+    assert query.set_text_contents("42")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 3970")
+    item = wait_for(lambda: find("items/rows/42"))
+    assert item.get_name() == "绿色 #42"
+    assert item.get_attributes()["posinset"] == "1"
+    assert item.get_attributes()["setsize"] == "3970"
+    assert item.grab_focus() and item.do_action(0)
+    wait_for(lambda: rows["chosen"].get_name() == "已选键 42")
+    assert query.set_text_contents("无匹配项")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 0")
+    wait_for(lambda: window.get_child_count() == 5)
+    assert query.set_text_contents("蓝")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 50000")
+    third = wait_for(lambda: find("items/rows/5"))
+    assert third.get_attributes()["posinset"] == "3"
+    assert query.set_text_contents("")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 100000")
+    assert rows["chosen"].get_name() == "已选键 42"
+    print("AT-SPI Flow model search, stable selection and clearing passed")
+
+
 def verify_search(rows):
     query = rows["query"]
     assert query.get_role() == Atspi.Role.ENTRY
@@ -180,16 +211,19 @@ def verify_search(rows):
 
 is_list = sys.argv[2:3] == ["--list"]
 is_text = sys.argv[2:3] == ["--text"]
+is_flow_search = sys.argv[2:3] == ["--search"]
 is_search = Path(sys.argv[1]).name == "search_list"
 process = subprocess.Popen(sys.argv[1:])
 try:
     app = wait_for(find_app)
-    title = "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
+    title = "Flow Search" if is_flow_search else "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
     assert app.get_name() == f"Tessel {title}"
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
-    if is_search:
+    if is_flow_search:
+        verify_flow_search(window, rows)
+    elif is_search:
         verify_search(rows)
     elif is_text:
         verify_text(rows)

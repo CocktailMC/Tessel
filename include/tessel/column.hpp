@@ -2,6 +2,7 @@
 #include "graph.hpp"
 #include "tessel.h"
 #include <span>
+#include <string_view>
 
 namespace tessel {
 enum class InputKind {
@@ -63,6 +64,10 @@ public:
     std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
     const ListItem& at(std::size_t i) const;
     bool operator==(const ListModel&) const;
+    ListModel matching(std::string_view query) const {
+        if (query.empty()) return *this;
+        return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
+    }
     template<class Predicate> ListModel filter(Predicate keep) const {
         auto indices = std::make_shared<std::vector<std::uint32_t>>();
         for (std::size_t i=0; i<size(); ++i)

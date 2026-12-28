@@ -185,8 +185,10 @@ struct Graph::Impl {
             working[s] = data;
             return true;
         }
+        static bool computesValue(Op op) { return op==Op::Compute || op==Op::ResetFold; }
         Any compute(const Node& n) {
             ++computations;
+            if (n.op==Op::ResetFold) return n.eval(get(n.first),{});
             return n.eval(get(n.first), n.out == n.first+2 ? get(n.first+1) : Any{});
         }
         void initialize() {
@@ -209,7 +211,7 @@ struct Graph::Impl {
                 auto& n = g.nodes[i];
                 bool changed = !g.slots[n.out].committed.has_value();
                 for (Id s=n.first; s<n.out; ++s) changed |= working.contains(s);
-                if (n.op == Op::Compute && changed) update(n.out, compute(n));
+                if (computesValue(n.op) && changed) update(n.out, compute(n));
                 if (g.slots[n.out].spec.kind != Kind::Value) return;
                 for (Id w : g.slots[n.out].outgoing) {
                     auto& wire = g.wires[w];
@@ -222,7 +224,7 @@ struct Graph::Impl {
                         if (g.nodes[target].op == Op::Delay) {
                             std::erase_if(g.deferred,[&](auto& m){ return m.slot == g.nodes[target].out; });
                             samples.insert(target);
-                        } else if (reuse && g.nodes[target].op == Op::Compute) enqueue(target);
+                        } else if (reuse && computesValue(g.nodes[target].op)) enqueue(target);
                     }
                 }
             };
@@ -274,7 +276,7 @@ struct Graph::Impl {
         }
         void changed(Id i) {
             auto& n = g.nodes[i];
-            if (n.op == Op::Compute) publish(n.out, compute(n));
+            if (computesValue(n.op)) publish(n.out, compute(n));
             else samples.insert(i);
         }
         void deliver(const Message& m) {
@@ -289,7 +291,7 @@ struct Graph::Impl {
             }
             record(*m.via);
             switch (n.op) {
-            case Op::Fold: publish(n.out, n.eval(get(n.out), m.data)); break;
+            case Op::ResetFold: case Op::Fold: publish(n.out, n.eval(get(n.out), m.data)); break;
             case Op::Effect:
                 effects.push_back(m);
                 effects.back().via = g.wires[*m.via].serial;
@@ -778,7 +780,7 @@ std::string Graph::inspect(bool values) const {
     using detail::quote;
     auto& g = *impl;
     if (g.busy || g.editing) throw std::logic_error("inspection requires a safe point");
-    constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes"};
+    constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes","resetFold"};
     auto out = detail::output();
     out << "{\"version\":1,\"frame\":" << g.frame << ",\"revision\":" << g.revision
         << ",\"queued\":" << g.external.size()+g.deferred.size() << ",\"nodes\":[";

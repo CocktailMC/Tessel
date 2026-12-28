@@ -57,8 +57,7 @@ struct Search {
         auto chosen=ui.number("chosen","已选行号",{32,15});
         auto list=ui.keyedList("items",{38,16});
         auto hits=g.map<std::string,ListModel>("filter",[all](const std::string& text){
-            if (text.empty()) return all;
-            return all.filter([&](const auto& item){return item.label.find(text)!=std::string::npos;});
+            return all.matching(text);
         });
         auto size=g.map<ListModel,Index>("size",[](const auto& rows){return Index(rows.size());});
         g.wire(query.value,hits.in);

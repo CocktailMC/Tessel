@@ -234,6 +234,58 @@ void changes() {
     CHECK(g.read(sum.value) == 3);
 }
 
+void resetFold() {
+    Graph g;
+    auto source=g.source("source",std::string{"ab"});
+    auto backup=g.source("backup",std::string{"backup"});
+    auto events=g.events<int>("events");
+    auto fold=g.resetFold<std::string,int,int>("fold",[](const auto& s) {
+        if (s.empty()) throw std::invalid_argument("empty reset");
+        return int(s.size());
+    },[](int n,int delta){return n+delta;});
+    auto view=g.map<int,int>("view",[](int n){return n*2;});
+    auto wire=g.wire(source,fold.reset);
+    g.wire(events,fold.in);
+    g.wire(fold.value,view.in);
+    g.validate();
+    CHECK(g.read(view.out)==4);
+    g.emit(events,3);
+    g.emit(events,1);
+    g.set(source,"ab");
+    g.tick();
+    CHECK(g.read(view.out)==12);
+    g.emit(events,7);
+    g.set(source,"cd"); // Same length, different reset value, delivered after batched events.
+    g.tick();
+    CHECK(g.read(view.out)==4 && !g.pending());
+    g.set(source,"");
+    g.emit(events,5);
+    rejects("empty reset",[&]{g.tick();});
+    CHECK(g.read(fold.value)==2 && g.pending());
+    g.discardInputs();
+    g.edit([&]{g.disconnect(wire); wire=g.wire(backup,fold.reset,Immediate);});
+    CHECK(g.read(view.out)==12);
+    g.set(backup,"x");
+    g.emit(events,8);
+    g.tick();
+    CHECK(g.read(view.out)==18);
+    g.edit([&]{g.disconnect(wire); g.wire(source,fold.reset,Deferred);});
+    CHECK(g.read(fold.value)==2);
+    g.set(source,"new");
+    g.tick();
+    CHECK(g.pending() && g.read(fold.value)==2);
+    g.emit(events,4);
+    g.tick();
+    CHECK(g.read(view.out)==14 && !g.pending());
+
+    Graph loop;
+    auto e=loop.events<int>("events");
+    auto cyclic=loop.resetFold<int,int,int>("cyclic",[](int n){return n;},[](int n,int){return n;});
+    loop.wire(cyclic.value,cyclic.reset,Deferred);
+    loop.wire(e,cyclic.in);
+    rejects("cycle",[&]{loop.validate();});
+}
+
 void rollback() {
     Graph g;
     auto e = g.events("source");
@@ -259,6 +311,7 @@ int main() try {
     eventPolicies();
     feedback();
     changes();
+    resetFold();
     rollback();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

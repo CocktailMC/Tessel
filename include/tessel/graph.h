@@ -24,7 +24,7 @@ typedef int32_t ctg_status;
 enum { CTG_OK=0, CTG_ARGUMENT=1, CTG_VERSION=2, CTG_HANDLE=3, CTG_INVALID=4,
        CTG_STATE=5, CTG_RUNTIME=6, CTG_UNAVAILABLE=7 };
 enum { CTG_IMMEDIATE=0, CTG_BATCHED=1, CTG_DEFERRED=2 };
-enum { CTG_UNIT_V1=1, CTG_I64_V1=2, CTG_UTF8_V1=3 };
+enum { CTG_UNIT_V1=1, CTG_I64_V1=2, CTG_UTF8_V1=3, CTG_MODEL_V1=4 };
 // Down/Up are pointer buttons. Wheel input (kind 9 in recordings) uses ctg_scroll.
 enum { CTG_MOVE=0, CTG_DOWN, CTG_UP, CTG_LEAVE, CTG_BLUR, CTG_TAB, CTG_ENTER, CTG_SPACE, CTG_CANCEL,
        CTG_ARROW_UP=10, CTG_ARROW_DOWN, CTG_PAGE_UP, CTG_PAGE_DOWN, CTG_LIST_HOME, CTG_LIST_END };
@@ -71,6 +71,24 @@ typedef struct { ctg_text_value_in in; ctg_value_out out; } ctg_text_length_port
 typedef struct { ctg_text_event_in in; ctg_text_value_out value; } ctg_last_text_ports;
 typedef struct { ctg_text_event_in in; ctg_value_out value; } ctg_count_text_ports;
 
+// Immutable snapshots of ordered rows. Keys are unique across a single model.
+typedef struct { uint32_t key; ctg_bytes label; } ctg_list_item;
+typedef struct { uint64_t id; } ctg_model_in;
+typedef struct { uint64_t id; } ctg_model_out;
+typedef struct { ctg_model_in items; ctg_text_value_in query; ctg_model_out out; } ctg_model_filter_ports;
+typedef struct {
+    ctg_scope scope;
+    ctg_model_in items;
+    ctg_i64_event_in scroll;
+    ctg_value_out first,count;
+} ctg_model_position_ports;
+typedef struct {
+    ctg_scope scope;
+    ctg_model_in items;
+    ctg_value_in first;
+    ctg_i64_event_out scroll,activate;
+} ctg_keyed_list_ports;
+
 CTG_API uint32_t ctg_abi_version(void);
 // Error string is thread-local, valid until the next status-returning call.
 CTG_API const char *ctg_error(void);
@@ -93,6 +111,14 @@ CTG_API ctg_status ctg_text_list(ctg_graph*,const char* key,const char* const* l
                                  uint32_t row_height,uint32_t max_rows,ctg_list_ports*);
 CTG_API ctg_status ctg_scroll_position(ctg_graph*,const char* key,int64_t count,ctg_index_ports*);
 CTG_API ctg_status ctg_last_index(ctg_graph*,const char* key,int64_t initial,ctg_index_ports*);
+// Copies single-line UTF-8 labels. NULL items is valid only when count is zero.
+CTG_API ctg_status ctg_model_source(ctg_graph*,const char* key,const ctg_list_item*,size_t count,ctg_model_out*);
+CTG_API ctg_status ctg_set_model(ctg_graph*,ctg_model_out,const ctg_list_item*,size_t count);
+CTG_API ctg_status ctg_model_filter(ctg_graph*,const char* key,ctg_model_filter_ports*);
+// first resets to zero when the ordered model changes, even at equal size.
+CTG_API ctg_status ctg_model_position(ctg_graph*,const char* key,ctg_model_position_ports*);
+// first is a display index. activate carries a stable key, also used in "<key>/rows/<item key>".
+CTG_API ctg_status ctg_keyed_list(ctg_graph*,const char* key,uint32_t row_height,uint32_t max_rows,ctg_keyed_list_ports*);
 CTG_API ctg_status ctg_label(ctg_graph*,const char* key,const char* label);
 // Field row key is "<key>/field". Initial and edit bytes are copied by size,
 // without a terminator. NULL data is allowed only for an empty string.
@@ -107,10 +133,12 @@ CTG_API ctg_status ctg_wire_event(ctg_graph*,ctg_event_out,ctg_event_in,uint32_t
 CTG_API ctg_status ctg_wire_i64_event(ctg_graph*,ctg_i64_event_out,ctg_i64_event_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_wire_text_value(ctg_graph*,ctg_text_value_out,ctg_text_value_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_wire_text_event(ctg_graph*,ctg_text_event_out,ctg_text_event_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_wire_model(ctg_graph*,ctg_model_out,ctg_model_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_validate(ctg_graph*);
 CTG_API ctg_status ctg_set(ctg_graph*,ctg_value_out,int64_t);
 CTG_API ctg_status ctg_emit(ctg_graph*,ctg_event_out);
 CTG_API ctg_status ctg_read(ctg_graph*,ctg_value_out,int64_t*);
+CTG_API ctg_status ctg_read_model_size(ctg_graph*,ctg_model_out,size_t*);
 CTG_API ctg_status ctg_tick(ctg_graph*);
 CTG_API ctg_status ctg_get_state(ctg_graph*,ctg_state*);
 // Includes view-only work such as focus and IME updates. Drain with ctg_update.
@@ -132,6 +160,7 @@ CTG_API ctg_status ctg_pop_focus(ctg_graph*);
 CTG_API ctg_status ctg_rewire(ctg_graph*,uint64_t revision,uint64_t wire,const char* source,
                              uint32_t policy,uint32_t preview,uint64_t* result);
 // Bytes remain valid until the next bytes-producing call or graph destruction.
+CTG_API ctg_status ctg_read_model_item(ctg_graph*,ctg_model_out,size_t index,ctg_list_item*);
 CTG_API ctg_status ctg_read_text(ctg_graph*,ctg_text_value_out,ctg_bytes*);
 CTG_API ctg_status ctg_inspect(ctg_graph*,uint32_t include_values,ctg_bytes*);
 CTG_API ctg_status ctg_svg(ctg_graph*,ctg_bytes*);

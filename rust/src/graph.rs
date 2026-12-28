@@ -54,8 +54,36 @@ handles!(
     TextValueIn,
     TextValueOut,
     TextEventIn,
-    TextEventOut
+    TextEventOut,
+    ModelIn,
+    ModelOut
 );
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ModelFilter {
+    pub items: ModelIn,
+    pub query: TextValueIn,
+    pub out: ModelOut,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ModelPosition {
+    pub scope: Scope,
+    pub items: ModelIn,
+    pub scroll: I64EventIn,
+    pub first: ValueOut,
+    pub count: ValueOut,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KeyedList {
+    pub scope: Scope,
+    pub items: ModelIn,
+    pub first: ValueIn,
+    pub scroll: I64EventOut,
+    /// Stable item key, independent of the current display index.
+    pub activate: I64EventOut,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TextField {
@@ -219,6 +247,24 @@ impl Bytes {
         })
     }
 }
+#[repr(C)]
+struct BorrowedItem<'a> {
+    key: u32,
+    label: InputBytes<'a>,
+}
+fn borrow_items<'a>(rows: &[(u32, &'a str)]) -> Vec<BorrowedItem<'a>> {
+    rows.iter()
+        .map(|&(key, label)| BorrowedItem {
+            key,
+            label: label.into(),
+        })
+        .collect()
+}
+#[repr(C)]
+struct ReturnedItem {
+    key: u32,
+    label: Bytes,
+}
 unsafe extern "C" {
     fn ctg_create(abi: u32, out: *mut Raw) -> i32;
     fn ctg_destroy(g: Raw);
@@ -244,6 +290,26 @@ unsafe extern "C" {
     ) -> i32;
     fn ctg_scroll_position(g: Raw, k: *const c_char, count: i64, out: *mut IndexState) -> i32;
     fn ctg_last_index(g: Raw, k: *const c_char, initial: i64, out: *mut IndexState) -> i32;
+    fn ctg_model_source(
+        g: Raw,
+        k: *const c_char,
+        rows: *const BorrowedItem<'_>,
+        n: usize,
+        out: *mut ModelOut,
+    ) -> i32;
+    fn ctg_set_model(g: Raw, model: ModelOut, rows: *const BorrowedItem<'_>, n: usize) -> i32;
+    fn ctg_model_filter(g: Raw, k: *const c_char, out: *mut ModelFilter) -> i32;
+    fn ctg_model_position(g: Raw, k: *const c_char, out: *mut ModelPosition) -> i32;
+    fn ctg_keyed_list(
+        g: Raw,
+        k: *const c_char,
+        height: u32,
+        limit: u32,
+        out: *mut KeyedList,
+    ) -> i32;
+    fn ctg_wire_model(g: Raw, a: ModelOut, b: ModelIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_read_model_size(g: Raw, model: ModelOut, out: *mut usize) -> i32;
+    fn ctg_read_model_item(g: Raw, model: ModelOut, index: usize, out: *mut ReturnedItem) -> i32;
     fn ctg_label(g: Raw, k: *const c_char, title: *const c_char) -> i32;
     fn ctg_text_field(
         g: Raw,
@@ -402,6 +468,49 @@ impl Graph {
     }
     pub fn last_index(&mut self, key: &str, initial: i64) -> Result<IndexState> {
         get!(ctg_last_index, self.ptr(), string(key)?.as_ptr(), initial)
+    }
+    /// Copies the initial rows. Labels may repeat, keys must be unique.
+    pub fn model_source(&mut self, key: &str, rows: &[(u32, &str)]) -> Result<ModelOut> {
+        let items = borrow_items(rows);
+        get!(
+            ctg_model_source,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            items.as_ptr(),
+            items.len()
+        )
+    }
+    /// Queue a replacement snapshot for a model source.
+    pub fn set_model(&mut self, source: ModelOut, rows: &[(u32, &str)]) -> Result<()> {
+        let items = borrow_items(rows);
+        check(unsafe { ctg_set_model(self.ptr(), source, items.as_ptr(), items.len()) })
+    }
+    pub fn model_filter(&mut self, key: &str) -> Result<ModelFilter> {
+        get!(ctg_model_filter, self.ptr(), string(key)?.as_ptr())
+    }
+    pub fn model_position(&mut self, key: &str) -> Result<ModelPosition> {
+        get!(ctg_model_position, self.ptr(), string(key)?.as_ptr())
+    }
+    pub fn keyed_list(&mut self, key: &str, height: u32, limit: u32) -> Result<KeyedList> {
+        get!(
+            ctg_keyed_list,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            height,
+            limit
+        )
+    }
+    pub fn wire_model(&mut self, a: ModelOut, b: ModelIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_model, self.ptr(), a, b, p as u32)
+    }
+    pub fn model_size(&self, model: ModelOut) -> Result<usize> {
+        get!(ctg_read_model_size, self.ptr(), model)
+    }
+    /// Read one visible or off-screen row of the committed model by display index.
+    pub fn model_item(&self, model: ModelOut, index: usize) -> Result<(u32, String)> {
+        let result: Result<ReturnedItem> = get!(ctg_read_model_item, self.ptr(), model, index);
+        let item = result?;
+        Ok((item.key, item.label.text()?))
     }
     pub fn label(&mut self, key: &str, title: &str) -> Result<()> {
         check(unsafe { ctg_label(self.ptr(), string(key)?.as_ptr(), string(title)?.as_ptr()) })
@@ -735,5 +844,69 @@ fn committed_text_and_transient_composition() -> Result<()> {
     assert_eq!(g.read_text(last.value)?, "蓝🍵");
     assert!(!g.needs_update()?);
     assert_eq!(initial, "红");
+    Ok(())
+}
+
+#[test]
+fn model_ownership_filter_and_replay() -> Result<()> {
+    use Policy::Batched;
+    fn scene() -> Result<(Graph, ModelOut, ModelOut, ModelPosition, IndexState)> {
+        let mut g = Graph::new()?;
+        let model = {
+            let initial = String::from("铅笔");
+            g.model_source("data", &[(3, &initial), (1, "苹果"), (2, "铅笔")])?
+        };
+        let field = g.text_field("q", "搜索", "")?;
+        let rows = g.keyed_list("items", 32, 2)?;
+        let filter = g.model_filter("filter")?;
+        let pos = g.model_position("offset")?;
+        let selected = g.last_index("selected", -1)?;
+        g.wire_model(model, filter.items, Batched)?;
+        g.wire_text_value(field.value, filter.query, Batched)?;
+        g.wire_model(filter.out, rows.items, Batched)?;
+        g.wire_model(filter.out, pos.items, Batched)?;
+        g.wire_i64_event(rows.scroll, pos.scroll, Batched)?;
+        g.wire_value(pos.first, rows.first, Batched)?;
+        g.wire_i64_event(rows.activate, selected.input, Batched)?;
+        Ok((g, model, filter.out, pos, selected))
+    }
+    let (mut g, model, hits, pos, selected) = scene()?;
+    g.record(true)?;
+    g.update(320, 200)?;
+    let saved = g.model_item(model, 0)?;
+    assert_eq!(saved, (3, "铅笔".into()));
+    assert_eq!(Graph::new()?.model_size(model).unwrap_err().code, 3);
+    assert!(g.set_model(model, &[(2, "重复"), (2, "键")]).is_err());
+    assert!(g.set_model(model, &[(4, "\0")]).is_err());
+    assert!(g.set_model(hits, &[]).is_err());
+    assert!(!g.needs_update()?);
+    g.scroll(40., 90., i32::MAX)?;
+    g.update(320, 200)?;
+    assert_eq!(g.read(pos.first)?, 2);
+    g.route(Input::Tab, 0., 0., false, false)?;
+    assert!(g.edit_text(TextEdit::Insert("笔"))?);
+    g.update(320, 200)?;
+    assert_eq!(g.model_size(hits)?, 2);
+    assert_eq!(g.read(pos.first)?, 0);
+    assert_eq!(g.model_item(hits, 1)?, (2, "铅笔".into()));
+    g.invoke("items/rows/2")?;
+    g.update(320, 200)?;
+    assert_eq!(g.read(selected.value)?, 2);
+    g.set_model(model, &[(u32::MAX, "钢笔"), (0, "")])?;
+    assert_eq!(g.model_size(model)?, 3);
+    g.update(320, 200)?;
+    assert_eq!(g.model_item(hits, 0)?, (u32::MAX, "钢笔".into()));
+    assert_eq!(g.model_item(model, 1)?, (0, String::new()));
+    assert!(g.model_item(hits, 1).is_err());
+    g.set_model(model, &[])?;
+    g.update(320, 200)?;
+    assert_eq!(g.read(pos.count)?, 0);
+    assert_eq!(saved.1, "铅笔");
+    let tape = g.stop()?;
+    let (mut copy, _, out, _, choice) = scene()?;
+    copy.replay(&tape)?;
+    assert_eq!(copy.model_size(out)?, 0);
+    assert_eq!(copy.read(choice.value)?, 2);
+    assert_eq!(copy.inspect(true)?, g.inspect(true)?);
     Ok(())
 }

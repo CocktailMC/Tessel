@@ -5,8 +5,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tessel::flow {
+struct ListItem {
+    uint32_t key;
+    std::string label;
+    bool operator==(const ListItem&) const = default;
+};
 struct Error : std::runtime_error {
     ctg_status status;
     explicit Error(ctg_status code) : std::runtime_error(ctg_error()), status(code) {}
@@ -28,6 +34,12 @@ class Graph {
         return out;
     }
     static std::string copy(ctg_bytes b) { return {b.data,b.size}; }
+    static std::vector<ctg_list_item> borrow(std::span<const ListItem> rows) {
+        std::vector<ctg_list_item> items;
+        items.reserve(rows.size());
+        for (auto& row:rows) items.push_back({row.key,{row.label.data(),row.label.size()}});
+        return items;
+    }
 public:
     Graph() {
         ctg_graph* raw=nullptr;
@@ -55,6 +67,15 @@ public:
     auto lastIndex(const char* key,int64_t initial=-1) {
         return get<ctg_index_ports>(ctg_last_index,key,initial);
     }
+    auto modelSource(const char* key,std::span<const ListItem> initial={}) {
+        auto items=borrow(initial);
+        return get<ctg_model_out>(ctg_model_source,key,items.data(),items.size());
+    }
+    auto modelFilter(const char* key) { return get<ctg_model_filter_ports>(ctg_model_filter,key); }
+    auto modelPosition(const char* key) { return get<ctg_model_position_ports>(ctg_model_position,key); }
+    auto keyedList(const char* key,uint32_t height=32,uint32_t limit=0) {
+        return get<ctg_keyed_list_ports>(ctg_keyed_list,key,height,limit);
+    }
     void label(const char* key,const char* title) { check(ctg_label(g.get(),key,title)); }
     auto textField(const char* key,const char* title,std::string_view initial={}) {
         return get<ctg_text_field_ports>(ctg_text_field,key,title,ctg_bytes{initial.data(),initial.size()});
@@ -79,11 +100,23 @@ public:
     uint64_t wire(ctg_text_event_out a,ctg_text_event_in b,Policy p=Policy::Batched) {
         return get<uint64_t>(ctg_wire_text_event,a,b,uint32_t(p));
     }
+    uint64_t wire(ctg_model_out a,ctg_model_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_model,a,b,uint32_t(p));
+    }
     void validate() { check(ctg_validate(g.get())); }
     void set(ctg_value_out v,int64_t n) { check(ctg_set(g.get(),v,n)); }
+    void set(ctg_model_out v,std::span<const ListItem> rows) {
+        auto items=borrow(rows);
+        check(ctg_set_model(g.get(),v,items.data(),items.size()));
+    }
     void emit(ctg_event_out e) { check(ctg_emit(g.get(),e)); }
     int64_t read(ctg_value_out v) const { return get<int64_t>(ctg_read,v); }
     std::string read(ctg_text_value_out v) const { return copy(get<ctg_bytes>(ctg_read_text,v)); }
+    size_t modelSize(ctg_model_out v) const { return get<size_t>(ctg_read_model_size,v); }
+    ListItem modelItem(ctg_model_out v,size_t index) const {
+        auto item=get<ctg_list_item>(ctg_read_model_item,v,index);
+        return {item.key,copy(item.label)};
+    }
     ctg_state state() const { return get<ctg_state>(ctg_get_state); }
     bool needsUpdate() const { return get<uint32_t>(ctg_needs_update)!=0; }
     void tick() { check(ctg_tick(g.get())); }
