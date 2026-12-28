@@ -159,6 +159,7 @@ public:
     void route(Input);
     bool invoke(const std::string& key);
     bool captured() const;
+    // True until the next required view update, including the initial layout.
     bool pending() const;
     const Snapshot& update(int width, int height, std::string backend = {});
     const Snapshot& snapshot() const;

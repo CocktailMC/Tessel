@@ -4,11 +4,11 @@
 
 C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 `tessel_graph` 或 `tessel_ui`。跨动态库的应用链接 `tessel_flow`，只依赖 [graph.h](../include/tessel/graph.h) 的 C 布局。C++20 [flow.hpp](../include/tessel/flow.hpp) 和 Rust [graph.rs](../rust/src/graph.rs) 是同一 ABI 的封装。库的 Linux SONAME 为 `libtessel_flow.so.1`，只导出 `TESSEL_FLOW_1` 的 `ctg_*` 符号。CMake 目标可直接用于子项目。
 
-- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽传递有符号 64 位整数。按钮用 Unit 事件槽，列表用独立的 64 位整数事件槽，三者不能混接。其余 C++ 自定义类型不跨 ABI。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
+- 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽支持有符号 64 位整数和 UTF-8 文本。事件槽支持 Unit、64 位整数和 UTF-8 文本。每种方向、槽种类和载荷类型使用独立句柄。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
 - C 调用方在单个线程拥有图，窗口在主线程运行。图拥有节点、行、作用域和槽。仅对成功创建的图调用一次 `ctg_destroy`，销毁后不可再传入该指针。C++ 由 RAII 释放，Rust 由 Drop 释放且图不跨线程。槽句柄可按值复制，跨图、错误种类、方向和失效代次在使用时重新检查。线序号只在所属图中有意义。
 - 键、标题、字体路径是以零结尾的 UTF-8。库复制输入，回放记录通过指针和长度传入。返回的 `ctg_bytes` 由图持有，有效期到下一次返回字节的调用或销毁为止。需要长期保存时按 size 复制。Rust 和 C++ 封装已复制。不要跨库释放内存。
 - 状态码 0 代表成功。失败后立即读取当前线程的 `ctg_error()`，下一次状态调用会覆盖它。所有 C++ 异常在 ABI 边界转换为错误码。关闭 GUI 构建时 `ctg_run` 仍可链接并返回 `CTG_UNAVAILABLE`。
-- 语言共有的节点包括整数值源、Unit 事件源、计数器、整数加法、延时值、事件合流、数字显示、按钮以及独立的 CounterPanel 模块。支持三种传播策略、作用域卸载、焦点域、原始输入、语义操作、帧推进、快照、SVG、录制和改线。C++ 模板图和 ABI 图各自拥有独立实例，不要混用句柄。
+- 语言共有的节点包括整数值源、Unit 事件源、计数器、整数加法、延时值、事件合流、标签、数字显示、按钮、虚拟列表、单行输入框和 CounterPanel 模块。支持三种传播策略、作用域卸载、焦点域、原始输入、语义操作、帧推进、快照、SVG、录制和改线。C++ 模板图和 ABI 图各自拥有独立实例，不要混用句柄。
 
 ## 双面板验收
 
@@ -87,6 +87,63 @@ TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --ta
 C23 和 C++20 Flow 分别向 `ctg_route` 和 `route` 传入 `CTG_ARROW_UP`、`CTG_ARROW_DOWN`、`CTG_PAGE_UP`、`CTG_PAGE_DOWN`、`CTG_LIST_HOME`、`CTG_LIST_END`。Rust 的 `Input` 使用 `ArrowUp`、`ArrowDown`、`PageUp`、`PageDown`、`ListHome`、`ListEnd`。原来的 `CTG_DOWN`、`CTG_UP` 仍表示指针按下和释放。滚轮继续使用独立的 `ctg_scroll`。
 
 按 [C++20 列表导航规则](scale.md#跨页键盘导航)处理跨页与确认。离屏目标和回车同批到达时，首次 `update` 后检查 `ctg_get_state` 或 `state()` 的 `pending` 字段，有待处理输入时继续推进。导航事件编号占用 10 到 15，调用新编号和回放包含这些编号的记录需要配套的新版库。
+
+## 跨语言文本输入
+
+运行 `./build/flow_cpp --text "$FONT"`、`./build/flow_c23 --text "$FONT"` 或 `cargo run --manifest-path rust/Cargo.toml --example flow -- --text "$FONT"`。窗口自动聚焦输入框。一次插入 `蓝🍵` 会显示 2 个字符、1 次插入。按回车增加提交次数。输入法候选词只参与绘制，确认后才改变数值。
+
+输入框是一个独立作用域，行键为 `<key>/field`。它的 `value` 值槽保存已确认的整行文本，`inserted` 事件槽逐次发送非空插入片段，`submit` 事件槽在非重复回车时输出 Unit。选区移动、删除和预编辑都不会增加插入次数。以下示例不需要窗口或字体。
+
+```cpp
+#include <tessel/flow.hpp>
+
+int main() {
+    using namespace tessel::flow;
+    Graph g;
+    auto field = g.textField("query", "输入");
+    auto size = g.textLength("size");
+    auto inserts = g.countText("inserts");
+    g.wire(field.value, size.in);
+    g.wire(field.inserted, inserts.in);
+    g.update(320, 100);
+    g.route(CTG_TAB);
+    g.editText(Edit::Compose, "lan", 1, 2);
+    g.update(320, 100);
+    if (!g.read(field.value).empty()) return 1;
+    g.editText(Edit::Insert, "蓝🍵");
+    g.update(320, 100);
+    return g.read(size.out) == 2 && g.read(inserts.value) == 1 ? 0 : 1;
+}
+```
+
+| 功能 | [C23](../examples/flow.c) | [C++20](../examples/flow.cpp) | [Rust 2024](../rust/examples/flow.rs) |
+|---|---|---|---|
+| 创建输入框 | `ctg_text_field` | `textField` | `text_field` |
+| 投递编辑操作 | `ctg_edit_text` | `editText` 和 `Edit` | `edit_text` 和 `TextEdit` |
+| 接线 | `ctg_wire_text_value`、`ctg_wire_text_event` | `wire` | `wire_text_value`、`wire_text_event` |
+| 读取已确认文本 | `ctg_read_text` | `read` | `read_text` |
+| 文本值转字符数 | `ctg_text_length` | `textLength` | `text_length` |
+| 保存最后一次插入的片段 | `ctg_last_text` | `lastText` | `last_text` |
+| 统计文本事件次数 | `ctg_count_text` | `countText` | `count_text` |
+| 检查是否需要刷新视图 | `ctg_needs_update` | `needsUpdate` | `needs_update` |
+| 添加固定标签 | `ctg_label` | `label` | `label` |
+
+- C 传入的初值和编辑载荷用 `ctg_bytes` 指定地址和字节数，最多 `INT32_MAX` 字节。长度不包含结尾的零字节，空串可传 `(ctg_bytes){0}`。函数返回后即可释放输入。无效 UTF-8、内嵌零和换行会被拒绝。输出字节仍遵循上文的图所有权规则。
+- 光标、选区、预编辑起点、选中长度及字符统计均按 Unicode 标量计算。`CTG_EDIT_COMPOSE` 设置预编辑，起点 -1 表示末尾，空串取消。`CTG_EDIT_INSERT` 提交片段并替换当前选区。`CTG_EDIT_PLACE` 按起点移动，方向键、Home、End 和 Place 可通过 `CTG_SHIFT` 扩选。完整行为见[单行输入框](text-input.md#路由与绘制)。
+- 先调用一次 `update` 建立视图，再通过 Tab、指针或焦点域聚焦。编辑返回成功时还要检查 `accepted`，C++ 和 Rust 对应布尔返回值。没有焦点、空插入或预编辑期间被抑制的操作返回假。
+- 首次布局、预编辑变化和单独调用 `tick` 提交新图状态后，`ctg_needs_update` 都会报告需要刷新。此时图的 `pending` 可以为零。用 `update` 发布视图，`inspect(true)` 可读取选区和预编辑内容。
+- 文本功能增加 v1 符号，使用时需部署配套动态库。旧客户端可继续运行。可更新列表模型和自定义筛选节点仍使用 C++20 原生接口。
+
+三个示例都能独立录制或回放。下面由 C23 录制，最后一次回放会打印整行文本、最近插入的片段、统计值 `2 5 1`、完整 JSON 和 SVG。
+
+```sh
+./build-graph/flow_c23 --text-record build-graph/text.tape > build-graph/text.jsonl
+./build-graph/flow_cpp --text-replay build-graph/text.tape
+TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml --target-dir build-graph/cargo --no-default-features --example flow -- --text-replay build-graph/text.tape
+ctest --test-dir build-graph -R 'flow_text|graph_abi|graph_parity' --output-on-failure
+```
+
+[跨语言测试](../tests/parity.py)比较独立生成的录制文件，并在 11 个视图边界分别核对已确认文本、光标、预编辑、插入与提交次数、完整 JSON 和 SVG。Linux 桌面可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --text "$FONT"`，也可将程序替换为 C23 或 Rust 示例。
 
 ## 录制与回放
 

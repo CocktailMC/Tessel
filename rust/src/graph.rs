@@ -50,8 +50,35 @@ handles!(
     EventOut,
     Scope,
     I64EventIn,
-    I64EventOut
+    I64EventOut,
+    TextValueIn,
+    TextValueOut,
+    TextEventIn,
+    TextEventOut
 );
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TextField {
+    pub scope: Scope,
+    pub value: TextValueOut,
+    pub inserted: TextEventOut,
+    pub submit: EventOut,
+}
+#[repr(C)]
+pub struct TextLength {
+    pub input: TextValueIn,
+    pub out: ValueOut,
+}
+#[repr(C)]
+pub struct LastText {
+    pub input: TextEventIn,
+    pub value: TextValueOut,
+}
+#[repr(C)]
+pub struct CountText {
+    pub input: TextEventIn,
+    pub value: ValueOut,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct List {
@@ -128,6 +155,53 @@ pub enum Input {
     ListHome,
     ListEnd,
 }
+/// A single edit routed to keyboard focus. Positions count Unicode scalars.
+#[derive(Clone, Copy, Debug)]
+pub enum TextEdit<'a> {
+    Insert(&'a str),
+    Backspace,
+    DeleteForward,
+    Left {
+        extend: bool,
+    },
+    Right {
+        extend: bool,
+    },
+    Home {
+        extend: bool,
+    },
+    End {
+        extend: bool,
+    },
+    SelectAll,
+    Place {
+        offset: i32,
+        extend: bool,
+    },
+    /// Transient IME candidate. A start of -1 places the caret at the end.
+    Compose {
+        text: &'a str,
+        start: i32,
+        length: i32,
+    },
+}
+
+// Same layout as ctg_bytes, but an input must remain borrowed through the call.
+#[repr(C)]
+struct InputBytes<'a> {
+    data: *const c_char,
+    size: usize,
+    borrow: std::marker::PhantomData<&'a str>,
+}
+impl<'a> From<&'a str> for InputBytes<'a> {
+    fn from(s: &'a str) -> Self {
+        Self {
+            data: s.as_ptr().cast(),
+            size: s.len(),
+            borrow: std::marker::PhantomData,
+        }
+    }
+}
 #[repr(C)]
 struct Bytes {
     data: *const c_char,
@@ -170,6 +244,17 @@ unsafe extern "C" {
     ) -> i32;
     fn ctg_scroll_position(g: Raw, k: *const c_char, count: i64, out: *mut IndexState) -> i32;
     fn ctg_last_index(g: Raw, k: *const c_char, initial: i64, out: *mut IndexState) -> i32;
+    fn ctg_label(g: Raw, k: *const c_char, title: *const c_char) -> i32;
+    fn ctg_text_field(
+        g: Raw,
+        k: *const c_char,
+        label: *const c_char,
+        initial: InputBytes<'_>,
+        out: *mut TextField,
+    ) -> i32;
+    fn ctg_text_length(g: Raw, k: *const c_char, out: *mut TextLength) -> i32;
+    fn ctg_last_text(g: Raw, k: *const c_char, out: *mut LastText) -> i32;
+    fn ctg_count_text(g: Raw, k: *const c_char, out: *mut CountText) -> i32;
     fn ctg_button(g: Raw, k: *const c_char, t: *const c_char, out: *mut EventOut) -> i32;
     fn ctg_number(g: Raw, k: *const c_char, t: *const c_char, out: *mut ValueIn) -> i32;
     fn ctg_events(g: Raw, k: *const c_char, out: *mut EventOut) -> i32;
@@ -181,6 +266,19 @@ unsafe extern "C" {
     fn ctg_wire_event(g: Raw, a: EventOut, b: EventIn, p: u32, id: *mut u64) -> i32;
     fn ctg_wire_i64_event(g: Raw, a: I64EventOut, b: I64EventIn, p: u32, id: *mut u64) -> i32;
     fn ctg_wire_value(g: Raw, a: ValueOut, b: ValueIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_wire_text_value(g: Raw, a: TextValueOut, b: TextValueIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_wire_text_event(g: Raw, a: TextEventOut, b: TextEventIn, p: u32, id: *mut u64) -> i32;
+    fn ctg_read_text(g: Raw, h: TextValueOut, out: *mut Bytes) -> i32;
+    fn ctg_needs_update(g: Raw, out: *mut u32) -> i32;
+    fn ctg_edit_text(
+        g: Raw,
+        kind: u32,
+        text: InputBytes<'_>,
+        start: i32,
+        length: i32,
+        flags: u32,
+        accepted: *mut u32,
+    ) -> i32;
     fn ctg_get_state(g: Raw, out: *mut State) -> i32;
     fn ctg_validate(g: Raw) -> i32;
     fn ctg_set(g: Raw, h: ValueOut, v: i64) -> i32;
@@ -305,6 +403,27 @@ impl Graph {
     pub fn last_index(&mut self, key: &str, initial: i64) -> Result<IndexState> {
         get!(ctg_last_index, self.ptr(), string(key)?.as_ptr(), initial)
     }
+    pub fn label(&mut self, key: &str, title: &str) -> Result<()> {
+        check(unsafe { ctg_label(self.ptr(), string(key)?.as_ptr(), string(title)?.as_ptr()) })
+    }
+    pub fn text_field(&mut self, key: &str, label: &str, initial: &str) -> Result<TextField> {
+        get!(
+            ctg_text_field,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            string(label)?.as_ptr(),
+            initial.into()
+        )
+    }
+    pub fn text_length(&mut self, key: &str) -> Result<TextLength> {
+        get!(ctg_text_length, self.ptr(), string(key)?.as_ptr())
+    }
+    pub fn last_text(&mut self, key: &str) -> Result<LastText> {
+        get!(ctg_last_text, self.ptr(), string(key)?.as_ptr())
+    }
+    pub fn count_text(&mut self, key: &str) -> Result<CountText> {
+        get!(ctg_count_text, self.ptr(), string(key)?.as_ptr())
+    }
     pub fn number(&mut self, k: &str, title: &str) -> Result<ValueIn> {
         get!(
             ctg_number,
@@ -340,11 +459,26 @@ impl Graph {
     pub fn wire_value(&mut self, a: ValueOut, b: ValueIn, p: Policy) -> Result<u64> {
         get!(ctg_wire_value, self.ptr(), a, b, p as u32)
     }
+    pub fn wire_text_value(&mut self, a: TextValueOut, b: TextValueIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_text_value, self.ptr(), a, b, p as u32)
+    }
+    pub fn wire_text_event(&mut self, a: TextEventOut, b: TextEventIn, p: Policy) -> Result<u64> {
+        get!(ctg_wire_text_event, self.ptr(), a, b, p as u32)
+    }
+    pub fn read_text(&self, v: TextValueOut) -> Result<String> {
+        let b: Result<Bytes> = get!(ctg_read_text, self.ptr(), v);
+        b?.text()
+    }
     pub fn read(&self, v: ValueOut) -> Result<i64> {
         get!(ctg_read, self.ptr(), v)
     }
     pub fn state(&self) -> Result<State> {
         get!(ctg_get_state, self.ptr())
+    }
+    /// Includes focus and preedit changes, which require update() even without a graph tick.
+    pub fn needs_update(&self) -> Result<bool> {
+        let dirty: Result<u32> = get!(ctg_needs_update, self.ptr());
+        Ok(dirty? != 0)
     }
     pub fn validate(&mut self) -> Result<()> {
         check(unsafe { ctg_validate(self.ptr()) })
@@ -374,6 +508,36 @@ impl Graph {
                 shift as u32 | (repeat as u32) << 1,
             )
         })
+    }
+    /// Returns false when no focused field consumes the edit.
+    pub fn edit_text(&mut self, edit: TextEdit<'_>) -> Result<bool> {
+        use TextEdit::*;
+        let (kind, text, start, length, extend) = match edit {
+            Insert(text) => (0, text, -1, 0, false),
+            Backspace => (1, "", -1, 0, false),
+            DeleteForward => (2, "", -1, 0, false),
+            Left { extend } => (3, "", -1, 0, extend),
+            Right { extend } => (4, "", -1, 0, extend),
+            Home { extend } => (5, "", -1, 0, extend),
+            End { extend } => (6, "", -1, 0, extend),
+            SelectAll => (7, "", -1, 0, false),
+            Place { offset, extend } => (8, "", offset, 0, extend),
+            Compose {
+                text,
+                start,
+                length,
+            } => (9, text, start, length, false),
+        };
+        let accepted: Result<u32> = get!(
+            ctg_edit_text,
+            self.ptr(),
+            kind,
+            text.into(),
+            start,
+            length,
+            u32::from(extend)
+        );
+        Ok(accepted? != 0)
     }
     pub fn push_focus(&mut self, s: Scope) -> Result<()> {
         check(unsafe { ctg_push_focus(self.ptr(), s) })
@@ -516,5 +680,60 @@ fn copied_text_and_scope_lifetime() -> Result<()> {
     assert!(!g.svg()?.contains("菜单"));
     assert!(g.invoke("menu/rows/1").is_err());
     assert!(g.push_focus(list.scope).is_err());
+    Ok(())
+}
+
+#[test]
+fn committed_text_and_transient_composition() -> Result<()> {
+    use TextEdit::*;
+    let mut g = Graph::new()?;
+    assert!(g.text_field("q", "输入", "a\0b").is_err());
+    let q = g.text_field("q", "输入", &String::from("红"))?;
+    let size = g.text_length("size")?;
+    let last = g.last_text("last")?;
+    let count = g.count_text("count")?;
+    g.wire_text_value(q.value, size.input, Policy::Batched)?;
+    g.wire_text_event(q.inserted, last.input, Policy::Deferred)?;
+    g.wire_text_event(q.inserted, count.input, Policy::Immediate)?;
+    g.update(420, 180)?;
+    let initial = g.read_text(q.value)?;
+    assert!(!g.edit_text(Insert("ignored"))?);
+    assert_eq!(Graph::new()?.read_text(q.value).unwrap_err().code, 3);
+    g.push_focus(q.scope)?;
+    g.update(420, 180)?;
+    assert!(g.edit_text(Insert("a\0b")).is_err());
+    assert!(g.edit_text(Insert("a\nb")).is_err());
+    assert!(!g.needs_update()?);
+    assert!(g.edit_text(Compose {
+        text: "lan",
+        start: -1,
+        length: 0
+    })?);
+    assert!(!g.edit_text(Backspace)?);
+    assert!(g.needs_update()?);
+    assert_eq!(g.state()?.pending, 0);
+    g.update(420, 180)?;
+    assert_eq!(g.read_text(q.value)?, initial);
+    assert!(g.svg()?.contains("红lan"));
+    assert!(!g.inspect(false)?.contains("lan"));
+    assert!(g.edit_text(Compose {
+        text: "",
+        start: 0,
+        length: 0
+    })?);
+    g.edit_text(SelectAll)?;
+    for _ in 0..2 {
+        let fragment = String::from("蓝🍵");
+        assert!(g.edit_text(Insert(&fragment))?);
+    }
+    g.update(420, 180)?;
+    assert_eq!(g.read_text(q.value)?, "蓝🍵蓝🍵");
+    assert_eq!(g.read(size.out)?, 4);
+    assert_eq!(g.read(count.value)?, 2);
+    assert!(g.read_text(last.value)?.is_empty() && g.needs_update()?);
+    g.update(420, 180)?;
+    assert_eq!(g.read_text(last.value)?, "蓝🍵");
+    assert!(!g.needs_update()?);
+    assert_eq!(initial, "红");
     Ok(())
 }

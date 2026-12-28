@@ -8,7 +8,7 @@
 | --- | --- |
 | 图模式 | [C++20 窗口入口](include/tessel/native.hpp) 使用[列布局与输入路由](include/tessel/column.hpp)，从已提交的图快照绘制 |
 | 大图与长列表 | [P4 规模化指南](docs/scale.md)介绍增量调度、列表虚拟化、[跨页键盘导航](docs/scale.md#跨页键盘导航)、[可更新列表与筛选](docs/scale.md#可更新列表与筛选)、绘制命令缓存和 C++20 布局与绘制扩展 |
-| 文本输入 | [C++20 单行输入框](docs/text-input.md)支持中文预编辑、选区、提交事件、即时筛选和无窗口回放 |
+| 文本输入 | [单行输入框](docs/text-input.md)支持中文预编辑、选区与提交事件。[Flow 三语言示例](docs/flow-v1.md#跨语言文本输入)可独立录制和回放 |
 | 即时模式 | [C23](include/tessel/tessel.h)、[C++20/23](include/tessel/tessel.hpp) 与 [Rust 2024](rust/src/lib.rs)，使用同步的即时模式绘制回调 |
 | 语言边界 | [C ABI](include/tessel/tessel.h)，窗口和字体资源由库持有，回调结束后不可保存帧指针 |
 | 文字排版 | [独立排版器](src/layout.cpp) 接收字形度量函数，输出每行的码点、横坐标及行宽，可脱离窗口测试 |
@@ -232,7 +232,7 @@ SDL_VIDEO_DRIVER=wayland /usr/bin/python3 tests/atspi.py ./build/panels "$FONT"
 
 ## P3 跨语言图运行时与调试工具
 
-原有的 `ct_*` 即时模式接口仍在 `tessel`。稳定的 `ctg_*` 图接口独立发布在 `tessel_flow`。三种语言共用同一个图运行时，示例默认打开双 Counter，传入 `--list "$FONT"` 可打开[百万行虚拟列表](docs/flow-v1.md#跨语言虚拟列表)。详见 [ABI、录制与检查器说明](docs/flow-v1.md)。
+原有的 `ct_*` 即时模式接口仍在 `tessel`。稳定的 `ctg_*` 图接口独立发布在 `tessel_flow`。三种语言共用同一个图运行时，示例默认打开双 Counter，传入 `--list "$FONT"` 可打开[百万行虚拟列表](docs/flow-v1.md#跨语言虚拟列表)，传入 `--text "$FONT"` 可观察[字符数、插入事件和回车提交](docs/flow-v1.md#跨语言文本输入)。详见 [ABI、录制与检查器说明](docs/flow-v1.md)。
 
 | 入口 | 封装 | 双 Counter 与列表 |
 |---|---|---|

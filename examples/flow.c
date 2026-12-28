@@ -4,6 +4,68 @@
 #include <string.h>
 
 #define TRY(expr) do { if ((expr)!=CTG_OK) { fprintf(stderr,"%s\n",ctg_error()); goto end; } } while(0)
+static ctg_status text_frame(ctg_graph* g) {
+    ctg_status rc=ctg_update(g,420,460);
+    if (rc) return rc;
+    ctg_bytes view;
+    rc=ctg_inspect(g,1,&view);
+    if (!rc) puts(view.data);
+    return rc;
+}
+
+static int record_text(ctg_graph* g,const char* path) {
+    uint32_t accepted;
+    ctg_bytes tape;
+    TRY(ctg_record(g,1));
+#define EDIT(kind,s,start,len,flags) do { \
+    TRY(ctg_edit_text(g,kind,(ctg_bytes){s,sizeof(s)-1},start,len,flags,&accepted)); \
+    if (!accepted) goto end; \
+} while(0)
+    TRY(text_frame(g));
+    TRY(ctg_route(g,CTG_TAB,0,0,0));
+    EDIT(CTG_EDIT_COMPOSE,"lan",1,2,0);
+    TRY(ctg_route(g,CTG_ENTER,0,0,0));
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_INSERT,"蓝",-1,0,0);
+    EDIT(CTG_EDIT_INSERT,"蓝",-1,0,0);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_INSERT,"🍵A",-1,0,0);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_PLACE,"",1,0,0);
+    EDIT(CTG_EDIT_PLACE,"",3,0,CTG_SHIFT);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_COMPOSE,"lv",2,0,0);
+    TRY(text_frame(g));
+    TRY(ctg_route(g,CTG_CANCEL,0,0,0));
+    EDIT(CTG_EDIT_INSERT,"绿",-1,0,0);
+    TRY(ctg_route(g,CTG_ENTER,0,0,0));
+    TRY(ctg_route(g,CTG_ENTER,0,0,CTG_REPEAT));
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_HOME,"",-1,0,0);
+    EDIT(CTG_EDIT_DELETE_FORWARD,"",-1,0,0);
+    EDIT(CTG_EDIT_END,"",-1,0,0);
+    EDIT(CTG_EDIT_BACKSPACE,"",-1,0,0);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_SELECT_ALL,"",-1,0,0);
+    EDIT(CTG_EDIT_INSERT,"<&",-1,0,0);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_LEFT,"",-1,0,CTG_SHIFT);
+    TRY(text_frame(g));
+    EDIT(CTG_EDIT_RIGHT,"",-1,0,0);
+    TRY(ctg_route(g,CTG_BLUR,0,0,0));
+    TRY(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"ignored",7},-1,0,0,&accepted));
+    if (accepted) goto end;
+    TRY(text_frame(g));
+#undef EDIT
+    TRY(ctg_stop(g,&tape));
+    FILE* file=fopen(path,"wb");
+    if (!file) goto end;
+    size_t written=fwrite(tape.data,1,tape.size,file);
+    return fclose(file)!=0 || written!=tape.size;
+end:
+    return 1;
+}
+
 int main(int argc,char** argv) {
     ctg_graph* g=NULL;
     ctg_value_out left,right;
@@ -14,7 +76,36 @@ int main(int argc,char** argv) {
     int rc=1;
     TRY(ctg_create(CTG_ABI_V1,&g));
     int list=argc==3 && (!strcmp(argv[1],"--list") || !strcmp(argv[1],"--list-replay"));
-    if (list) {
+    int text=argc==3 && (!strcmp(argv[1],"--text") || !strcmp(argv[1],"--text-record") || !strcmp(argv[1],"--text-replay"));
+    ctg_text_field_ports field;
+    ctg_text_length_ports length;
+    ctg_last_text_ports last;
+    if (text) {
+        ctg_count_text_ports inserts;
+        ctg_counter_ports submits;
+        TRY(ctg_text_field(g,"query","输入文字，按回车提交",(ctg_bytes){0},&field));
+        TRY(ctg_text_length(g,"length",&length));
+        TRY(ctg_count_text(g,"inserts",&inserts));
+        TRY(ctg_last_text(g,"last",&last));
+        TRY(ctg_counter(g,"submits",0,&submits));
+        TRY(ctg_wire_text_value(g,field.value,length.in,CTG_BATCHED,NULL));
+        TRY(ctg_wire_text_event(g,field.inserted,inserts.in,CTG_BATCHED,NULL));
+        TRY(ctg_wire_text_event(g,field.inserted,last.in,CTG_BATCHED,NULL));
+        TRY(ctg_wire_event(g,field.submit,submits.inc,CTG_BATCHED,NULL));
+        const struct { const char *key,*label,*title; ctg_value_out value; } metrics[]={
+            {"size","sizeTitle","字符数",length.out},
+            {"fragments","fragmentsTitle","插入次数",inserts.value},
+            {"sent","sentTitle","提交次数",submits.value}
+        };
+        for (size_t i=0;i<sizeof(metrics)/sizeof(metrics[0]);++i) {
+            ctg_value_in number;
+            TRY(ctg_label(g,metrics[i].label,metrics[i].title));
+            TRY(ctg_number(g,metrics[i].key,metrics[i].title,&number));
+            TRY(ctg_wire_value(g,metrics[i].value,number,CTG_BATCHED,NULL));
+        }
+        left=inserts.value;
+        right=submits.value;
+    } else if (list) {
         ctg_value_in label;
         ctg_list_ports items;
         ctg_index_ports first,selected;
@@ -39,11 +130,18 @@ int main(int argc,char** argv) {
         left=a.value;
         right=b.value;
     }
-    if (list && !strcmp(argv[1],"--list")) {
+    if (text && !strcmp(argv[1],"--text-record")) {
+        rc=record_text(g,argv[2]);
+        goto end;
+    } else if (text && !strcmp(argv[1],"--text")) {
+        TRY(ctg_update(g,420,460));
+        TRY(ctg_route(g,CTG_TAB,0,0,0));
+        TRY(ctg_run(g,"Tessel Text",420,460,argv[2]));
+    } else if (list && !strcmp(argv[1],"--list")) {
         TRY(ctg_run(g,"Tessel List",420,540,argv[2]));
     } else if (argc==2) {
         TRY(ctg_run(g,"Tessel Panels",420,440,argv[1]));
-    } else if (argc==3 && (list || !strcmp(argv[1],"--replay"))) {
+    } else if (argc==3 && (list || text || !strcmp(argv[1],"--replay"))) {
         file=fopen(argv[2],"rb");
         if (!file || fseek(file,0,SEEK_END)) goto end;
         long n=ftell(file);
@@ -53,12 +151,21 @@ int main(int argc,char** argv) {
         TRY(ctg_replay(g,data,(size_t)n));
         TRY(ctg_read(g,left,&x));
         TRY(ctg_read(g,right,&y));
+        if (text) {
+            int64_t scalars;
+            TRY(ctg_read_text(g,field.value,&bytes));
+            puts(bytes.data);
+            TRY(ctg_read_text(g,last.value,&bytes));
+            puts(bytes.data);
+            TRY(ctg_read(g,length.out,&scalars));
+            printf("%lld ",(long long)scalars);
+        }
         printf("%lld %lld\n",(long long)x,(long long)y);
         TRY(ctg_inspect(g,1,&bytes));
         puts(bytes.data);
         TRY(ctg_svg(g,&bytes));
         fwrite(bytes.data,1,bytes.size,stdout);
-    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file\n"); goto end; }
+    } else { fprintf(stderr,"flow_c23 <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file\n"); goto end; }
     rc=0;
 end:
     free(data);

@@ -4,6 +4,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace tessel::flow {
 struct Error : std::runtime_error {
@@ -11,6 +12,11 @@ struct Error : std::runtime_error {
     explicit Error(ctg_status code) : std::runtime_error(ctg_error()), status(code) {}
 };
 enum class Policy : uint32_t { Immediate=CTG_IMMEDIATE, Batched=CTG_BATCHED, Deferred=CTG_DEFERRED };
+enum class Edit : uint32_t {
+    Insert=CTG_EDIT_INSERT, Backspace=CTG_EDIT_BACKSPACE, DeleteForward=CTG_EDIT_DELETE_FORWARD,
+    Left=CTG_EDIT_LEFT, Right=CTG_EDIT_RIGHT, Home=CTG_EDIT_HOME, End=CTG_EDIT_END,
+    SelectAll=CTG_EDIT_SELECT_ALL, Place=CTG_EDIT_PLACE, Compose=CTG_EDIT_COMPOSE
+};
 
 // RAII facade over the versioned C ABI. No C++ runtime objects cross the DLL.
 class Graph {
@@ -49,6 +55,13 @@ public:
     auto lastIndex(const char* key,int64_t initial=-1) {
         return get<ctg_index_ports>(ctg_last_index,key,initial);
     }
+    void label(const char* key,const char* title) { check(ctg_label(g.get(),key,title)); }
+    auto textField(const char* key,const char* title,std::string_view initial={}) {
+        return get<ctg_text_field_ports>(ctg_text_field,key,title,ctg_bytes{initial.data(),initial.size()});
+    }
+    auto textLength(const char* key) { return get<ctg_text_length_ports>(ctg_text_length,key); }
+    auto lastText(const char* key) { return get<ctg_last_text_ports>(ctg_last_text,key); }
+    auto countText(const char* key) { return get<ctg_count_text_ports>(ctg_count_text,key); }
     auto button(const char* key,const char* title) { return get<ctg_event_out>(ctg_button,key,title); }
     auto number(const char* key,const char* name) { return get<ctg_value_in>(ctg_number,key,name); }
     uint64_t wire(ctg_event_out a,ctg_event_in b,Policy p=Policy::Batched) {
@@ -60,15 +73,27 @@ public:
     uint64_t wire(ctg_value_out a,ctg_value_in b,Policy p=Policy::Batched) {
         return get<uint64_t>(ctg_wire_value,a,b,uint32_t(p));
     }
+    uint64_t wire(ctg_text_value_out a,ctg_text_value_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_text_value,a,b,uint32_t(p));
+    }
+    uint64_t wire(ctg_text_event_out a,ctg_text_event_in b,Policy p=Policy::Batched) {
+        return get<uint64_t>(ctg_wire_text_event,a,b,uint32_t(p));
+    }
     void validate() { check(ctg_validate(g.get())); }
     void set(ctg_value_out v,int64_t n) { check(ctg_set(g.get(),v,n)); }
     void emit(ctg_event_out e) { check(ctg_emit(g.get(),e)); }
     int64_t read(ctg_value_out v) const { return get<int64_t>(ctg_read,v); }
+    std::string read(ctg_text_value_out v) const { return copy(get<ctg_bytes>(ctg_read_text,v)); }
     ctg_state state() const { return get<ctg_state>(ctg_get_state); }
+    bool needsUpdate() const { return get<uint32_t>(ctg_needs_update)!=0; }
     void tick() { check(ctg_tick(g.get())); }
     void update(int w,int h) { check(ctg_update(g.get(),w,h)); }
     void invoke(const char* key) { check(ctg_invoke(g.get(),key)); }
     void route(uint32_t kind,float x=0,float y=0,uint32_t flags=0) { check(ctg_route(g.get(),kind,x,y,flags)); }
+    bool editText(Edit kind,std::string_view text={},int32_t start=-1,int32_t length=0,bool extend=false) {
+        return get<uint32_t>(ctg_edit_text,uint32_t(kind),ctg_bytes{text.data(),text.size()},
+                             start,length,uint32_t(extend))!=0;
+    }
     void scroll(float x,float y,int32_t lines) { check(ctg_scroll(g.get(),x,y,lines)); }
     void unmount(ctg_scope s) { check(ctg_unmount(g.get(),s)); }
     void pushFocus(ctg_scope s) { check(ctg_push_focus(g.get(),s)); }

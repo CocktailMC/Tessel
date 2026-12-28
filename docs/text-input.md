@@ -1,6 +1,6 @@
 # 单行文本输入与输入法组合
 
-C++20 的 `Column::textField` 提供可聚焦的单行输入框。把 `value` 接到筛选节点，输入法候选词只出现在当前视图，确认后才更新结果。下面的程序可直接链接 `tessel_graph`，无需窗口或字体。
+C++20 的 `Column::textField` 提供可聚焦的单行输入框。把 `value` 接到筛选节点，输入法候选词只出现在当前视图，确认后才更新结果。下面的程序可直接链接 `tessel_graph`，无需窗口或字体。通过动态库调用时，见 [Flow v1 的 C++20、C23 与 Rust 2024 文本输入](flow-v1.md#跨语言文本输入)。
 
 ```cpp
 #include <tessel/column.hpp>

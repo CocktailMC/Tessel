@@ -27,6 +27,80 @@ static void debug(Graph& g) {
     } catch (const std::exception& e) { std::cout<<"! "<<e.what()<<std::endl; }
 }
 
+static void textDemo(Graph& g,const std::string& action,const char* path) {
+    auto field=g.textField("query","输入文字，按回车提交");
+    auto length=g.textLength("length");
+    auto inserts=g.countText("inserts");
+    auto last=g.lastText("last");
+    auto submits=g.counter("submits");
+    g.wire(field.value,length.in);
+    g.wire(field.inserted,inserts.in);
+    g.wire(field.inserted,last.in);
+    g.wire(field.submit,submits.inc);
+    auto metric=[&](const char* key,const char* title,ctg_value_out value) {
+        g.label((std::string(key)+"Title").c_str(),title);
+        g.wire(value,g.number(key,title));
+    };
+    metric("size","字符数",length.out);
+    metric("fragments","插入次数",inserts.value);
+    metric("sent","提交次数",submits.value);
+    if (action=="--text") {
+        g.update(420,460);
+        g.route(CTG_TAB);
+        g.run("Tessel Text",420,460,path);
+    } else if (action=="--text-record") {
+        g.record(true);
+        auto frame=[&]{g.update(420,460); std::cout<<g.inspect(true)<<'\n';};
+        auto edit=[&](Edit kind,std::string_view text={},int start=-1,int length=0,bool extend=false) {
+            if (!g.editText(kind,text,start,length,extend)) throw std::runtime_error("unhandled text edit");
+        };
+        frame();
+        g.route(CTG_TAB);
+        edit(Edit::Compose,"lan",1,2);
+        g.route(CTG_ENTER);
+        if (!g.needsUpdate() || g.state().pending) throw std::runtime_error("unexpected preedit state");
+        frame();
+        edit(Edit::Insert,"蓝");
+        edit(Edit::Insert,"蓝");
+        frame();
+        edit(Edit::Insert,"🍵A");
+        frame();
+        edit(Edit::Place,{},1);
+        edit(Edit::Place,{},3,0,true);
+        frame();
+        edit(Edit::Compose,"lv",2);
+        frame();
+        g.route(CTG_CANCEL);
+        edit(Edit::Insert,"绿");
+        g.route(CTG_ENTER);
+        g.route(CTG_ENTER,0,0,CTG_REPEAT);
+        frame();
+        edit(Edit::Home);
+        edit(Edit::DeleteForward);
+        edit(Edit::End);
+        edit(Edit::Backspace);
+        frame();
+        edit(Edit::SelectAll);
+        edit(Edit::Insert,"<&");
+        frame();
+        edit(Edit::Left,{},-1,0,true);
+        frame();
+        edit(Edit::Right);
+        g.route(CTG_BLUR);
+        if (g.editText(Edit::Insert,"ignored")) throw std::runtime_error("unfocused edit");
+        frame();
+        std::ofstream file(path,std::ios::binary);
+        file.exceptions(std::ios::badbit|std::ios::failbit);
+        file<<g.stop();
+    } else {
+        std::ifstream file(path,std::ios::binary);
+        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        std::cout<<g.read(field.value)<<'\n'<<g.read(last.value)<<'\n'
+                 <<g.read(length.out)<<' '<<g.read(inserts.value)<<' '<<g.read(submits.value)<<'\n'
+                 <<g.inspect(true)<<'\n'<<g.svg();
+    }
+}
+
 static void listDemo(Graph& g,const std::string& action,const char* path) {
     constexpr int64_t count=1'000'000;
     auto label=g.number("chosen","选中索引");
@@ -91,6 +165,10 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
 int main(int argc,char** argv) try {
     Graph g;
     std::string arg=argc>1?argv[1]:"";
+    if (argc==3 && (arg=="--text" || arg=="--text-record" || arg=="--text-replay")) {
+        textDemo(g,arg,argv[2]);
+        return 0;
+    }
     if (argc==3 && (arg=="--list" || arg=="--list-record" || arg=="--list-replay")) {
         listDemo(g,arg,argv[2]);
         return 0;
@@ -129,7 +207,7 @@ int main(int argc,char** argv) try {
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
-    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file\n"; return 2; }
+    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

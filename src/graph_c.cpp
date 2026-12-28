@@ -1,6 +1,7 @@
 #include <tessel/graph.h>
 #include <tessel/counter_panel.hpp>
 #include <tessel/paint.hpp>
+#include "editor.hpp"
 #ifdef CTG_GUI
 #include <tessel/native.hpp>
 #endif
@@ -19,7 +20,11 @@ using EI=EventIn<Unit>;
 using EO=EventOut<Unit>;
 using IndexIn=EventIn<int64_t>;
 using IndexOut=EventOut<int64_t>;
-using Handle=std::variant<VI,VO,EI,EO,Scope,IndexIn,IndexOut>;
+using TextIn=ValueIn<std::string>;
+using TextOut=ValueOut<std::string>;
+using InsertIn=EventIn<std::string>;
+using InsertOut=EventOut<std::string>;
+using Handle=std::variant<VI,VO,EI,EO,Scope,IndexIn,IndexOut,TextIn,TextOut,InsertIn,InsertOut>;
 thread_local char lastError[1024];
 std::atomic<std::uint64_t> serial{1};
 struct Failure { int code; const char* reason; };
@@ -30,6 +35,11 @@ template<class T> T& require(T* p) {
 const char* stringArg(const char* text) {
     require(text);
     return text;
+}
+std::string textArg(ctg_bytes bytes) {
+    if ((!bytes.data && bytes.size) || bytes.size>INT32_MAX)
+        throw Failure{CTG_ARGUMENT,"invalid text buffer"};
+    return bytes.size ? std::string(bytes.data,bytes.size) : std::string{};
 }
 bool flag(uint32_t i) {
     if (i>1) throw Failure{CTG_ARGUMENT,"invalid flag"};
@@ -185,23 +195,64 @@ ctg_status ctg_last_index(ctg_graph* g,const char* key,int64_t initial,ctg_index
         return indexPorts(c,c.graph.fold<int64_t>(stringArg(key),initial,[](int64_t,int64_t next){return next;}));
     });
 }
-ctg_status ctg_wire_value(ctg_graph* g,ctg_value_out src,ctg_value_in dst,uint32_t p,uint64_t* id) {
+ctg_status ctg_label(ctg_graph* g,const char* key,const char* label) {
+    return with(g,[&](auto& c){ c.ui.text(stringArg(key),stringArg(label)); });
+}
+ctg_status ctg_text_field(ctg_graph* g,const char* key,const char* label,ctg_bytes initial,ctg_text_field_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto field=c.ui.mount(stringArg(key),[&](Graph& graph,Column& ui){
+            auto f=ui.textField("field",stringArg(label),textArg(initial));
+            return TextField{graph.expose(f.value),graph.expose(f.inserted),graph.expose(f.submit)};
+        });
+        return ctg_text_field_ports{{c.keep(field.scope)},{c.keep(field.ports.value)},
+                                    {c.keep(field.ports.inserted)},{c.keep(field.ports.submit)}};
+    });
+}
+ctg_status ctg_text_length(ctg_graph* g,const char* key,ctg_text_length_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.map<std::string,int64_t>(stringArg(key),detail::validateText);
+        return ctg_text_length_ports{{c.keep(n.in)},{c.keep(n.out)}};
+    });
+}
+ctg_status ctg_last_text(ctg_graph* g,const char* key,ctg_last_text_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.fold<std::string>(stringArg(key),std::string{},
+            [](const std::string&,const std::string& fragment){return fragment;});
+        return ctg_last_text_ports{{c.keep(n.in)},{c.keep(n.value)}};
+    });
+}
+ctg_status ctg_count_text(ctg_graph* g,const char* key,ctg_count_text_ports* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto n=c.graph.fold<std::string>(stringArg(key),int64_t{0},[](int64_t n,const std::string&){
+            if (n==INT64_MAX) throw std::overflow_error("text event count overflow");
+            return n+1;
+        });
+        return ctg_count_text_ports{{c.keep(n.in)},{c.keep(n.value)}};
+    });
+}
+namespace {
+template<class Out,class In,class A,class B>
+ctg_status connect(ctg_graph* g,A src,B dst,uint32_t p,uint64_t* id) {
     return with(g,[&](ctg_graph& c){
-        auto w=c.graph.wire(c.get<VO>(src),c.get<VI>(dst),policy(p));
+        auto w=c.graph.wire(c.get<Out>(src),c.get<In>(dst),policy(p));
         if (id) *id=w;
     });
+}
+}
+ctg_status ctg_wire_value(ctg_graph* g,ctg_value_out src,ctg_value_in dst,uint32_t p,uint64_t* id) {
+    return connect<VO,VI>(g,src,dst,p,id);
 }
 ctg_status ctg_wire_event(ctg_graph* g,ctg_event_out src,ctg_event_in dst,uint32_t p,uint64_t* id) {
-    return with(g,[&](ctg_graph& c){
-        auto w=c.graph.wire(c.get<EO>(src),c.get<EI>(dst),policy(p));
-        if (id) *id=w;
-    });
+    return connect<EO,EI>(g,src,dst,p,id);
 }
 ctg_status ctg_wire_i64_event(ctg_graph* g,ctg_i64_event_out src,ctg_i64_event_in dst,uint32_t p,uint64_t* id) {
-    return with(g,[&](ctg_graph& c){
-        auto w=c.graph.wire(c.get<IndexOut>(src),c.get<IndexIn>(dst),policy(p));
-        if (id) *id=w;
-    });
+    return connect<IndexOut,IndexIn>(g,src,dst,p,id);
+}
+ctg_status ctg_wire_text_value(ctg_graph* g,ctg_text_value_out src,ctg_text_value_in dst,uint32_t p,uint64_t* id) {
+    return connect<TextOut,TextIn>(g,src,dst,p,id);
+}
+ctg_status ctg_wire_text_event(ctg_graph* g,ctg_text_event_out src,ctg_text_event_in dst,uint32_t p,uint64_t* id) {
+    return connect<InsertOut,InsertIn>(g,src,dst,p,id);
 }
 ctg_status ctg_validate(ctg_graph* g) { return with(g,[](auto& c){ c.graph.validate(); }); }
 ctg_status ctg_set(ctg_graph* g,ctg_value_out h,int64_t v) {
@@ -213,9 +264,29 @@ ctg_status ctg_emit(ctg_graph* g,ctg_event_out h) {
 ctg_status ctg_read(ctg_graph* g,ctg_value_out h,int64_t* out) {
     return result(g,out,[&](ctg_graph& c){ return c.graph.read(c.get<VO>(h)); });
 }
+ctg_status ctg_read_text(ctg_graph* g,ctg_text_value_out h,ctg_bytes* out) {
+    return result(g,out,[&](ctg_graph& c){ return c.bytes(c.graph.read(c.get<TextOut>(h))); });
+}
 ctg_status ctg_tick(ctg_graph* g) { return with(g,[](auto& c){ c.graph.tick(); }); }
 ctg_status ctg_get_state(ctg_graph* g,ctg_state* out) {
     return result(g,out,[](auto& c){ return ctg_state{c.graph.frame(),c.graph.revision(),c.graph.pending(),0}; });
+}
+ctg_status ctg_needs_update(ctg_graph* g,uint32_t* out) {
+    return result(g,out,[](auto& c){ return uint32_t(c.ui.pending()); });
+}
+ctg_status ctg_edit_text(ctg_graph* g,uint32_t k,ctg_bytes text,int32_t start,int32_t length,
+                         uint32_t flags,uint32_t* accepted) {
+    return result(g,accepted,[&](ctg_graph& c){
+        if (k>CTG_EDIT_COMPOSE || flags>CTG_SHIFT ||
+            (text.size && k!=CTG_EDIT_INSERT && k!=CTG_EDIT_COMPOSE))
+            throw Failure{CTG_ARGUMENT,"invalid edit arguments"};
+        TextEdit edit{EditKind(k),textArg(text),start,length,bool(flags&CTG_SHIFT)};
+        if (!c.ui.focusedField()) {
+            detail::validateText(edit.text);
+            return uint32_t{0};
+        }
+        return uint32_t(c.ui.editText(std::move(edit)));
+    });
 }
 ctg_status ctg_route(ctg_graph* g,uint32_t k,float x,float y,uint32_t flags) {
     return with(g,[&](auto& c){

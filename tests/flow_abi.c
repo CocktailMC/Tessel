@@ -7,6 +7,8 @@
 static_assert(sizeof(ctg_value_out)==8 && sizeof(ctg_event_in)==8);
 static_assert(sizeof(ctg_panel_ports)==24 && sizeof(ctg_state)==24);
 static_assert(sizeof(ctg_list_ports)==32 && sizeof(ctg_index_ports)==16);
+static_assert(sizeof(ctg_text_field_ports)==32 && sizeof(ctg_text_length_ports)==16);
+static_assert(sizeof(ctg_count_text_ports)==16 && sizeof(ctg_last_text_ports)==16);
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"%d: %s: %s\n",__LINE__,#x,ctg_error()); return 1;} } while(0)
 
 static int lists(void) {
@@ -66,8 +68,86 @@ static int lists(void) {
     return 0;
 }
 
+static int text_inputs(void) {
+    ctg_graph *g=NULL,*other=NULL;
+    CHECK(ctg_create(CTG_ABI_V1,&g)==CTG_OK && ctg_create(CTG_ABI_V1,&other)==CTG_OK);
+    ctg_text_field_ports field,backup;
+    ctg_text_length_ports length;
+    ctg_count_text_ports inserts;
+    ctg_last_text_ports last;
+    ctg_bytes empty={0},bytes;
+    CHECK(ctg_text_field(g,"query","输入",(ctg_bytes){NULL,1},&field)==CTG_ARGUMENT);
+    CHECK(ctg_text_field(g,"query","输入",(ctg_bytes){"x",SIZE_MAX},&field)==CTG_ARGUMENT);
+    CHECK(ctg_text_field(g,"query","输入",(ctg_bytes){"x\0y",3},&field)==CTG_INVALID);
+    CHECK(ctg_text_field(g,"query","输入",(ctg_bytes){"\xe4",1},&field)==CTG_INVALID);
+    char initial[]={'A'};
+    CHECK(ctg_text_field(g,"query","输入",(ctg_bytes){initial,1},&field)==CTG_OK);
+    initial[0]='B';
+    CHECK(ctg_text_field(g,"backup","备用",(ctg_bytes){"xy",2},&backup)==CTG_OK);
+    CHECK(ctg_text_length(g,"length",&length)==CTG_OK);
+    CHECK(ctg_count_text(g,"inserts",&inserts)==CTG_OK);
+    CHECK(ctg_last_text(g,"last",&last)==CTG_OK);
+    CHECK(ctg_read_text(other,field.value,&bytes)==CTG_HANDLE);
+    CHECK(ctg_read_text(g,(ctg_text_value_out){field.inserted.id},&bytes)==CTG_HANDLE);
+    CHECK(ctg_wire_text_value(g,(ctg_text_value_out){field.inserted.id},length.in,0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_text_event(g,(ctg_text_event_out){field.submit.id},last.in,0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_text_event(g,field.inserted,(ctg_text_event_in){length.in.id},0,NULL)==CTG_HANDLE);
+    CHECK(ctg_wire_text_event(g,field.inserted,last.in,99,NULL)==CTG_ARGUMENT);
+    uint64_t wire,counts,fragments,rewired;
+    CHECK(ctg_wire_text_value(g,field.value,length.in,CTG_BATCHED,&wire)==CTG_OK);
+    CHECK(ctg_wire_text_event(g,field.inserted,inserts.in,CTG_IMMEDIATE,&counts)==CTG_OK);
+    CHECK(ctg_wire_text_event(g,field.inserted,last.in,CTG_DEFERRED,&fragments)==CTG_OK);
+    CHECK(ctg_record(g,0)==CTG_OK && ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==1 && bytes.data[0]=='A');
+    uint32_t ok,dirty;
+    ctg_state state;
+    CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"a",1},-1,0,0,&ok)==CTG_OK && !ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,empty,-1,0,0,NULL)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_LEFT,empty,-1,0,CTG_REPEAT,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_HOME,(ctg_bytes){"x",1},-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_push_focus(g,field.scope)==CTG_OK && ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"\xc0\xaf",2},-1,0,0,&ok)==CTG_INVALID);
+    CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,(ctg_bytes){"x\ny",3},0,1,0,&ok)==CTG_INVALID);
+    CHECK(ctg_needs_update(g,&dirty)==CTG_OK && !dirty);
+    CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,(ctg_bytes){"private",7},2,3,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_LEFT,empty,-1,0,0,&ok)==CTG_OK && !ok);
+    CHECK(ctg_needs_update(g,&dirty)==CTG_OK && dirty);
+    CHECK(ctg_get_state(g,&state)==CTG_OK && !state.pending);
+    CHECK(ctg_update(g,420,240)==CTG_OK && ctg_needs_update(g,&dirty)==CTG_OK && !dirty);
+    CHECK(ctg_inspect(g,0,&bytes)==CTG_OK && !strstr(bytes.data,"private"));
+    char fragment[]="🍵";
+    for (int i=0;i<2;++i)
+        CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){fragment,sizeof fragment-1},-1,0,0,&ok)==CTG_OK && ok);
+    fragment[0]=0;
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==1);
+    CHECK(ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==9 && !memcmp(bytes.data,"A🍵🍵",9));
+    int64_t n;
+    CHECK(ctg_read(g,length.out,&n)==CTG_OK && n==3);
+    CHECK(ctg_read(g,inserts.value,&n)==CTG_OK && n==2);
+    CHECK(ctg_read_text(g,last.value,&bytes)==CTG_OK && !bytes.size);
+    CHECK(ctg_needs_update(g,&dirty)==CTG_OK && dirty && ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_read_text(g,last.value,&bytes)==CTG_OK && bytes.size==4 && !memcmp(bytes.data,"🍵",4));
+    CHECK(ctg_stop(g,&bytes)==CTG_OK && !strstr(bytes.data,"private") && !strstr(bytes.data,"🍵"));
+    CHECK(ctg_rewire(g,0,wire,"query/field/insert.out",CTG_BATCHED,0,&rewired)==CTG_INVALID);
+    CHECK(ctg_rewire(g,0,wire,"backup/field/value.out",CTG_BATCHED,0,&rewired)==CTG_OK);
+    CHECK(ctg_unmount(g,field.scope)==CTG_INVALID); // Both event inputs are still required.
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==9);
+    CHECK(ctg_rewire(g,1,counts,"backup/field/insert.out",CTG_IMMEDIATE,0,&rewired)==CTG_OK);
+    CHECK(ctg_rewire(g,2,fragments,"backup/field/insert.out",CTG_DEFERRED,0,&rewired)==CTG_OK);
+    CHECK(ctg_unmount(g,field.scope)==CTG_OK && ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_INVALID);
+    CHECK(ctg_read_text(g,backup.value,&bytes)==CTG_OK && bytes.size==2 && !memcmp(bytes.data,"xy",2));
+    CHECK(ctg_read(g,length.out,&n)==CTG_OK && n==2);
+    ctg_destroy(g);
+    ctg_destroy(other);
+    return 0;
+}
+
 int main(void) {
     CHECK(lists()==0);
+    CHECK(text_inputs()==0);
     ctg_graph *g=NULL,*other=NULL;
     CHECK(ctg_abi_version()==CTG_ABI_V1);
     CHECK(ctg_create(0,&g)==CTG_VERSION && !g && *ctg_error());

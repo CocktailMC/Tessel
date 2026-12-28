@@ -1,4 +1,4 @@
-"""Run with panels FONT, search_list FONT or a Flow example --list FONT in an AT-SPI session."""
+"""Run with panels FONT, search_list FONT or a Flow example --list/--text FONT."""
 import subprocess
 import sys
 import time
@@ -74,6 +74,29 @@ def verify_list(rows):
     assert item.get_n_actions() == 1 and item.do_action(0)
     wait_for(lambda: rows["chosen"].get_name() == "选中索引 2")
     print("AT-SPI virtual list focus and activation passed")
+
+
+def verify_text(rows):
+    field = rows["query/field"]
+    assert field.get_role() == Atspi.Role.ENTRY and field.is_editable_text()
+    wait_for(lambda: field.get_state_set().contains(Atspi.StateType.FOCUSED))
+
+    def verify(value, inserts):
+        expected = (f"字符数 {len(value)}", f"插入次数 {inserts}", "提交次数 0")
+        wait_for(lambda: tuple(rows[k].get_name() for k in ("size", "fragments", "sent")) == expected)
+        assert Atspi.Text.get_text(field, 0, -1) == value
+        assert field.get_name() == "输入文字，按回车提交"
+
+    verify("", 0)
+    assert field.set_text_contents("蓝🍵")
+    verify("蓝🍵", 1)
+    assert field.set_text_contents("蓝🍵")  # same committed value, distinct insertion
+    verify("蓝🍵", 2)
+    assert field.delete_text(1, 2)
+    verify("蓝", 2)
+    assert field.insert_text(0, "深", 1)
+    verify("深蓝", 3)
+    print("AT-SPI Flow text value and insertion events passed")
 
 
 def verify_search(rows):
@@ -156,16 +179,20 @@ def verify_search(rows):
 
 
 is_list = sys.argv[2:3] == ["--list"]
+is_text = sys.argv[2:3] == ["--text"]
 is_search = Path(sys.argv[1]).name == "search_list"
 process = subprocess.Popen(sys.argv[1:])
 try:
     app = wait_for(find_app)
-    assert app.get_name() == ("Tessel Search" if is_search else "Tessel List" if is_list else "Tessel Panels")
+    title = "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
+    assert app.get_name() == f"Tessel {title}"
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
     if is_search:
         verify_search(rows)
+    elif is_text:
+        verify_text(rows)
     elif is_list:
         verify_list(rows)
     else:

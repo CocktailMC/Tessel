@@ -1,4 +1,4 @@
-"""Replay panel and virtual-list tapes to every frame boundary in each language."""
+"""Replay panel, virtual-list and text tapes to every view boundary in each language."""
 import json
 from pathlib import Path
 import subprocess
@@ -77,6 +77,60 @@ def verify_lists(exes):
             assert [e.text for e in text] == [str(selected), *(f"项目 {n}" for n in indices)]
 
 
+def verify_text(exes):
+    # Graph ticks and view updates differ when only an IME candidate changes.
+    # (tick, committed value, last fragment, insertions, submits, anchor, caret)
+    expected = [
+        (0, "", "", 0, 0, 0, 0),
+        (0, "", "", 0, 0, 0, 0),
+        (1, "蓝蓝", "蓝", 2, 0, 2, 2),
+        (2, "蓝蓝🍵A", "🍵A", 3, 0, 4, 4),
+        (3, "蓝蓝🍵A", "🍵A", 3, 0, 1, 3),
+        (3, "蓝蓝🍵A", "🍵A", 3, 0, 1, 3),
+        (4, "蓝绿A", "绿", 4, 1, 2, 2),
+        (5, "绿", "绿", 4, 1, 1, 1),
+        (6, "<&", "<&", 5, 1, 2, 2),
+        (7, "<&", "<&", 5, 1, 2, 1),
+        (8, "<&", "<&", 5, 1, 2, 2),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        recordings = []
+        for i, exe in enumerate(exes):
+            path = Path(tmp) / f"text-{i}.tape"
+            frames = output(exe, "--text-record", path).splitlines()
+            recordings.append((frames, path.read_bytes()))
+        assert all(record == recordings[0] for record in recordings), "text recorders differ"
+        frames, raw_tape = recordings[0]
+        assert b"ignored" not in raw_tape
+        tape = raw_tape.splitlines(keepends=True)
+        ends = [i+1 for i, line in enumerate(tape) if line.startswith(b"view ")]
+        assert len(ends) == len(expected) == len(frames)
+        prefix = Path(tmp) / "prefix.tape"
+        for i, (end, state) in enumerate(zip(ends, expected)):
+            tick, value, fragment, inserts, submits, anchor, caret = state
+            prefix.write_bytes(b"".join(tape[:end])+b"finish\n")
+            runs = [output(exe, "--text-replay", prefix) for exe in exes]
+            assert all(data == runs[0] for data in runs), f"text replay mismatch at view {i}"
+            actual, last, counts, raw, svg = runs[0].split(b"\n", 4)
+            assert (actual.decode(), last.decode()) == (value, fragment)
+            assert tuple(map(int, counts.split())) == (len(value), inserts, submits)
+            assert raw == frames[i], f"text snapshot drift at view {i}"
+            view = json.loads(raw)
+            assert view["frame"] == tick
+            row = view["rows"][0]
+            assert row["key"] == "query/field" and row["role"] == 3 and not row["invoke"]
+            assert (row["text"], row["anchor"], row["caret"]) == (value, anchor, caret)
+            assert row["focus"] == (0 < i < 10)
+            preedit = {1: ("lan", 1, 2), 5: ("lv", 2, 0)}.get(i, ("", 0, 0))
+            assert (row["preedit"], row["start"], row["length"]) == preedit
+            visible = {0: "输入文字，按回车提交", 1: "lan", 5: "蓝lvA"}.get(i, value)
+            text = ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}text")
+            assert [e.text for e in text] == [
+                visible, "字符数", str(len(value)), "插入次数", str(inserts), "提交次数", str(submits)
+            ]
+
+
 if __name__ == "__main__":
     verify(sys.argv[1:])
     verify_lists(sys.argv[1:])
+    verify_text(sys.argv[1:])

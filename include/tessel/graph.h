@@ -24,7 +24,7 @@ typedef int32_t ctg_status;
 enum { CTG_OK=0, CTG_ARGUMENT=1, CTG_VERSION=2, CTG_HANDLE=3, CTG_INVALID=4,
        CTG_STATE=5, CTG_RUNTIME=6, CTG_UNAVAILABLE=7 };
 enum { CTG_IMMEDIATE=0, CTG_BATCHED=1, CTG_DEFERRED=2 };
-enum { CTG_UNIT_V1=1, CTG_I64_V1=2 };
+enum { CTG_UNIT_V1=1, CTG_I64_V1=2, CTG_UTF8_V1=3 };
 // Down/Up are pointer buttons. Wheel input (kind 9 in recordings) uses ctg_scroll.
 enum { CTG_MOVE=0, CTG_DOWN, CTG_UP, CTG_LEAVE, CTG_BLUR, CTG_TAB, CTG_ENTER, CTG_SPACE, CTG_CANCEL,
        CTG_ARROW_UP=10, CTG_ARROW_DOWN, CTG_PAGE_UP, CTG_PAGE_DOWN, CTG_LIST_HOME, CTG_LIST_END };
@@ -52,6 +52,25 @@ typedef struct {
 } ctg_list_ports;
 typedef struct { ctg_i64_event_in in; ctg_value_out value; } ctg_index_ports;
 
+// Single-line UTF-8. Committed values and individual insertion events have
+// distinct handles. Edit kinds are used only with ctg_edit_text.
+enum { CTG_EDIT_INSERT=0, CTG_EDIT_BACKSPACE, CTG_EDIT_DELETE_FORWARD,
+       CTG_EDIT_LEFT, CTG_EDIT_RIGHT, CTG_EDIT_HOME, CTG_EDIT_END,
+       CTG_EDIT_SELECT_ALL, CTG_EDIT_PLACE, CTG_EDIT_COMPOSE };
+typedef struct { uint64_t id; } ctg_text_value_in;
+typedef struct { uint64_t id; } ctg_text_value_out;
+typedef struct { uint64_t id; } ctg_text_event_in;
+typedef struct { uint64_t id; } ctg_text_event_out;
+typedef struct {
+    ctg_scope scope;
+    ctg_text_value_out value;
+    ctg_text_event_out inserted;
+    ctg_event_out submit;
+} ctg_text_field_ports;
+typedef struct { ctg_text_value_in in; ctg_value_out out; } ctg_text_length_ports;
+typedef struct { ctg_text_event_in in; ctg_text_value_out value; } ctg_last_text_ports;
+typedef struct { ctg_text_event_in in; ctg_value_out value; } ctg_count_text_ports;
+
 CTG_API uint32_t ctg_abi_version(void);
 // Error string is thread-local, valid until the next status-returning call.
 CTG_API const char *ctg_error(void);
@@ -74,17 +93,34 @@ CTG_API ctg_status ctg_text_list(ctg_graph*,const char* key,const char* const* l
                                  uint32_t row_height,uint32_t max_rows,ctg_list_ports*);
 CTG_API ctg_status ctg_scroll_position(ctg_graph*,const char* key,int64_t count,ctg_index_ports*);
 CTG_API ctg_status ctg_last_index(ctg_graph*,const char* key,int64_t initial,ctg_index_ports*);
+CTG_API ctg_status ctg_label(ctg_graph*,const char* key,const char* label);
+// Field row key is "<key>/field". Initial and edit bytes are copied by size,
+// without a terminator. NULL data is allowed only for an empty string.
+CTG_API ctg_status ctg_text_field(ctg_graph*,const char* key,const char* label,
+                                  ctg_bytes initial,ctg_text_field_ports*);
+CTG_API ctg_status ctg_text_length(ctg_graph*,const char* key,ctg_text_length_ports*);
+CTG_API ctg_status ctg_last_text(ctg_graph*,const char* key,ctg_last_text_ports*);
+CTG_API ctg_status ctg_count_text(ctg_graph*,const char* key,ctg_count_text_ports*);
 // Wire serials are local to this graph. Output serial pointer may be NULL.
 CTG_API ctg_status ctg_wire_value(ctg_graph*,ctg_value_out,ctg_value_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_wire_event(ctg_graph*,ctg_event_out,ctg_event_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_wire_i64_event(ctg_graph*,ctg_i64_event_out,ctg_i64_event_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_wire_text_value(ctg_graph*,ctg_text_value_out,ctg_text_value_in,uint32_t policy,uint64_t*);
+CTG_API ctg_status ctg_wire_text_event(ctg_graph*,ctg_text_event_out,ctg_text_event_in,uint32_t policy,uint64_t*);
 CTG_API ctg_status ctg_validate(ctg_graph*);
 CTG_API ctg_status ctg_set(ctg_graph*,ctg_value_out,int64_t);
 CTG_API ctg_status ctg_emit(ctg_graph*,ctg_event_out);
 CTG_API ctg_status ctg_read(ctg_graph*,ctg_value_out,int64_t*);
 CTG_API ctg_status ctg_tick(ctg_graph*);
 CTG_API ctg_status ctg_get_state(ctg_graph*,ctg_state*);
+// Includes view-only work such as focus and IME updates. Drain with ctg_update.
+CTG_API ctg_status ctg_needs_update(ctg_graph*,uint32_t*);
 CTG_API ctg_status ctg_route(ctg_graph*,uint32_t kind,float x,float y,uint32_t flags);
+// Targets keyboard focus. start/length are scalar offsets for composition
+// (-1 start means end), Place uses start, CTG_SHIFT extends a selection.
+// On success *accepted is 0 if the focused editor did not consume this edit.
+CTG_API ctg_status ctg_edit_text(ctg_graph*,uint32_t kind,ctg_bytes text,int32_t start,
+                                 int32_t length,uint32_t flags,uint32_t* accepted);
 // Hit-test the last published viewport. Positive lines move towards later rows.
 CTG_API ctg_status ctg_scroll(ctg_graph*,float x,float y,int32_t lines);
 CTG_API ctg_status ctg_invoke(ctg_graph*,const char* key);
@@ -96,6 +132,7 @@ CTG_API ctg_status ctg_pop_focus(ctg_graph*);
 CTG_API ctg_status ctg_rewire(ctg_graph*,uint64_t revision,uint64_t wire,const char* source,
                              uint32_t policy,uint32_t preview,uint64_t* result);
 // Bytes remain valid until the next bytes-producing call or graph destruction.
+CTG_API ctg_status ctg_read_text(ctg_graph*,ctg_text_value_out,ctg_bytes*);
 CTG_API ctg_status ctg_inspect(ctg_graph*,uint32_t include_values,ctg_bytes*);
 CTG_API ctg_status ctg_svg(ctg_graph*,ctg_bytes*);
 CTG_API ctg_status ctg_record(ctg_graph*,uint32_t include_payloads);

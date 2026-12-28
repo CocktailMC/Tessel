@@ -674,7 +674,13 @@ bool Column::invoke(const std::string& key) {
     return false;
 }
 bool Column::captured() const { synchronize(); return state->capture.has_value(); }
-bool Column::pending() const { synchronize(); return state->interactionDirty || state->graph.pending(); }
+bool Column::pending() const {
+    synchronize();
+    // The first layout, an IME update and an independently committed graph tick
+    // can each require a fresh snapshot with no events left in the graph.
+    const auto& s=*state;
+    return s.layoutDirty || s.interactionDirty || s.view.frame!=s.graph.frame() || s.graph.pending();
+}
 const Snapshot& Column::snapshot() const { synchronize(); return state->view; }
 
 const Snapshot& Column::update(int width, int height, std::string backend) {
