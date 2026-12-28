@@ -21,7 +21,7 @@
 
 运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。应用支持中文输入法组合、实时筛选、选中原始行号和跨后端回放。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
 
-使用动态库时，[C++20、C23 和 Rust 2024 搜索示例](docs/flow-v1.md#跨语言搜索与模型替换)分别通过 Flow v1 连接输入框、可替换的数据源、筛选和虚拟列表。运行 `./build/flow_cpp --search "$FONT"` 或 `./build/flow_c23 --search "$FONT"`，输入 `42` 后可用方向键、翻页键和回车选择结果。
+使用动态库时，[C++20、C23 和 Rust 2024 搜索示例](docs/flow-v1.md#跨语言搜索与模型替换)分别通过 Flow v1 连接输入框、可替换的数据源、筛选和虚拟列表。运行 `./build/flow_cpp --search "$FONT"` 或 `./build/flow_c23 --search "$FONT"`，输入 `42` 后可用方向键、翻页键和回车选择结果。也可[从文件选取一行](docs/flow-v1.md#从文件选取一行)，关闭窗口后输出原始行号与文本。无窗口构建可直接运行 `./build-graph/flow_cpp --search-pick CMakeLists.txt tessel_graph 2`，选取第二条匹配行。
 
 ## Vulkan 后端
 

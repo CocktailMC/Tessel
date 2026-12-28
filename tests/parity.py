@@ -186,8 +186,53 @@ def verify_search(exes):
                 assert [e.text for e in text[-len(keys):]] == [r["text"] for r in rows[5:]]
 
 
+def verify_files(exes):
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "list data.txt"
+
+        def pick(expected, *args):
+            for exe in exes:
+                result = output(exe, "--search-pick", source, *args)
+                assert result == expected.encode(), (exe, args, result)
+
+        def reject(path, *args, message=b""):
+            for exe in exes:
+                p = subprocess.run([exe, "--search-pick", path, *args], capture_output=True, timeout=15)
+                assert p.returncode > 0 and not p.stdout and p.stderr, (exe, path, args, p)
+                assert message in p.stderr, (exe, args, p.stderr)
+
+        reject(source, "missing")
+        reject(Path(tmp), "directory")
+        source.write_bytes(b"")
+        pick("", "")
+        fixture = "\ufeff 前后空格 \r\n蓝🍵\r\n\n蓝🍵\n<&>ABC\n尾行".encode()
+        source.write_bytes(fixture)
+        pick("1\t 前后空格 \n", "")
+        pick("2\t蓝🍵\n", "蓝")
+        pick("3\t\n", "", "3")
+        pick("4\t蓝🍵\n", "🍵", "2")
+        pick("5\t<&>ABC\n", "<&>")
+        pick("6\t尾行\n", "行")
+        pick("", "abc")
+        pick("", "蓝", "3")
+        pick("", "", "2147483647")
+        for rank in ("", "0", "-1", "+1", " 1", "1.5", "2x", "2147483648", "9" * 40):
+            reject(source, "", rank)
+        reject(source, "x\ny")
+        assert source.read_bytes() == fixture
+        for bad in (b"\xff", b"\x00", b"\r", b"\t", b"\xc0\x80", b"\xe4\xb8"):
+            source.write_bytes(b"ok\r\nfine\n" + bad)
+            reject(source, "ok", message=b"line 3")
+        source.write_bytes("".join(f"条目 #{n}\r\n" for n in range(1, 100001)).encode())
+        pick("99942\t条目 #99942\n", "42", "3970")
+        pick("", "42", "3971")
+        pick("100000\t条目 #100000\n", "", "100000")
+        pick("", "", "100001")
+
+
 if __name__ == "__main__":
     verify(sys.argv[1:])
     verify_lists(sys.argv[1:])
     verify_text(sys.argv[1:])
     verify_search(sys.argv[1:])
+    verify_files(sys.argv[1:])

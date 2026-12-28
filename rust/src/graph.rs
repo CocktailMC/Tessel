@@ -219,10 +219,15 @@ pub enum TextEdit<'a> {
 struct InputBytes<'a> {
     data: *const c_char,
     size: usize,
-    borrow: std::marker::PhantomData<&'a str>,
+    borrow: std::marker::PhantomData<&'a [u8]>,
 }
 impl<'a> From<&'a str> for InputBytes<'a> {
     fn from(s: &'a str) -> Self {
+        s.as_bytes().into()
+    }
+}
+impl<'a> From<&'a [u8]> for InputBytes<'a> {
+    fn from(s: &'a [u8]) -> Self {
         Self {
             data: s.as_ptr().cast(),
             size: s.len(),
@@ -297,6 +302,7 @@ unsafe extern "C" {
         n: usize,
         out: *mut ModelOut,
     ) -> i32;
+    fn ctg_model_lines(g: Raw, k: *const c_char, text: InputBytes<'_>, out: *mut ModelOut) -> i32;
     fn ctg_set_model(g: Raw, model: ModelOut, rows: *const BorrowedItem<'_>, n: usize) -> i32;
     fn ctg_model_filter(g: Raw, k: *const c_char, out: *mut ModelFilter) -> i32;
     fn ctg_model_position(g: Raw, k: *const c_char, out: *mut ModelPosition) -> i32;
@@ -478,6 +484,15 @@ impl Graph {
             string(key)?.as_ptr(),
             items.as_ptr(),
             items.len()
+        )
+    }
+    /// Copy UTF-8 lines (optional BOM, LF or CRLF) keyed by one-based line number.
+    pub fn model_lines(&mut self, key: &str, text: &[u8]) -> Result<ModelOut> {
+        get!(
+            ctg_model_lines,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            text.into()
         )
     }
     /// Queue a replacement snapshot for a model source.
@@ -844,6 +859,22 @@ fn committed_text_and_transient_composition() -> Result<()> {
     assert_eq!(g.read_text(last.value)?, "蓝🍵");
     assert!(!g.needs_update()?);
     assert_eq!(initial, "红");
+    Ok(())
+}
+
+#[test]
+fn lines_copy_and_validate_before_creating_a_source() -> Result<()> {
+    let mut g = Graph::new()?;
+    let error = g.model_lines("data", b"one\n\xff").unwrap_err();
+    assert!(error.message.contains("line 2"));
+    let mut buffer = b"\xef\xbb\xbfabc\r\n\nabc".to_vec();
+    let model = g.model_lines("data", &buffer)?;
+    buffer.fill(0);
+    g.tick()?;
+    assert_eq!(g.model_size(model)?, 3);
+    assert_eq!(g.model_item(model, 0)?, (1, "abc".into()));
+    assert_eq!(g.model_item(model, 1)?, (2, String::new()));
+    assert_eq!(g.model_item(model, 2)?, (3, "abc".into()));
     Ok(())
 }
 

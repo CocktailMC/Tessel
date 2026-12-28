@@ -193,6 +193,7 @@ int main() {
 | 操作 | [C23](../examples/flow.c) | [C++20](../examples/flow.cpp) | [Rust 2024](../rust/examples/flow.rs) |
 |---|---|---|---|
 | 创建值源 | `ctg_model_source` | `modelSource` | `model_source` |
+| 从 UTF-8 行创建值源 | `ctg_model_lines` | `modelLines` | `model_lines` |
 | 提交替换数据 | `ctg_set_model` | `set` | `set_model` |
 | 子串筛选 | `ctg_model_filter` | `modelFilter` | `model_filter` |
 | 滚动位置及总数 | `ctg_model_position` | `modelPosition` | `model_position` |
@@ -214,7 +215,43 @@ int main() {
 ctest --test-dir build-graph -R 'flow_models|graph_abi|graph_parity' --output-on-failure
 ```
 
-录制头仅记初始模型项数。回放时需要提供相同的初始行、顺序和键，初始数据内容差异可能无法在首帧被发现。录制期间的外部模型替换会保存完整行数据。加载自有文本文件可使用 [C++20 搜索应用](text-input.md#搜索应用)。
+录制头仅记初始模型项数。回放时需要提供相同的初始行、顺序和键，初始数据内容差异可能无法在首帧被发现。录制期间的外部模型替换会保存完整行数据。三个 Flow 示例的 `--search-replay` 使用内置数据。需要在自有文件上录制真实窗口操作时，见 [C++20 搜索应用](text-input.md#搜索应用)。
+
+## 从文件选取一行
+
+把文件路径加在字体后面即可搜索自己的数据。三个程序使用相同的参数。以下命令在仓库根目录执行。
+
+```sh
+git -c core.quotepath=false ls-files > build/files.txt
+FONT="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
+./build/flow_cpp --search "$FONT" build/files.txt
+./build/flow_c23 --search "$FONT" build/files.txt
+cargo run --manifest-path rust/Cargo.toml --example flow -- --search "$FONT" build/files.txt
+```
+
+输入 `flow`，按 ↓ 进入结果，按回车或点击某一行。已选键是原文件行号。可以继续筛选和改选。关闭窗口时，程序把最后选中的行号、一个制表符和原文写到标准输出，即使该行已被新查询隐藏。没有选中时不输出。省略文件参数可继续运行十万行内置示例。
+
+没有桌面时，使用 `--search-pick 文件 查询 [序号]`。查询可以是空字符串。序号从 1 开始，默认选第一条，最大为 2147483647。程序把查询发给输入框，再根据结果序号滚动，发送 ↓ 和回车，最后核对激活事件携带的键。没有对应项时成功退出且输出为空。文件读取失败、非法文本或序号格式错误时返回非零状态，诊断写入标准错误。
+
+```sh
+cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF -DTESSEL_BUILD_C23=ON
+cmake --build build-graph --target flow_cpp flow_c23 -j2
+printf '铅笔\n蓝色钢笔\n橡皮\n蓝色钢笔\n' > build-graph/items.txt
+./build-graph/flow_cpp --search-pick build-graph/items.txt 蓝 2
+./build-graph/flow_c23 --search-pick build-graph/items.txt 蓝 2
+TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml \
+  --no-default-features --example flow -- --search-pick build-graph/items.txt 蓝 2
+```
+
+三个命令都应输出行号 4 和 `蓝色钢笔`。用 `'' 3` 替换 `蓝 2` 则选取原文件第三行。若只有 C++ 编译器，可省略 `-DTESSEL_BUILD_C23=ON`，只构建 `flow_cpp`。
+
+### 文件格式和内存
+
+- 由应用读入文件字节。传给 `ctg_model_lines` 的是 `ctg_bytes`，C++20 接收 `std::string_view`，Rust 接收 `&[u8]`。三者都调用同一个解析器，返回可用 `set` 或 `set_model` 替换的模型源。直接链接 `tessel_graph` 的程序也可用 `ListModel::fromLines` 构造快照。
+- 使用 UTF-8，允许开头有一个 BOM。换行可以是 LF 或 CRLF。空行占一个行号，重复行和行首尾空格都会保留。末尾换行结束最后一项。空文件和只含 BOM 的文件均为零行。标签遵循单行输入约束，拒绝无效 UTF-8、制表符、NUL、单独的 CR 等控制字符，并报告出错行号。
+- 行号在同一份文件的各次筛选中保持不变。跨文件重排或增删行时若需保留业务身份，请改用显式键的 `modelSource`。Flow v1 单次输入上限为 `INT32_MAX` 字节。加载期间原始字节和解析出的行同时占用内存，函数返回后即可释放输入。筛选仍同步扫描全表。
+
+Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-file "$FONT"`。该测试自行创建十万行的临时文件，通过辅助技术接口在两个同名结果中选择原始第 99999 行，改变查询后再核对退出时输出的行号和标签。
 
 ## 录制与回放
 

@@ -96,8 +96,23 @@ fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-fn search_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let model = {
+enum Search<'a> {
+    Window(&'a str),
+    Pick { query: &'a str, rank: i32 },
+    Replay(&'a str),
+}
+
+fn search_demo(
+    mut g: Graph,
+    action: Search<'_>,
+    source: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let model = if let Some(file) = source {
+        if std::fs::metadata(file)?.len() > i32::MAX as u64 {
+            return Err("list file too large".into());
+        }
+        g.model_lines("data", &std::fs::read(file)?)?
+    } else {
         let labels: Vec<_> = (1..=100_000)
             .map(|key| {
                 let color = if key % 2 == 1 { "蓝色" } else { "绿色" };
@@ -129,11 +144,7 @@ fn search_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::er
     g.wire_value(position.count, matches, Policy::Batched)?;
     g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
     g.wire_value(selected.value, chosen, Policy::Batched)?;
-    if op == "--search" {
-        g.update(480, 640)?;
-        g.route(Input::Tab, 0., 0., false, false)?;
-        g.run("Tessel Flow Search", 480, 640, path)?;
-    } else {
+    if let Search::Replay(path) = action {
         g.replay(&std::fs::read(path)?)?;
         println!(
             "{} {} {}",
@@ -143,17 +154,65 @@ fn search_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::er
         );
         println!("{}", g.inspect(true)?);
         print!("{}", g.svg()?);
+        return Ok(());
+    }
+    g.update(480, 640)?;
+    g.route(Input::Tab, 0., 0., false, false)?;
+    if let Search::Pick { query, rank } = action {
+        if !query.is_empty() && !g.edit_text(TextEdit::Insert(query))? {
+            return Err("query was not accepted".into());
+        }
+        g.update(480, 640)?;
+        if rank as usize > g.model_size(filter.out)? {
+            return Ok(());
+        }
+        if rank > 1 {
+            g.scroll(60., 320., rank - 1)?;
+            g.update(480, 640)?;
+        }
+        g.route(Input::ArrowDown, 0., 0., false, false)?;
+        g.route(Input::Enter, 0., 0., false, false)?;
+        g.update(480, 640)?;
+        let (expected, _) = g.model_item(filter.out, (rank - 1) as usize)?;
+        if g.read(selected.value)? != i64::from(expected) {
+            return Err("could not select requested result".into());
+        }
+    } else if let Search::Window(font) = action {
+        g.run("Tessel Flow Search", 480, 640, font)?;
+    }
+    let key = g.read(selected.value)?;
+    if source.is_some() && key > 0 {
+        let (_, label) = g.model_item(model, (key - 1) as usize)?;
+        println!("{key}\t{label}");
     }
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut g = Graph::new()?;
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if let [op, path] = args.as_slice() {
-        if matches!(op.as_str(), "--search" | "--search-replay") {
-            return search_demo(g, op, path);
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
+        .collect::<Result<_, _>>()?;
+    match args.as_slice() {
+        [op, font, rest @ ..] if op == "--search" && rest.len() <= 1 => {
+            return search_demo(g, Search::Window(font), rest.first().map(String::as_str));
         }
+        [op, path] if op == "--search-replay" => return search_demo(g, Search::Replay(path), None),
+        [op, file, query, rest @ ..] if op == "--search-pick" && rest.len() <= 1 => {
+            let rank = rest.first().map_or("1", String::as_str);
+            if !rank.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("invalid result rank".into());
+            }
+            let rank = rank.parse::<i32>()?;
+            if rank == 0 {
+                return Err("invalid result rank".into());
+            }
+            return search_demo(g, Search::Pick { query, rank }, Some(file));
+        }
+        _ => (),
+    }
+    if let [op, path] = args.as_slice() {
         if matches!(op.as_str(), "--text" | "--text-record" | "--text-replay") {
             return text_demo(g, op, path);
         }
@@ -186,7 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", g.inspect(true)?);
             print!("{}", g.svg()?);
         }
-        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> | --search-replay file".into()),
+        _ => return Err("flow <font> | --replay file | --list <font> | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt] | --search-pick lines.txt query [rank] | --search-replay file".into()),
     }
     Ok(())
 }

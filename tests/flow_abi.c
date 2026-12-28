@@ -147,6 +147,32 @@ static int text_inputs(void) {
     return 0;
 }
 
+static int line_source(void) {
+    ctg_graph* g=NULL;
+    CHECK(ctg_create(CTG_ABI_V1,&g)==0);
+    ctg_model_out source={0}, empty;
+    CHECK(ctg_model_lines(g,"data",(ctg_bytes){NULL,1},&source)==CTG_ARGUMENT);
+    CHECK(ctg_model_lines(g,"data",(ctg_bytes){"",SIZE_MAX},&source)==CTG_ARGUMENT);
+    CHECK(ctg_model_lines(g,"data",(ctg_bytes){0},NULL)==CTG_ARGUMENT);
+    CHECK(ctg_model_lines(g,"data",(ctg_bytes){"x\r\n\0",4},&source)==CTG_INVALID);
+    CHECK(strstr(ctg_error(),"line 2") && !source.id);
+    char input[]={'a','\n','b','\n','b'};
+    CHECK(ctg_model_lines(g,"data",(ctg_bytes){input,sizeof input},&source)==CTG_OK);
+    CHECK(ctg_model_lines(g,"empty",(ctg_bytes){0},&empty)==CTG_OK);
+    memset(input,0,sizeof input);
+    size_t count;
+    ctg_list_item item;
+    CHECK(ctg_tick(g)==0);
+    CHECK(ctg_read_model_size(g,empty,&count)==0 && count==0);
+    CHECK(ctg_read_model_size(g,source,&count)==0 && count==3);
+    CHECK(ctg_read_model_item(g,source,2,&item)==0 && item.key==3);
+    CHECK(item.label.size==1 && item.label.data[0]=='b');
+    CHECK(ctg_set_model(g,source,NULL,0)==0 && ctg_tick(g)==0);
+    CHECK(ctg_read_model_size(g,source,&count)==0 && count==0);
+    ctg_destroy(g);
+    return 0;
+}
+
 static int models(void) {
     ctg_graph *g=NULL,*other=NULL;
     CHECK(ctg_create(CTG_ABI_V1,&g)==0 && ctg_create(CTG_ABI_V1,&other)==0);
@@ -225,6 +251,7 @@ static int models(void) {
 int main(void) {
     CHECK(lists()==0);
     CHECK(text_inputs()==0);
+    CHECK(line_source()==0);
     CHECK(models()==0);
     ctg_graph *g=NULL,*other=NULL;
     CHECK(ctg_abi_version()==CTG_ABI_V1);

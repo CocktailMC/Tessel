@@ -1,6 +1,7 @@
-"""Run with panels FONT, search_list FONT or a Flow example --list/--text/--search FONT."""
+"""Run with panels FONT, search_list FONT or a Flow example --list/--text/--search/--search-file FONT."""
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -130,6 +131,25 @@ def verify_flow_search(window, rows):
     print("AT-SPI Flow model search, stable selection and clearing passed")
 
 
+def verify_flow_file(window, rows):
+    query = rows["query/field"]
+    assert rows["matches"].get_name() == "匹配行数 100000"
+    assert rows["items/rows/1"].get_name() == "首行"
+    assert query.set_text_contents("铅笔")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 2")
+    wait_for(lambda: window.get_child_count() == 7)
+    results = {r.get_accessible_id(): r for r in children(window)}
+    item = results["items/rows/99999"]
+    assert item.get_name() == results["items/rows/2"].get_name() == "蓝色铅笔"
+    assert item.get_attributes()["posinset"] == "2"
+    assert item.get_attributes()["setsize"] == "2"
+    assert item.grab_focus() and item.do_action(0)
+    wait_for(lambda: rows["chosen"].get_name() == "已选键 99999")
+    assert query.set_text_contents("首行")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 1")
+    assert rows["chosen"].get_name() == "已选键 99999"
+
+
 def verify_search(rows):
     query = rows["query"]
     assert query.get_role() == Atspi.Role.ENTRY
@@ -211,9 +231,16 @@ def verify_search(rows):
 
 is_list = sys.argv[2:3] == ["--list"]
 is_text = sys.argv[2:3] == ["--text"]
-is_flow_search = sys.argv[2:3] == ["--search"]
+is_file = sys.argv[2:3] == ["--search-file"]
+is_flow_search = is_file or sys.argv[2:3] == ["--search"]
 is_search = Path(sys.argv[1]).name == "search_list"
-process = subprocess.Popen(sys.argv[1:])
+if is_file:
+    tmp = tempfile.TemporaryDirectory()
+    source = Path(tmp.name) / "items.txt"
+    source.write_bytes(("\ufeff首行\r\n蓝色铅笔\r\n" + "其他\n"*99996 + "蓝色铅笔\n尾行").encode())
+    process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source], stdout=subprocess.PIPE)
+else:
+    process = subprocess.Popen(sys.argv[1:])
 try:
     app = wait_for(find_app)
     title = "Flow Search" if is_flow_search else "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
@@ -221,7 +248,9 @@ try:
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
-    if is_flow_search:
+    if is_file:
+        verify_flow_file(window, rows)
+    elif is_flow_search:
         verify_flow_search(window, rows)
     elif is_search:
         verify_search(rows)
@@ -234,4 +263,9 @@ try:
 finally:
     if process.poll() is None:
         process.terminate()
-    process.wait(timeout=5)
+    output, _ = process.communicate(timeout=5)
+    if is_file:
+        tmp.cleanup()
+if is_file:
+    assert process.returncode == 0 and output == "99999\t蓝色铅笔\n".encode(), (process.returncode, output)
+    print("AT-SPI file search, duplicate labels and retained selection passed")

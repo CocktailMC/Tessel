@@ -61,6 +61,8 @@ class ListModel {
 public:
     ListModel() = default;
     explicit ListModel(std::vector<ListItem>);
+    // LF or CRLF, optional UTF-8 BOM. Keys are one-based source line numbers.
+    static ListModel fromLines(std::string_view text);
     std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
     const ListItem& at(std::size_t i) const;
     bool operator==(const ListModel&) const;

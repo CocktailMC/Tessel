@@ -127,9 +127,28 @@ void replay() {
     CHECK(copy.g.inspect(true)==g.inspect(true) && copy.g.svg()==g.svg());
     CHECK(copy.g.modelItem(copy.data,1)==replacement[1]);
 }
+
+void lineSource() {
+    Graph g;
+    rejects(CTG_INVALID,[&]{g.modelLines("data","ok\n\xff");});
+    auto data=g.modelLines("data",std::string("\xef\xbb\xbf🍵\r\n\n🍵\n"));
+    g.record(true);
+    g.tick();
+    CHECK(g.modelSize(data)==3 && g.modelItem(data,0)==ListItem{1,"🍵"});
+    CHECK(g.modelItem(data,1)==ListItem{2,""});
+    CHECK(g.modelItem(data,2)==ListItem{3,"🍵"});
+    g.set(data,rows);
+    g.tick();
+    auto tape=g.stop();
+    Graph copy;
+    auto source=copy.modelLines("data","🍵\n\n🍵");
+    copy.replay(tape);
+    CHECK(copy.modelSize(source)==4 && copy.modelItem(source,0)==rows[0]);
+}
 }
 
 int main() try {
+    lineSource();
     changes();
     transaction();
     replay();

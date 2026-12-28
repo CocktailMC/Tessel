@@ -153,7 +153,23 @@ void owners() {
     CHECK(!ui.invoke(a) && ui.invoke(b));
 }
 
+void lineNumbers() {
+    CHECK(ListModel::fromLines("").size()==0);
+    CHECK(ListModel::fromLines("\xef\xbb\xbf").size()==0);
+    CHECK(ListModel::fromLines("\r\n\n").size()==2);
+    auto source=ListModel::fromLines("\xef\xbb\xbf  绿 \r\n\n蓝🍵\n蓝🍵");
+    CHECK(source.size()==4 && source.at(0).label=="  绿 " && source.at(1).label.empty());
+    auto hits=source.matching("🍵");
+    CHECK(hits.size()==2 && hits.at(0).key==3 && hits.at(1).key==4);
+    CHECK(hits.at(1).label=="蓝🍵");
+    CHECK(&hits.at(1)==&source.at(3));
+    CHECK(ListModel::fromLines("1\n\xef\xbb\xbf\n").at(1).label=="\xef\xbb\xbf");
+    for (auto bad:{"\r","x\ry","1\t2","a\n\xff\n","a\n\xe2\x80\xa8","b\n\xef\xbb"})
+        reject([&]{ ListModel::fromLines(bad); });
+}
+
 int main() try {
+    lineNumbers();
     identity();
     recording();
     storage();

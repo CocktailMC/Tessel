@@ -36,6 +36,31 @@ ListModel::ListModel(std::vector<ListItem> rows) {
         if (!seen.insert(item.key).second) throw std::invalid_argument("duplicate list key");
     data = std::make_shared<const std::vector<ListItem>>(std::move(rows));
 }
+ListModel ListModel::fromLines(std::string_view text) {
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    if (text.empty()) return {};
+    const auto count=std::size_t(std::count(text.begin(),text.end(),'\n'))+!text.ends_with('\n');
+    if (count>UINT32_MAX) throw std::invalid_argument("too many lines");
+    auto rows=std::make_shared<std::vector<ListItem>>();
+    rows->reserve(count);
+    while (!text.empty()) {
+        auto end=text.find('\n');
+        auto label=text.substr(0,end);
+        if (end!=text.npos && label.ends_with('\r')) label.remove_suffix(1);
+        auto key=std::uint32_t(rows->size()+1);
+        try { detail::validateText(label); }
+        catch (const std::invalid_argument& e) {
+            throw std::invalid_argument("line "+std::to_string(key)+": "+e.what());
+        }
+        rows->push_back({key,std::string(label)});
+        if (end==text.npos) break;
+        text.remove_prefix(end+1);
+    }
+    // Generated line numbers are unique, so no auxiliary key set is needed.
+    ListModel result;
+    result.data=std::move(rows);
+    return result;
+}
 const ListItem& ListModel::at(std::size_t i) const {
     if (i>=size()) throw std::out_of_range("list index");
     return (*data)[order ? (*order)[i] : i];

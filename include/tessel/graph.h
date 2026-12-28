@@ -113,6 +113,9 @@ CTG_API ctg_status ctg_scroll_position(ctg_graph*,const char* key,int64_t count,
 CTG_API ctg_status ctg_last_index(ctg_graph*,const char* key,int64_t initial,ctg_index_ports*);
 // Copies single-line UTF-8 labels. NULL items is valid only when count is zero.
 CTG_API ctg_status ctg_model_source(ctg_graph*,const char* key,const ctg_list_item*,size_t count,ctg_model_out*);
+// Create a source from up to INT32_MAX bytes of UTF-8 (optional BOM, LF or CRLF).
+// Lines are copied, including empty ones. Keys start at 1. A final LF ends the last line.
+CTG_API ctg_status ctg_model_lines(ctg_graph*,const char* key,ctg_bytes text,ctg_model_out*);
 CTG_API ctg_status ctg_set_model(ctg_graph*,ctg_model_out,const ctg_list_item*,size_t count);
 CTG_API ctg_status ctg_model_filter(ctg_graph*,const char* key,ctg_model_filter_ports*);
 // first resets to zero when the ordered model changes, even at equal size.

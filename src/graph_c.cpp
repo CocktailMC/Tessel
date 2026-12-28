@@ -39,11 +39,12 @@ const char* stringArg(const char* text) {
     require(text);
     return text;
 }
-std::string textArg(ctg_bytes bytes) {
+std::string_view textView(ctg_bytes bytes) {
     if ((!bytes.data && bytes.size) || bytes.size>INT32_MAX)
         throw Failure{CTG_ARGUMENT,"invalid text buffer"};
-    return bytes.size ? std::string(bytes.data,bytes.size) : std::string{};
+    return bytes.size ? std::string_view(bytes.data,bytes.size) : std::string_view{};
 }
+std::string textArg(ctg_bytes bytes) { return std::string(textView(bytes)); }
 ListModel modelArg(const ctg_list_item* items,size_t count) {
     if ((!items && count) || count>UINT32_MAX || count>SIZE_MAX/sizeof(ctg_list_item))
         throw Failure{CTG_ARGUMENT,"invalid list item array"};
@@ -213,6 +214,12 @@ ctg_status ctg_last_index(ctg_graph* g,const char* key,int64_t initial,ctg_index
 ctg_status ctg_model_source(ctg_graph* g,const char* key,const ctg_list_item* items,size_t count,ctg_model_out* out) {
     return result(g,out,[&](ctg_graph& c){
         return ctg_model_out{c.keep(c.graph.source(stringArg(key),modelArg(items,count)))};
+    });
+}
+ctg_status ctg_model_lines(ctg_graph* g,const char* key,ctg_bytes text,ctg_model_out* out) {
+    return result(g,out,[&](ctg_graph& c){
+        auto rows=ListModel::fromLines(textView(text));
+        return ctg_model_out{c.keep(c.graph.source(stringArg(key),std::move(rows)))};
     });
 }
 ctg_status ctg_set_model(ctg_graph* g,ctg_model_out h,const ctg_list_item* items,size_t count) {

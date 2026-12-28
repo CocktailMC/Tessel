@@ -1,4 +1,5 @@
 #include <tessel/flow.hpp>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -101,8 +102,26 @@ static void textDemo(Graph& g,const std::string& action,const char* path) {
     }
 }
 
-static void searchDemo(Graph& g,const std::string& action,const char* path) {
+static int32_t resultRank(std::string_view text) {
+    int32_t rank;
+    auto end=text.data()+text.size();
+    auto [p,error]=std::from_chars(text.data(),end,rank);
+    if (error!=std::errc{} || p!=end || rank<1) throw std::runtime_error("invalid result rank");
+    return rank;
+}
+
+static void searchDemo(Graph& g,const std::string& action,const char* argument,
+                       const char* source=nullptr,int32_t rank=1) {
     auto data=[&] {
+        if (source) {
+            std::ifstream file(source,std::ios::binary|std::ios::ate);
+            std::streamoff size=file.tellg();
+            if (size<0 || size>INT32_MAX) throw std::runtime_error("cannot read list or file too large");
+            std::string lines(size_t(size),'\0');
+            if (!file.seekg(0).read(lines.data(),size) || file.peek()!=EOF || file.bad())
+                throw std::runtime_error("cannot read list");
+            return g.modelLines("data",lines);
+        }
         std::vector<ListItem> rows;
         rows.reserve(100000);
         for (uint32_t key=1;key<=100000;++key)
@@ -127,10 +146,28 @@ static void searchDemo(Graph& g,const std::string& action,const char* path) {
     g.wire(position.count,matches);
     g.wire(items.activate,selected.in);
     g.wire(selected.value,chosen);
-    if (action=="--search") {
+    if (action=="--search" || action=="--search-pick") {
         g.update(480,640);
         g.route(CTG_TAB);
-        g.run("Tessel Flow Search",480,640,path);
+        if (action=="--search-pick") {
+            std::string_view queryText=argument;
+            if (!queryText.empty() && !g.editText(Edit::Insert,queryText))
+                throw std::runtime_error("query was not accepted");
+            g.update(480,640);
+            if (size_t(rank)>g.modelSize(filter.out)) return;
+            if (rank>1) {
+                g.scroll(60,320,rank-1);
+                g.update(480,640);
+            }
+            g.route(CTG_ARROW_DOWN);
+            g.route(CTG_ENTER);
+            g.update(480,640);
+            if (g.read(selected.value)!=g.modelItem(filter.out,size_t(rank-1)).key)
+                throw std::runtime_error("could not select requested result");
+        } else g.run("Tessel Flow Search",480,640,argument);
+        // Resolve against the original model even if the last query hid the selection.
+        auto key=g.read(selected.value);
+        if (source && key>0) std::cout<<key<<'\t'<<g.modelItem(data,size_t(key-1)).label<<'\n';
     } else if (action=="--search-record") {
         g.record(true);
         auto frame=[&]{g.update(480,430); std::cout<<g.inspect(true)<<'\n';};
@@ -177,11 +214,11 @@ static void searchDemo(Graph& g,const std::string& action,const char* path) {
         frame();
         g.set(data,{});
         frame();
-        std::ofstream file(path,std::ios::binary);
+        std::ofstream file(argument,std::ios::binary);
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else {
-        std::ifstream file(path,std::ios::binary);
+        std::ifstream file(argument,std::ios::binary);
         g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
         std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
                  <<g.inspect(true)<<'\n'<<g.svg();
@@ -252,8 +289,13 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
 int main(int argc,char** argv) try {
     Graph g;
     std::string arg=argc>1?argv[1]:"";
-    if (argc==3 && (arg=="--search" || arg=="--search-record" || arg=="--search-replay")) {
-        searchDemo(g,arg,argv[2]);
+    if ((argc==4 || argc==5) && arg=="--search-pick") {
+        searchDemo(g,arg,argv[3],argv[2],argc==5 ? resultRank(argv[4]) : 1);
+        return 0;
+    }
+    if (((argc==3 || argc==4) && arg=="--search") ||
+        (argc==3 && (arg=="--search-record" || arg=="--search-replay"))) {
+        searchDemo(g,arg,argv[2],argc==4 ? argv[3] : nullptr);
         return 0;
     }
     if (argc==3 && (arg=="--text" || arg=="--text-record" || arg=="--text-replay")) {
@@ -298,7 +340,7 @@ int main(int argc,char** argv) try {
         file.exceptions(std::ios::badbit|std::ios::failbit);
         file<<g.stop();
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
-    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> | --search-record file | --search-replay file\n"; return 2; }
+    else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt] | --search-pick lines.txt query [rank] | --search-record file | --search-replay file\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
