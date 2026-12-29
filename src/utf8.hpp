@@ -2,10 +2,14 @@
 #include <string_view>
 
 namespace tessel::detail {
-// The caller has already validated a non-empty UTF-8 string.
+inline bool singleLineScalar(char32_t cp) {
+    return cp>=32 && (cp<127 || cp>159) && cp!=0x2028 && cp!=0x2029 && cp!=0xfffe && cp!=0xffff;
+}
+// Last candidate in a non-empty string. An unvalidated suffix can contain
+// stray continuation bytes, so never look back more than four bytes.
 inline std::string_view lastScalarBytes(std::string_view bytes) {
     auto i=bytes.size()-1;
-    while (i && (static_cast<unsigned char>(bytes[i])&0xc0)==0x80) --i;
+    while (i && bytes.size()-i<4 && (static_cast<unsigned char>(bytes[i])&0xc0)==0x80) --i;
     return bytes.substr(i);
 }
 // Consume one scalar. Layout replaces malformed input, editors also check validity.

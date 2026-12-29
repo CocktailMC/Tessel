@@ -129,6 +129,29 @@ void editing() {
     CHECK(!ui.focusedField() && s.update().rows[0].editor->preedit.empty());
 }
 
+void singleLine() {
+    auto fixed=[](int,char32_t,char32_t) {return 10;};
+    CHECK(detail::fitLine("AB中🍵xyz",70,16,fixed)=="AB中🍵xyz");
+    CHECK(detail::fitLine("AB中🍵xyz",60,16,fixed)=="AB中…yz");
+    CHECK(detail::fitLine("🍵中文名🍵",30,16,fixed)=="🍵…🍵");
+    CHECK(detail::fitLine("abc",10,16,fixed)=="…");
+    CHECK(detail::fitLine("abc",9,16,fixed).empty());
+    CHECK(detail::fitLine("",9,16,fixed).empty());
+    CHECK(detail::fitLine("a\nb",100,16,fixed)=="a…b");
+    CHECK(detail::fitLine("a\xff",100,16,fixed)=="a…");
+    // Both pairs touching the ellipsis must fit, not just isolated advances.
+    auto kern=[](int,char32_t a,char32_t b) {
+        if (a==U'…' && b==U'z') return 13;
+        if (a==U'B' && b==U'…') return 14;
+        return 10;
+    };
+    CHECK(detail::fitLine("ABCxyz",43,16,kern)=="A…z");
+    int calls=0;
+    auto tiny=[&](int,char32_t,char32_t) {++calls; return 0;};
+    auto line=detail::fitLine("根"+std::string(1024*1024,'x')+"尾",64,16,tiny);
+    CHECK(calls<256 && line.starts_with("根") && line.ends_with("尾") && line.find("…")!=line.npos);
+}
+
 void measuredViewport() {
     RowSnapshot row{};
     row.bounds={0,0,44,42}; // 22px after padding and caret
@@ -204,6 +227,7 @@ void privateMetadata() {
 int main() try {
     composition();
     editing();
+    singleLine();
     measuredViewport();
     invalidAndLifecycle();
     privateMetadata();

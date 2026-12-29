@@ -204,6 +204,7 @@ public:
     bool editText(TextEdit);
     // Resolve the selection including earlier input in this batch. Only the
     // resulting edits enter the graph and recording, never the clipboard I/O.
+    // A focused list row supports Copy of its full, nonempty label only.
     bool clipboard(ClipboardAction, TextClipboard&);
     const RowSnapshot* focusedField() const;
     // One layout box, stable index-based identities, only visible labels are materialized.

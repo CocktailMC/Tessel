@@ -169,6 +169,36 @@ void lineNumbers() {
         reject([&]{ ListModel::fromLines(bad); });
 }
 
+void longLabels() {
+    Graph g;
+    Column ui(g,{0,0});
+    auto label="目录/A&<茶>/"+std::string(64*1024,'x')+"/末尾🍵.md";
+    auto rows=g.source("rows",ListModel({{42,label}}));
+    auto panel=ui.mount("results",SearchPanel{});
+    auto& p=panel.ports;
+    g.wire(rows,p.source);
+    g.wire(rows,p.list.items);
+    g.wire(g.source<Index>("key",42),p.selected);
+    g.wire(g.source<Index>("start",0),p.list.first);
+    ui.update(480,200);
+    ui.route({Tab});
+    auto view=ui.update(480,200);
+    CHECK(view.rows[2].focused && view.rows[2].name==label && view.rows[2].text==label);
+    CHECK(g.read(p.selection)=="已选第 1 行    "+label);
+    CHECK(view.rows[1].name==g.read(p.selection));
+    auto picture=svg(view);
+    CHECK(picture.size()<4096 && picture.find("Ctrl+C 复制")!=std::string::npos);
+    CHECK(picture.find("目录/A&amp;&lt;茶&gt;")!=std::string::npos);
+    CHECK(picture.find("…")!=std::string::npos && picture.find("lengthAdjust=")!=std::string::npos);
+    CHECK(picture.find("末尾🍵.md")!=picture.rfind("末尾🍵.md"));
+    g.set(rows,ListModel({{42,"更新"}}));
+    auto next=svg(ui.update(480,200));
+    CHECK(next.find("更新")!=std::string::npos && next.find("…")==std::string::npos);
+    CHECK(svg(view)==picture);
+    ui.update(10,200);
+    CHECK(svg(ui.snapshot()).find("Ctrl+C")==std::string::npos);
+}
+
 void searchPanel() {
     Graph g;
     Column ui(g);
@@ -204,6 +234,7 @@ void searchPanel() {
 }
 
 int main() try {
+    longLabels();
     searchPanel();
     lineNumbers();
     identity();

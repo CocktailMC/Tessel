@@ -120,7 +120,11 @@ struct Search {
             auto b=r.bounds;
             if (r.focused) p.rounded({b.x-2,b.y-2,b.w+4,b.h+4},0x16776b,8);
             p.rounded(b,r.pressed ? 0xc0dfda : r.hovered ? 0xdef1ee : 0xffffff,6);
-            if (b.w>24 && b.h>8) p.text({b.x+12,b.y+7,b.w-24,b.h-7},r.text,r.pixels,0x142e31,false);
+            if (r.focused && b.w>=320 && b.h>=28 && !r.text.empty()) {
+                b.w-=96;
+                p.text({b.x+b.w,b.y+9,88,b.h-9},"Ctrl+C 复制",13,0x446e68,true);
+            }
+            if (b.w>24 && b.h>8) p.singleLine({b.x+12,b.y+7,b.w-24,b.h-7},r.text,r.pixels,0x142e31);
         });
     }
     const Snapshot& frame() { return ui.update(width,height); }

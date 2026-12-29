@@ -9,8 +9,7 @@ int validateText(std::string_view bytes) {
     int count=0;
     while (!bytes.empty()) {
         auto cp=nextScalar(bytes,&valid);
-        if (!valid || cp<32 || (cp>=127 && cp<=159) || cp==0x2028 || cp==0x2029 ||
-            cp==0xfffe || cp==0xffff)
+        if (!valid || !singleLineScalar(cp))
             throw std::invalid_argument("expected single-line UTF-8");
         if (count==std::numeric_limits<int>::max()) throw std::length_error("text too long");
         ++count;

@@ -665,8 +665,32 @@ bool Column::editText(TextEdit e) {
 }
 bool Column::clipboard(ClipboardAction action,TextClipboard& clipboard) {
     using enum ClipboardAction;
-    if (!focusedField() || !state->composition.preedit.empty() || graph().replaying) return false;
-    const auto& field=*state->target(*state->focus).field;
+    synchronize();
+    const auto& s=*state;
+    if (!s.focus || s.entry || !s.composition.preedit.empty() || graph().replaying) return false;
+    const auto& row=s.view.rows[*s.focus];
+    if (!row.canFocus()) return false;
+    const auto& owner=s.target(*s.focus);
+    if (owner.list) {
+        // Copy only a visible destination. During a page change the old
+        // focus can remain on screen until its replacement is published.
+        if (action!=Copy || (s.navigation && s.navigation->id!=row.id)) return false;
+        const auto& viewport=s.viewports.at(owner.id);
+        const auto* text=&row.text;
+        if (viewport.items) {
+            // Read the original label, not the placeholder or an elided
+            // drawing. The published slice may predate a graph tick.
+            const auto& item=viewport.items->at(std::size_t(row.position->index));
+            if (owner.id+item.key!=row.id) return false;
+            text=&item.label;
+        }
+        if (text->empty()) return false;
+        try { detail::validateText(*text); }
+        catch (const std::invalid_argument&) { return false; }
+        return clipboard.writeText(*text);
+    }
+    if (!owner.field) return false;
+    const auto& field=*owner.field;
     auto preview=graph().previewFold(field.input.erase(),field.state.erase());
     if (!preview.has_value()) return false;
     const auto& editor=std::any_cast<const detail::Editor&>(preview);

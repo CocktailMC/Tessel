@@ -26,6 +26,9 @@ void paint(Frame f, const Snapshot& view) {
         void text(ct_rect r,const std::string& label,int pixels,std::uint32_t color,bool center) override {
             frame.text(r,label,pixels,color,center ? Align::center : Align::left);
         }
+        void singleLine(ct_rect r,const std::string& label,int pixels,std::uint32_t color,bool center) override {
+            text(r,detail::fitLine(label,r.w,pixels,metrics(frame.raw)),pixels,color,center);
+        }
     } target(f);
     detail::paintMeasured(target,view,metrics(f.raw));
 }

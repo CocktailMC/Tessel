@@ -65,20 +65,24 @@ struct SearchPanel {
                 b.w-=166;
                 p.text({b.x+b.w,b.y+3,166,b.h-3},"↑ ↓ 浏览   Enter 选中",14,0x446e68,true);
             }
-            p.text(b,r.text,r.pixels,r.color,false);
+            p.singleLine(b,r.text,r.pixels,r.color);
         });
         ui.setPaint("chosen",[](Painter& p,const RowSnapshot& r){
             auto b=r.bounds;
             p.rounded(b,0xdceee9,7);
             if (b.w>24 && b.h>7)
-                p.text({b.x+12,b.y+7,b.w-24,b.h-7},r.text,r.pixels,0x10544e,false);
+                p.singleLine({b.x+12,b.y+7,b.w-24,b.h-7},r.text,r.pixels,0x10544e);
         });
         ui.setPaint("rows",[](Painter& p,const RowSnapshot& r){
             auto b=r.bounds;
             if (r.focused) p.rounded({b.x-2,b.y-2,b.w+4,b.h+4},0x13766b,8);
             p.rounded(b,r.pressed ? 0xbde2d8 : r.hovered ? 0xe3f2ef : 0xffffff,6);
+            if (r.focused && b.w>=320 && b.h>=26 && r.text!="（空行）") {
+                b.w-=96;
+                p.text({b.x+b.w,b.y+7,88,b.h-7},"Ctrl+C 复制",13,0x446e68,true);
+            }
             if (b.w>24 && b.h>5)
-                p.text({b.x+12,b.y+5,b.w-24,b.h-5},r.text,r.pixels,r.color,false);
+                p.singleLine({b.x+12,b.y+5,b.w-24,b.h-5},r.text,r.pixels,r.color);
         });
         return {{g.expose(results.in),g.expose(list.first),g.expose(list.scroll),g.expose(list.activate)},
                 g.expose(source.in),g.expose(lookup.right),g.expose(summary.out),g.expose(selection.out)};

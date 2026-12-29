@@ -21,7 +21,7 @@
 
 在 [百万行列表](examples/virtual_list.cpp) 中，事件槽传递滚动与激活操作，值槽控制首个可见索引。完成 GUI 构建后运行 `./build/virtual_list "$FONT"`。无窗口构建可运行 `./build-graph/scale_test`，检查局部重连、可见行生成、命令复用和模块资源回收。
 
-运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。应用支持中文输入法组合、实时筛选、选中原始行号和跨后端回放。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
+运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。输入关键词后按 ↓ 进入结果，Ctrl+C 复制焦点行全文，回车选中原始行号。长路径会保留首尾。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
 
 使用动态库时，[C++20、C23 和 Rust 2024 搜索示例](docs/flow-v1.md#跨语言搜索与模型替换)通过 Flow v1 连接输入框、可替换的数据源、筛选和[搜索面板](docs/flow-v1.md#搜索面板的槽接口)。运行 `./build/flow_cpp --search "$FONT"` 或 `./build/flow_c23 --search "$FONT"`，输入 `42` 后可用方向键、翻页键和回车选择结果。面板显示匹配数量、原表行号与选中的文本。再次筛选隐藏该行时，面板会保留选择并提示它已不在结果中。
 

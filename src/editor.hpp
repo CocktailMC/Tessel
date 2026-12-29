@@ -13,6 +13,7 @@ std::size_t byteAt(std::string_view, int scalarOffset);
 Editor reduceEdit(Editor, const TextEdit&);
 
 using Advance = std::function<int(int pixels, char32_t previous, char32_t current)>;
+std::string fitLine(std::string_view, float width, int pixels, const Advance&);
 struct FieldLayout {
     ct_rect line;
     std::string visible;

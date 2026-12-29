@@ -133,6 +133,71 @@ void rewiredSelection() {
     CHECK(!a.ui.clipboard(Paste,clip) && !clip.reads);
 }
 
+void resultRows() {
+    using enum InputKind;
+    using Index=std::int64_t;
+    Graph g;
+    Column ui(g,{0,0});
+    Memory clip;
+    auto query=ui.textField("query","查询","",{20});
+    auto list=ui.keyedList("items",{20},2,"（空行）");
+    std::string label="根/"+std::string(65536,'x')+"/末尾🍵.md";
+    auto model=g.source("data",ListModel({{1,""},{0,"（空行）"},{9,"重复"},{UINT32_MAX,label}}));
+    auto offset=g.fold<Index>("position",Index{0},std::plus<Index>{});
+    auto selected=g.fold<Index>("selection",Index{-1},[](Index,Index key){return key;});
+    g.wire(model,list.items);
+    g.wire(list.scroll,offset.in);
+    g.wire(offset.value,list.first);
+    g.wire(list.activate,selected.in);
+    auto update=[&]() -> const Snapshot& {return ui.update(360,60);};
+    update();
+    ui.route({Tab});
+    CHECK(ui.editText({Insert,"搜索"}) && ui.editText({SelectAll}));
+    ui.route({ArrowDown});
+    CHECK(!ui.clipboard(Copy,clip)); // The new result focus has not resolved yet.
+    CHECK(update().rows[1].focused);
+    CHECK(!ui.clipboard(Copy,clip) && !clip.writes); // Empty source, visible placeholder.
+    ui.route({ArrowDown});
+    CHECK(ui.clipboard(Copy,clip) && clip.value=="（空行）"); // A literal label.
+    ui.route({ListEnd});
+    CHECK(!ui.clipboard(Copy,clip) && clip.writes==1);
+    auto page=update();
+    CHECK(page.rows.back().focused && page.rows.back().name==label);
+    CHECK(ui.clipboard(Copy,clip) && clip.value==label);
+    CHECK(!ui.clipboard(Cut,clip) && !ui.clipboard(Paste,clip) && !clip.reads);
+    CHECK(!g.pending() && g.read(selected.value)==-1 && g.read(query.value)=="搜索");
+    auto image=svg(page);
+    CHECK(image.size()<4096 && image.find("…")!=std::string::npos && image.find("末尾🍵.md")!=std::string::npos);
+    g.set(model,ListModel({{1,""},{0,"（空行）"},{UINT32_MAX,"改名"},{9,"重复"}}));
+    g.tick();
+    CHECK(ui.clipboard(Copy,clip) && clip.value==label); // Still showing the published page.
+    CHECK(update().rows[1].focused && ui.clipboard(Copy,clip) && clip.value=="改名");
+    CHECK(svg(page)==image);
+    clip.writable=false;
+    CHECK(!ui.clipboard(Copy,clip) && !g.pending());
+    clip.writable=true;
+    g.set(model,ListModel({{1,""},{0,"（空行）"},{9,"重复"}}));
+    update();
+    CHECK(!ui.clipboard(Copy,clip) && clip.value=="改名");
+}
+
+void virtualRows() {
+    Graph g;
+    Column ui(g,{0,0});
+    Memory clip;
+    int generated=0;
+    auto list=ui.virtualList("rows",1'000'000,[&](auto i) {
+        ++generated;
+        return "编号"+std::to_string(i);
+    },{20},2);
+    g.wire(g.source<std::int64_t>("first",456),list.first);
+    ui.update(240,40);
+    ui.route({InputKind::Tab});
+    CHECK(ui.clipboard(Copy,clip) && clip.value=="编号456" && generated==2);
+    ui.route({InputKind::Blur});
+    CHECK(!ui.clipboard(Copy,clip) && !g.pending());
+}
+
 void longText() {
     App a;
     Memory clip;
@@ -159,6 +224,8 @@ int main() try {
     batchAndReplay();
     failureAndFocus();
     rewiredSelection();
+    resultRows();
+    virtualRows();
     longText();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

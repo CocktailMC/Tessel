@@ -207,8 +207,13 @@ def verify_search(exes):
             text = [e.text for e in ET.fromstring(svg).findall(".//{http://www.w3.org/2000/svg}text")]
             assert summary["text"] in text and choice["text"] in text
             assert ("↑ ↓ 浏览   Enter 选中" in text) == bool(count)
-            if keys:
-                assert text[-len(keys):] == [r["text"] for r in items]
+            labels = []
+            for row in items:
+                if row["focus"]:
+                    labels.append("Ctrl+C 复制")
+                labels.append(row["text"])
+            if labels:
+                assert text[-len(labels):] == labels
 
 
 def verify_files(exes):

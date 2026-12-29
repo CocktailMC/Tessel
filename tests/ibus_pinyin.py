@@ -11,6 +11,9 @@ import tempfile
 import time
 
 
+LONG_ROW = "中国地图/" + "资料目录/" * 80 + "说明🍵.md"
+
+
 def wait_for(query, process, what):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
@@ -84,6 +87,11 @@ class Keyboard:
         time.sleep(0.35)
 
     def search(self, process):
+        import gi
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gdk, Gtk
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         window = wait_for(self.window, process, "Flow search window")
         time.sleep(0.5)  # SDL maps the window after Vulkan setup.
         self.x.XSetInputFocus(self.display, window, 1, c.c_ulong(0))
@@ -113,8 +121,16 @@ class Keyboard:
         self.key(ord("x"), ctrl)
         self.key(ord("v"), ctrl)
         self.key(0xff54)  # Down
+        self.key(0xff54)  # Focus the long result without activating it.
+        # Read the private X selection from a different process. Even a
+        # successful Cut or Paste here would indicate incorrect input routing.
+        self.key(ord("x"), ctrl)
+        self.key(ord("v"), ctrl)
+        assert clipboard.wait_for_text() == "国"
+        self.key(ord("c"), ctrl)
+        wait_for(lambda: clipboard.wait_for_text() == LONG_ROW, process, "complete result label")
         self.key(0xff0d)  # Return
-        time.sleep(0.2)
+        time.sleep(0.35)
 
 
 def verify(tape):
@@ -128,6 +144,7 @@ def verify(tape):
         ("中国", False, True), ("中国", True, True), ("中国", False, False),
         ("中国", False, True), ("", False, True), ("中国", False, True),
         ("中", False, True), ("中国", False, True),
+        ("中国", False, False),
     ]
     last = None
     for line in lines:
@@ -141,6 +158,7 @@ def verify(tape):
         if query:
             assert matches["text"] == "匹配 2 行，共 100000 行", matches
             assert [row["key"] for row in rows[3:]] == ["items/rows/99942", "items/rows/100000"]
+            assert rows[4]["text"] == LONG_ROW
         else:
             assert matches["text"] == "共 100000 行", matches
             assert 0 < len(rows[3:]) < 20 and rows[3]["key"] == "items/rows/1"
@@ -148,13 +166,13 @@ def verify(tape):
             expected.pop(0)
         last = rows
     assert not expected, f"Missing IME states starting at {expected[0]}"
-    assert last[2]["text"] == "已选第 99942 行    中国" and last[3]["focus"], last
+    assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[4]["focus"], last
 
 
 def exercise(args, root, daemon):
     source = root / "rows.txt"
     rows = ["地球"] * 100_000
-    rows[99_941], rows[-1] = "中国", "中国地图"
+    rows[99_941], rows[-1] = "中国", LONG_ROW
     source.write_text("\n".join(rows), encoding="utf-8")
     keyboard = Keyboard()
     try:
@@ -173,11 +191,11 @@ def exercise(args, root, daemon):
                         app.kill()
                         raise
             verify(tape)
-            assert app.returncode == 0 and output == "99942\t中国\n".encode(), (app.returncode, output)
+            assert app.returncode == 0 and output == f"100000\t{LONG_ROW}\n".encode(), (app.returncode, output)
             for reader in args.replay or args.programs:
                 result = subprocess.check_output([reader, "--search-replay", tape, source], timeout=8)
                 assert result == output, (reader, result)
-            print(f"{writer} passed IBus composition, clipboard and row 99942 replay", flush=True)
+            print(f"{writer} passed IBus composition, full row copy and row 100000 replay", flush=True)
     finally:
         keyboard.x.XCloseDisplay(keyboard.display)
 

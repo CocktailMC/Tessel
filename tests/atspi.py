@@ -144,14 +144,14 @@ def verify_flow_file(window, rows):
     wait_for(lambda: window.get_child_count() == 5)
     results = {r.get_accessible_id(): r for r in children(window)}
     item = results["items/rows/99999"]
-    assert item.get_name() == results["items/rows/2"].get_name() == "蓝色铅笔"
+    assert item.get_name() == results["items/rows/2"].get_name() == file_label
     assert item.get_attributes()["posinset"] == "2"
     assert item.get_attributes()["setsize"] == "2"
     assert item.grab_focus() and item.do_action(0)
-    wait_for(lambda: rows["items/chosen"].get_name() == "已选第 99999 行    蓝色铅笔")
+    wait_for(lambda: rows["items/chosen"].get_name() == "已选第 99999 行    " + file_label)
     assert query.set_text_contents("首行")
     wait_for(lambda: rows["items/matches"].get_name() == "匹配 1 行，共 100000 行")
-    assert rows["items/chosen"].get_name() == "已选第 99999 行（不在结果中）    蓝色铅笔"
+    assert rows["items/chosen"].get_name() == "已选第 99999 行（不在结果中）    " + file_label
 
 
 def verify_search(rows):
@@ -241,7 +241,8 @@ is_search = Path(sys.argv[1]).name == "search_list"
 if is_file:
     tmp = tempfile.TemporaryDirectory()
     source = Path(tmp.name) / "items.txt"
-    source.write_bytes(("\ufeff首行\r\n蓝色铅笔\r\n" + "其他\n"*99996 + "蓝色铅笔\n尾行").encode())
+    file_label = "蓝色铅笔/" + "资料目录/" * 80 + "说明🍵.md"
+    source.write_bytes(("\ufeff首行\r\n" + file_label + "\r\n" + "其他\n"*99996 + file_label + "\n尾行").encode())
     tape = Path(tmp.name) / "selection.tape"
     process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source, "--record", tape],
                                stdout=subprocess.PIPE)
@@ -253,7 +254,7 @@ try:
     assert app.get_name() == f"Tessel {title}"
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
-    print("AT-SPI:", {key: r.get_name() for key, r in rows.items()}, flush=True)
+    print("AT-SPI:", {key: r.get_name()[:60] for key, r in rows.items()}, flush=True)
     if is_file:
         verify_flow_file(window, rows)
     elif is_flow_search:
@@ -272,7 +273,7 @@ finally:
     output, _ = process.communicate(timeout=5)
 if is_file:
     with tmp:
-        assert process.returncode == 0 and output == "99999\t蓝色铅笔\n".encode(), (process.returncode, output)
+        assert process.returncode == 0 and output == f"99999\t{file_label}\n".encode(), (process.returncode, output)
         replay = subprocess.check_output([sys.argv[1], "--search-replay", tape, source], timeout=10)
         assert replay == output, replay
     print("AT-SPI file search, duplicate labels, retained selection and replay passed")
