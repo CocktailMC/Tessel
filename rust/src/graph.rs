@@ -390,6 +390,8 @@ unsafe extern "C" {
     fn ctg_svg(g: Raw, out: *mut Bytes) -> i32;
     fn ctg_record(g: Raw, payloads: u32) -> i32;
     fn ctg_stop(g: Raw, out: *mut Bytes) -> i32;
+    fn ctg_load_recording(g: Raw, path: *const c_char, out: *mut Bytes) -> i32;
+    fn ctg_save_new_recording(path: *const c_char, tape: InputBytes<'_>) -> i32;
     fn ctg_replay(g: Raw, tape: *const c_char, n: usize) -> i32;
     fn ctg_run(g: Raw, title: *const c_char, w: i32, h: i32, font: *const c_char) -> i32;
 }
@@ -738,6 +740,15 @@ impl Graph {
         let b: Result<Bytes> = get!(ctg_stop, self.ptr());
         Ok(b?.copy())
     }
+    /// Load at most 64 MiB. Replay checks the recording against the graph.
+    pub fn load_recording(&mut self, path: &str) -> Result<Vec<u8>> {
+        let b: Result<Bytes> = get!(ctg_load_recording, self.ptr(), string(path)?.as_ptr());
+        Ok(b?.copy())
+    }
+    /// Save completed bytes without replacing an existing file.
+    pub fn save_new_recording(path: &str, tape: &[u8]) -> Result<()> {
+        check(unsafe { ctg_save_new_recording(string(path)?.as_ptr(), tape.into()) })
+    }
     pub fn replay(&mut self, tape: &[u8]) -> Result<()> {
         check(unsafe { ctg_replay(self.ptr(), tape.as_ptr().cast(), tape.len()) })
     }
@@ -889,6 +900,16 @@ fn committed_text_and_transient_composition() -> Result<()> {
     assert_eq!(g.read_text(last.value)?, "蓝🍵");
     assert!(!g.needs_update()?);
     assert_eq!(initial, "红");
+    Ok(())
+}
+
+#[test]
+fn recording_paths_and_bounds() -> Result<()> {
+    let mut g = Graph::new()?;
+    assert_eq!(g.load_recording("a\0b").unwrap_err().code, 1);
+    assert_eq!(g.load_recording(".").unwrap_err().code, 6);
+    assert_eq!(Graph::save_new_recording("a\0b", b"x").unwrap_err().code, 1);
+    assert_eq!(Graph::save_new_recording(".", b"").unwrap_err().code, 4);
     Ok(())
 }
 

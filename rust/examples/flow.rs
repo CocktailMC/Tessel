@@ -79,9 +79,10 @@ fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::erro
         g.route(Input::Blur, 0., 0., false, false)?;
         assert!(!g.edit_text(Insert("ignored"))?);
         frame(&mut g)?;
-        std::fs::write(path, g.stop()?)?;
+        Graph::save_new_recording(path, &g.stop()?)?;
     } else {
-        g.replay(&std::fs::read(path)?)?;
+        let tape = g.load_recording(path)?;
+        g.replay(&tape)?;
         println!("{}", g.read_text(field.value)?);
         println!("{}", g.read_text(last.value)?);
         println!(
@@ -125,10 +126,7 @@ fn search_demo(
         g.model_source("data", &rows)?
     };
     let tape = if let Search::Replay(path) = action {
-        if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
-            return Err("recording too large".into());
-        }
-        Some(std::fs::read(path)?)
+        Some(g.load_recording(path)?)
     } else {
         None
     };
@@ -204,9 +202,7 @@ fn search_demo(
             g.run("Tessel Flow Search", 480, 640, font)?;
         }
         if let Some(path) = recording {
-            use std::io::Write;
-            let tape = g.stop()?;
-            std::fs::File::create_new(path)?.write_all(&tape)?;
+            Graph::save_new_recording(path, &g.stop()?)?;
         }
     }
     let key = g.read(selected.value)?;
@@ -291,7 +287,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [font] => g.run("Tessel Panels", 420, 440, font)?,
         [op, font] if op == "--list" => g.run("Tessel List", 420, 540, font)?,
         [op, file] if op == "--replay" || op == "--list-replay" => {
-            g.replay(&std::fs::read(file)?)?;
+            let tape = g.load_recording(file)?;
+            g.replay(&tape)?;
             println!("{} {}", g.read(left)?, g.read(right)?);
             println!("{}", g.inspect(true)?);
             print!("{}", g.svg()?);

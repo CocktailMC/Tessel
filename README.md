@@ -23,6 +23,8 @@
 
 运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。输入关键词后按 ↓ 进入结果，Ctrl+C 复制焦点行全文，回车选中原始行号。长路径会保留首尾。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
 
+没有桌面时，可用 `./build-graph/search_list --verify --record check.tape` 保存内置测试操作，再用 `./build-graph/search_list --replay check.tape > check.svg` 查看最终画面。所有录制命令都使用新文件名，已有录制不会被覆盖。
+
 使用动态库时，[C++20、C23 和 Rust 2024 搜索示例](docs/flow-v1.md#跨语言搜索与模型替换)通过 Flow v1 连接输入框、可替换的数据源、筛选和[搜索面板](docs/flow-v1.md#搜索面板的槽接口)。运行 `./build/flow_cpp --search "$FONT"` 或 `./build/flow_c23 --search "$FONT"`，输入 `42` 后可用方向键、翻页键和回车选择结果。面板显示匹配数量、原表行号与选中的文本。再次筛选隐藏该行时，面板会保留选择并提示它已不在结果中。
 
 也可[从文件选取一行](docs/flow-v1.md#从文件选取一行)，关闭窗口后输出原始行号与文本。无窗口构建可直接运行 `./build-graph/flow_cpp --search-pick CMakeLists.txt tessel_graph 2`，选取第二条匹配行。

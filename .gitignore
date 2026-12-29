@@ -34,3 +34,4 @@ Thumbs.db
 
 # Runtime recordings
 *.tape
+.tessel-*.tmp

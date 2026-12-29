@@ -304,6 +304,16 @@ int main(void) {
     CHECK(ctg_create(CTG_ABI_V1,&g)==0);
     CHECK(ctg_create(CTG_ABI_V1,&other)==0);
     CHECK(ctg_tick(NULL)==CTG_ARGUMENT);
+    ctg_bytes tape={0};
+    CHECK(ctg_load_recording(NULL,".",&tape)==CTG_ARGUMENT);
+    CHECK(ctg_load_recording(g,NULL,&tape)==CTG_ARGUMENT);
+    CHECK(ctg_load_recording(g,".",NULL)==CTG_ARGUMENT);
+    CHECK(ctg_load_recording(g,".",&tape)==CTG_RUNTIME);
+    CHECK(ctg_load_recording(g,"\xff",&tape)==CTG_INVALID && !tape.data);
+    CHECK(ctg_save_new_recording(NULL,(ctg_bytes){"ok",2})==CTG_ARGUMENT);
+    CHECK(ctg_save_new_recording(".",(ctg_bytes){NULL,1})==CTG_ARGUMENT);
+    CHECK(ctg_save_new_recording(".",(ctg_bytes){0})==CTG_INVALID);
+    CHECK(ctg_save_new_recording(".",(ctg_bytes){"",SIZE_MAX})==CTG_INVALID);
     ctg_value_out x,y;
     CHECK(ctg_source(g,"x",1,NULL)==CTG_ARGUMENT);
     CHECK(ctg_source(g,"x",1,&x)==0);

@@ -146,6 +146,10 @@ public:
     std::string svg() const { return copy(get<ctg_bytes>(ctg_svg)); }
     void record(bool payloads=false) { check(ctg_record(g.get(),payloads)); }
     std::string stop() { return copy(get<ctg_bytes>(ctg_stop)); }
+    std::string loadRecording(const char* path) { return copy(get<ctg_bytes>(ctg_load_recording,path)); }
+    static void saveNewRecording(const char* path,std::string_view tape) {
+        check(ctg_save_new_recording(path,{tape.data(),tape.size()}));
+    }
     void replay(const std::string& tape) { check(ctg_replay(g.get(),tape.data(),tape.size())); }
     void run(const char* title,int w,int h,const char* font) { check(ctg_run(g.get(),title,w,h,font)); }
 };

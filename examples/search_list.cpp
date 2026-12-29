@@ -1,13 +1,12 @@
 #include <tessel/paint.hpp>
+#include <tessel/recording.hpp>
 #ifdef TESSEL_SEARCH_GUI
 #include <tessel/native.hpp>
 #endif
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string_view>
 #include <variant>
 
@@ -124,7 +123,7 @@ struct Search {
     }
 };
 
-void verify() {
+void verify(const char* output) {
     auto all=load(nullptr);
     Search app(all);
     auto& ui=app.ui;
@@ -162,33 +161,35 @@ void verify() {
         throw std::runtime_error("isolated result failed");
     app.frame();
     Search replay(all);
-    replay.ui.replay(app.g.stopRecording());
+    auto tape=app.g.stopRecording();
+    replay.ui.replay(tape);
     if (replay.ui.inspect(true)!=ui.inspect(true) || svg(replay.ui.snapshot())!=svg(ui.snapshot()))
         throw std::runtime_error("search replay drift");
+    if (output) saveNewRecording(output,tape);
     std::cout<<"100000 rows, Chinese composition, filtering, scrolling, selection and replay passed\n";
 }
 }
 
 int main(int argc,char** argv) try {
-    if (argc==2 && std::string_view(argv[1])=="--verify") {
-        verify();
+    bool check=argc>=2 && std::string_view(argv[1])=="--verify";
+    if (check && (argc==2 || (argc==4 && std::string_view(argv[2])=="--record"))) {
+        verify(argc==4 ? argv[3] : nullptr);
         return 0;
     }
     bool replay=argc>=2 && std::string_view(argv[1])=="--replay";
     bool record=argc>=2 && std::string_view(argv[1])=="--record";
     int required=replay ? 3 : record ? 4 : 2;
-    if (argc<required || argc>required+1) {
-        std::cerr<<"search_list <font> [lines.txt] | --record <tape> <font> [lines.txt] | --replay <tape> [lines.txt] | --verify\n";
+    if (check || argc<required || argc>required+1) {
+        std::cerr<<"search_list <font> [lines.txt] | --record <tape> <font> [lines.txt] | --replay <tape> [lines.txt] | --verify [--record <tape>]\n";
         return 2;
     }
-    if (record && argc>required && std::filesystem::exists(argv[2]) &&
-        std::filesystem::equivalent(argv[2],argv[required]))
-        throw std::runtime_error("recording and source list must have distinct paths");
+    // Give feedback before opening a window. Publication still checks for races.
+    if (record && std::filesystem::exists(std::filesystem::symlink_status(argv[2])))
+        throw std::runtime_error("cannot save recording, use a new path");
+    auto tape=replay ? tessel::loadRecording(argv[2]) : std::string{};
     Search app(load(argc>required ? argv[required] : nullptr));
     if (replay) {
-        std::ifstream file(argv[2],std::ios::binary);
-        if (!file) throw std::runtime_error("cannot open recording");
-        app.ui.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        app.ui.replay(tape);
         std::cout<<svg(app.ui.snapshot());
         return 0;
     }
@@ -196,12 +197,7 @@ int main(int argc,char** argv) try {
     if (record) app.ui.record(true);
     app.start();
     run("Tessel Search",width,height,argv[required-1],app.ui);
-    if (record) {
-        std::ofstream file(argv[2],std::ios::binary);
-        file.exceptions(std::ios::failbit|std::ios::badbit);
-        file<<app.g.stopRecording();
-        file.close();
-    }
+    if (record) tessel::saveNewRecording(argv[2],app.g.stopRecording());
 #else
     throw std::runtime_error("native window requires TESSEL_BUILD_GUI=ON");
 #endif

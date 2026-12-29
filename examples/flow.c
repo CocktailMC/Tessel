@@ -3,11 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#endif
 
 #define TRY(expr) do { if ((expr)!=CTG_OK) { fprintf(stderr,"%s\n",ctg_error()); goto end; } } while(0)
 static ctg_status text_frame(ctg_graph* g) {
@@ -64,47 +59,10 @@ static int record_text(ctg_graph* g,const char* path) {
     TRY(text_frame(g));
 #undef EDIT
     TRY(ctg_stop(g,&tape));
-    FILE* file=fopen(path,"wb");
-    if (!file) goto end;
-    size_t written=fwrite(tape.data,1,tape.size,file);
-    return fclose(file)!=0 || written!=tape.size;
+    TRY(ctg_save_new_recording(path,tape));
+    return 0;
 end:
     return 1;
-}
-
-static char* read_file(const char* path,long limit,size_t* length) {
-    FILE* file=fopen(path,"rb");
-    char* data=NULL;
-    if (!file || fseek(file,0,SEEK_END)) goto end;
-    long size=ftell(file);
-    if (size<0 || size>limit || fseek(file,0,SEEK_SET)) goto end;
-    data=malloc((size_t)size+1);
-    if (!data || fread(data,1,(size_t)size,file)!=(size_t)size) goto end;
-    if (fgetc(file)!=EOF || ferror(file)) goto end;
-    fclose(file);
-    *length=(size_t)size;
-    data[size]='\0';
-    return data;
-end:
-    free(data);
-    if (file) fclose(file);
-    fprintf(stderr,"cannot load file: %s\n",path);
-    return NULL;
-}
-
-static int save_recording(const char* path,ctg_bytes tape) {
-#ifdef _WIN32
-    // The legacy Windows CRT may ignore fopen's exclusive 'x' flag.
-    int fd=_open(path,_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,_S_IREAD|_S_IWRITE);
-    if (fd<0) return 0;
-    int n=_write(fd,tape.data,(unsigned)tape.size);
-    return _close(fd)==0 && n>=0 && (size_t)n==tape.size;
-#else
-    FILE* file=fopen(path,"wbx");
-    if (!file) return 0;
-    size_t n=fwrite(tape.data,1,tape.size,file);
-    return fclose(file)==0 && n==tape.size;
-#endif
 }
 
 static int32_t result_rank(const char* text) {
@@ -112,6 +70,15 @@ static int32_t result_rank(const char* text) {
     errno=0;
     unsigned long rank=strtoul(text,NULL,10);
     return !errno && rank<=INT32_MAX ? (int32_t)rank : 0;
+}
+
+// Only the initial graph selects the old numeric layout. ctg_bytes is sized,
+// so don't search past the first line or assume a terminating NUL.
+static int legacy_search(ctg_bytes tape) {
+    static const char marker[]="{\"key\":\"matches\",\"op\":\"map\"";
+    for (size_t i=0;i+sizeof(marker)-1<=tape.size && tape.data[i]!='\n';++i)
+        if (!memcmp(tape.data+i,marker,sizeof(marker)-1)) return 1;
+    return 0;
 }
 
 static ctg_status search_data(ctg_graph* g,ctg_model_out* out) {
@@ -139,8 +106,7 @@ int main(int argc,char** argv) {
     ctg_bytes bytes;
     int64_t x,y;
     const char* recording=NULL;
-    char* tape=NULL;
-    size_t tape_size=0;
+    ctg_bytes tape={0};
     int rc=1;
     TRY(ctg_create(CTG_ABI_V1,&g));
     if (((argc==6 && !strcmp(argv[1],"--search")) ||
@@ -160,8 +126,7 @@ int main(int argc,char** argv) {
     int text=argc==3 && (!strcmp(argv[1],"--text") || !strcmp(argv[1],"--text-record") || !strcmp(argv[1],"--text-replay"));
     if (search_replay || (argc==3 && (!strcmp(argv[1],"--replay") || !strcmp(argv[1],"--list-replay")
                                   || !strcmp(argv[1],"--text-replay")))) {
-        tape=read_file(argv[2],64*1024*1024,&tape_size);
-        if (!tape) goto end;
+        TRY(ctg_load_recording(g,argv[2],&tape));
     }
     ctg_text_field_ports field;
     ctg_text_length_ports length;
@@ -176,9 +141,7 @@ int main(int argc,char** argv) {
         if (source) TRY(ctg_model_file(g,"file",source,&model));
         else TRY(search_data(g,&model));
         TRY(ctg_text_field(g,"query","输入关键词筛选",(ctg_bytes){0},&field));
-        // Select the previous numeric layout only from its header, never from a view.
-        const char* marker=tape ? strstr(tape,"{\"key\":\"matches\",\"op\":\"map\"") : NULL;
-        int legacy=marker && (size_t)(marker-tape)<strcspn(tape,"\n");
+        int legacy=legacy_search(tape);
         if (legacy) {
             TRY(ctg_label(g,"matchesTitle","匹配行数"));
             TRY(ctg_number(g,"matches","匹配行数",&matches));
@@ -285,10 +248,10 @@ int main(int argc,char** argv) {
         } else TRY(ctg_run(g,"Tessel Flow Search",480,640,argv[2]));
         if (recording) {
             TRY(ctg_stop(g,&bytes));
-            if (!save_recording(recording,bytes)) { perror("cannot save recording"); goto end; }
+            TRY(ctg_save_new_recording(recording,bytes));
         }
     } else if (search_replay && source) {
-        TRY(ctg_replay(g,tape,tape_size));
+        TRY(ctg_replay(g,tape.data,tape.size));
     } else if (text && !strcmp(argv[1],"--text-record")) {
         rc=record_text(g,argv[2]);
         goto end;
@@ -300,8 +263,8 @@ int main(int argc,char** argv) {
         TRY(ctg_run(g,"Tessel List",420,540,argv[2]));
     } else if (argc==2) {
         TRY(ctg_run(g,"Tessel Panels",420,440,argv[1]));
-    } else if (tape) {
-        TRY(ctg_replay(g,tape,tape_size));
+    } else if (tape.data) {
+        TRY(ctg_replay(g,tape.data,tape.size));
         TRY(ctg_read(g,left,&x));
         TRY(ctg_read(g,right,&y));
         if (search) {
@@ -336,7 +299,6 @@ int main(int argc,char** argv) {
     }
     rc=0;
 end:
-    free(tape);
     ctg_destroy(g);
     return rc;
 }

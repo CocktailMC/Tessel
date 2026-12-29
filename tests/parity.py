@@ -11,6 +11,21 @@ def output(*cmd):
     return subprocess.check_output(cmd, timeout=15).replace(b"\r\n", b"\n")
 
 
+def verify_existing_recordings(exes):
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "existing.tape"
+        sentinel = b"another session"
+        dest.write_bytes(sentinel)
+        for exe in exes:
+            modes = ["--text-record"]
+            if exe == exes[0]:
+                modes += ["--record", "--list-record", "--search-record"]
+            for mode in modes:
+                result = subprocess.run([exe, mode, dest], capture_output=True, timeout=15)
+                assert result.returncode > 0 and b"new path" in result.stderr, (exe, mode, result.stderr)
+                assert dest.read_bytes() == sentinel and list(dest.parent.iterdir()) == [dest]
+
+
 def verify(exes):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "panels.tape"
@@ -340,6 +355,13 @@ def verify_file_recordings(exes):
         reject("--search-replay", path, source)
         path.write_bytes(tape[:-4])
         reject("--search-replay", path, source)
+        with path.open("wb") as f:
+            f.truncate(64 * 1024 * 1024 + 1)
+        for exe in exes:
+            for mode in ("--replay", "--list-replay", "--text-replay", "--search-replay"):
+                p = subprocess.run([exe, mode, path], capture_output=True, timeout=15)
+                assert p.returncode > 0 and not p.stdout and b"recording too large" in p.stderr, (exe, mode, p)
+        assert not list(root.glob(".tessel-*.tmp"))
 
         # The first visible row expands past 16 MiB in JSON. The same
         # file remains searchable, and no client saves a partial recording.
@@ -354,6 +376,7 @@ def verify_file_recordings(exes):
 
 
 if __name__ == "__main__":
+    verify_existing_recordings(sys.argv[1:])
     verify(sys.argv[1:])
     verify_lists(sys.argv[1:])
     verify_text(sys.argv[1:])

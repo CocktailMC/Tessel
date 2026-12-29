@@ -2,6 +2,7 @@
 #include <tessel/counter_panel.hpp>
 #include <tessel/model_position.hpp>
 #include <tessel/paint.hpp>
+#include <tessel/recording.hpp>
 #include <tessel/search_panel.hpp>
 #include "debug_text.hpp"
 #include "editor.hpp"
@@ -41,6 +42,13 @@ template<class T> T& require(T* p) {
 const char* stringArg(const char* text) {
     require(text);
     return text;
+}
+std::filesystem::path pathArg(const char* path) {
+    std::string_view name=stringArg(path);
+    bool valid=true;
+    for (auto rest=name;valid && !rest.empty();) detail::nextScalar(rest,&valid);
+    if (!valid) throw std::invalid_argument("expected UTF-8 path");
+    return std::u8string(name.begin(),name.end());
 }
 std::string_view textView(ctg_bytes bytes) {
     if ((!bytes.data && bytes.size) || bytes.size>INT32_MAX)
@@ -228,11 +236,7 @@ ctg_status ctg_model_lines(ctg_graph* g,const char* key,ctg_bytes text,ctg_model
 ctg_status ctg_model_file(ctg_graph* g,const char* key,const char* path,ctg_model_out* out) {
     return result(g,out,[&](ctg_graph& c){
         stringArg(key);
-        std::string_view name=stringArg(path);
-        bool valid=true;
-        for (auto rest=name;valid && !rest.empty();) detail::nextScalar(rest,&valid);
-        if (!valid) throw std::invalid_argument("expected UTF-8 path");
-        auto rows=ListModel::fromFile(std::u8string(name.begin(),name.end()));
+        auto rows=ListModel::fromFile(pathArg(path));
         return ctg_model_out{c.keep(c.graph.source(key,std::move(rows)))};
     });
 }
@@ -433,6 +437,16 @@ ctg_status ctg_record(ctg_graph* g,uint32_t payloads) {
 }
 ctg_status ctg_stop(ctg_graph* g,ctg_bytes* out) {
     return result(g,out,[](auto& c){ return c.bytes(c.graph.stopRecording()); });
+}
+ctg_status ctg_load_recording(ctg_graph* g,const char* path,ctg_bytes* out) {
+    return result(g,out,[&](auto& c){ return c.bytes(loadRecording(pathArg(path))); });
+}
+ctg_status ctg_save_new_recording(const char* path,ctg_bytes tape) {
+    return call([&]{
+        if (!tape.data && tape.size) throw Failure{CTG_ARGUMENT,"null recording buffer"};
+        if (tape.size>detail::maxTapeSize) throw detail::RecordingLimit(detail::maxTapeSize);
+        saveNewRecording(pathArg(path),{tape.data ? tape.data : "",tape.size});
+    });
 }
 ctg_status ctg_replay(ctg_graph* g,const char* data,size_t n) {
     return with(g,[&](auto& c){

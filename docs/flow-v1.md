@@ -12,6 +12,8 @@ C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 
 
 ## 双面板验收
 
+本页所有录制命令都需要新的输出路径，包括双面板、列表、文本和搜索示例。重复试验时请换一个文件名，已有文件会保留。保存和读取的限制见[录制文件接口](#录制文件接口)。
+
 C++、C 和 Rust 示例分别建图。A 从 0 开始，B 从 10 开始，全部重置的事件输出扇出到两个公开 reset 输入。每一帧都通过同一个槽调度器归约。
 
 | 帧 | 输入 | A | B |
@@ -314,6 +316,21 @@ Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-fi
 - 以 tick 为逻辑时钟，保存批次边界、输入、外部数据、异步完成值、焦点、尺寸、后端标记、事务改线及卸载。回放不启动真实任务，不执行 effect，按记录注入结果。实时钟或随机数应作为源输入。回放不重现墙钟等待时间。
 - 记录支持 Unit、int、int64、bool、有限 float/double、UTF-8 输入和 C++20 的 [ListModel 更新](scale.md#可更新列表与筛选)。纯内部自定义事件由原节点重新派生。无法从记录构造任意新节点工厂，载荷录制期间添加节点或挂载新模块会拒绝该事务。需在拓扑搭好后开始录制。使用可信记录。格式错误、初始图不匹配或视图校验失败会回滚回放。
 - [Painter](../include/tessel/paint.hpp) 从不可变 Snapshot 接收圆角矩形和文本。原生窗口和无窗口 SVG 共用命令生成过程。可多次向不同目标绘制同一快照，不会额外消费事件。SVG 使用查看器字体和裁剪，适合验证结构、数值和几何，字形栅格与原生折行仍由真实窗口测试覆盖。
+
+### 录制文件接口
+
+先停止录制，取得完整的字节，再保存到新路径。这样即使目标已经存在，也能保留内存里的录制，换一个路径重试。以下是新增的 Flow v1 入口，已有的内存接口和录制格式保持兼容。
+
+| 操作 | C23 | C++20 Flow | Rust 2024 |
+|---|---|---|---|
+| 读取文件 | `ctg_load_recording(g, path, &bytes)` | `g.loadRecording(path)` | `g.load_recording(path)?` |
+| 保存到新文件 | `ctg_save_new_recording(path, bytes)` | `Graph::saveNewRecording(path, tape)` | `Graph::save_new_recording(path, &tape)?` |
+
+原生 C++ 程序可包含 [recording.hpp](../include/tessel/recording.hpp)，链接 `Tessel::graph` 后调用 `tessel::loadRecording(path)` 和 `tessel::saveNewRecording(path, tape)`。Flow 接口使用 UTF-8 路径。C 读取的字节由图持有，下一次返回字节的调用可能覆盖它。C++ Flow 和 Rust 返回独立副本。
+
+- 文件接口只读写字节。读取要求普通文件，长度必须在 1 字节至 64 MiB 之间。超限在分配文件缓冲前被拒绝。读取成功后仍需调用 `replay` 核对格式和初始图。
+- 保存时先在目标目录写入临时文件，成功关闭后才创建最终文件名。已有文件、硬链接、符号链接和并发写入者占用的路径都会导致保存失败。Windows 用拒绝覆盖的重命名，Linux 优先用 `RENAME_NOREPLACE`，其余 POSIX 环境需要同目录硬链接支持。
+- 空载荷与超限返回 `CTG_INVALID`，读写失败或目标已存在返回 `CTG_RUNTIME`。正常报错时会清理自己的临时文件。进程被强制终止可能留下 `.tessel-*.tmp`，其中可能有用户输入。此接口不保证断电后的持久性。
 
 ### 录制超限
 

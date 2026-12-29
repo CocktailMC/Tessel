@@ -185,6 +185,10 @@ CTG_API ctg_status ctg_svg(ctg_graph*,ctg_bytes*);
 // ctg_stop then ends recording and returns CTG_INVALID without a partial tape.
 CTG_API ctg_status ctg_record(ctg_graph*,uint32_t include_payloads);
 CTG_API ctg_status ctg_stop(ctg_graph*,ctg_bytes*);
+// Binary I/O only (1 byte to 64 MiB). UTF-8 paths. Replay validates the contents.
+// Loaded bytes belong to the graph. Saving never overwrites an existing path.
+CTG_API ctg_status ctg_load_recording(ctg_graph*,const char* path,ctg_bytes*);
+CTG_API ctg_status ctg_save_new_recording(const char* path,ctg_bytes tape);
 CTG_API ctg_status ctg_replay(ctg_graph*,const char*,size_t);
 CTG_API ctg_status ctg_run(ctg_graph*,const char* title,int32_t width,int32_t height,const char* font);
 #ifdef __cplusplus

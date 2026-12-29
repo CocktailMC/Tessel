@@ -1,15 +1,8 @@
 #include <tessel/flow.hpp>
 #include <charconv>
-#include <cstdio>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <iomanip>
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#endif
 
 using namespace tessel::flow;
 
@@ -96,12 +89,9 @@ static void textDemo(Graph& g,const std::string& action,const char* path) {
         g.route(CTG_BLUR);
         if (g.editText(Edit::Insert,"ignored")) throw std::runtime_error("unfocused edit");
         frame();
-        std::ofstream file(path,std::ios::binary);
-        file.exceptions(std::ios::badbit|std::ios::failbit);
-        file<<g.stop();
+        Graph::saveNewRecording(path,g.stop());
     } else {
-        std::ifstream file(path,std::ios::binary);
-        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        g.replay(g.loadRecording(path));
         std::cout<<g.read(field.value)<<'\n'<<g.read(last.value)<<'\n'
                  <<g.read(length.out)<<' '<<g.read(inserts.value)<<' '<<g.read(submits.value)<<'\n'
                  <<g.inspect(true)<<'\n'<<g.svg();
@@ -116,31 +106,6 @@ static int32_t resultRank(std::string_view text) {
     return rank;
 }
 
-static std::string readFile(const char* path,std::streamoff limit) {
-    std::ifstream file(path,std::ios::binary|std::ios::ate);
-    std::streamoff size=file.tellg();
-    if (size<0 || size>limit) throw std::runtime_error("cannot read file or file too large");
-    std::string bytes(size_t(size),'\0');
-    if (!file.seekg(0).read(bytes.data(),size) || file.peek()!=EOF || file.bad())
-        throw std::runtime_error("cannot read file");
-    return bytes;
-}
-
-static void saveNewRecording(const char* path,const std::string& tape) {
-    // Exclusive creation also protects aliases and hard links to the source.
-#ifdef _WIN32
-    int fd=_open(path,_O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,_S_IREAD|_S_IWRITE);
-    if (fd<0) throw std::runtime_error("cannot create recording, use a new path");
-    auto n=_write(fd,tape.data(),unsigned(tape.size()));
-    if (_close(fd) || n<0 || size_t(n)!=tape.size()) throw std::runtime_error("cannot write recording");
-#else
-    auto file=std::fopen(path,"wbx");
-    if (!file) throw std::runtime_error("cannot create recording, use a new path");
-    auto written=std::fwrite(tape.data(),1,tape.size(),file);
-    if (std::fclose(file) || written!=tape.size()) throw std::runtime_error("cannot write recording");
-#endif
-}
-
 static void searchDemo(Graph& g,const std::string& action,const char* argument,
                        const char* source,const char* recording,int32_t rank=1) {
     auto data=[&] {
@@ -151,7 +116,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
             rows.push_back({key,(key%2 ? "蓝色 #" : "绿色 #")+std::to_string(key)});
         return g.modelSource("data",rows);
     }();
-    auto tape=action=="--search-replay" ? readFile(argument,64*1024*1024) : std::string{};
+    auto tape=action=="--search-replay" ? g.loadRecording(argument) : std::string{};
     // Recognize the previous example's numeric rows in the initial graph.
     // replay() still verifies the entire graph, model and every view.
     auto header=std::string_view(tape).substr(0,tape.find('\n'));
@@ -204,7 +169,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
                     throw std::runtime_error("could not select requested result");
             }
         } else g.run("Tessel Flow Search",480,640,argument);
-        if (recording) saveNewRecording(recording,g.stop());
+        if (recording) Graph::saveNewRecording(recording,g.stop());
     } else if (action=="--search-record") {
         g.record(true);
         auto frame=[&]{g.update(480,282); std::cout<<g.inspect(true)<<'\n';};
@@ -251,9 +216,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         frame();
         g.set(data,{});
         frame();
-        std::ofstream file(argument,std::ios::binary);
-        file.exceptions(std::ios::badbit|std::ios::failbit);
-        file<<g.stop();
+        Graph::saveNewRecording(argument,g.stop());
     } else {
         g.replay(tape);
         if (!source)
@@ -316,12 +279,9 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
         frame();
         g.scroll(60,110,INT32_MIN);
         frame();
-        std::ofstream file(path,std::ios::binary);
-        file.exceptions(std::ios::badbit|std::ios::failbit);
-        file<<g.stop();
+        Graph::saveNewRecording(path,g.stop());
     } else {
-        std::ifstream file(path,std::ios::binary);
-        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        g.replay(g.loadRecording(path));
         std::cout<<g.read(first.value)<<' '<<g.read(selected.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
     }
 }
@@ -365,8 +325,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     if (arg=="--replay" && argc==3) {
-        std::ifstream file(argv[2],std::ios::binary);
-        g.replay(std::string(std::istreambuf_iterator<char>(file),{}));
+        g.replay(g.loadRecording(argv[2]));
     } else if (arg=="--record" && argc==3) {
         g.record(true);
         auto frame=[&] { g.update(420,440); std::cout<<g.inspect(true)<<'\n'; };
@@ -382,9 +341,7 @@ int main(int argc,char** argv) try {
         g.invoke("left/plus");
         g.invoke("left/plus");
         frame();
-        std::ofstream file(argv[2],std::ios::binary);
-        file.exceptions(std::ios::badbit|std::ios::failbit);
-        file<<g.stop();
+        Graph::saveNewRecording(argv[2],g.stop());
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
     else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt [--record tape]] | --search-pick lines.txt query [rank] [--record tape] | --search-record file | --search-replay tape [lines.txt]\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();

@@ -1,4 +1,4 @@
-"""Run with panels FONT, search_list FONT or Flow --list/--text/--search/--search-file/--search-overflow FONT."""
+"""Run with panels, search_list or Flow. Both search apps support file, overflow and collision tests."""
 import subprocess
 import sys
 import tempfile
@@ -154,6 +154,23 @@ def verify_flow_file(window, rows):
     assert rows["items/chosen"].get_name() == "已选第 99999 行（不在结果中）    " + file_label
 
 
+def verify_native_file(window, rows):
+    query = rows["query"]
+    assert rows["matches"].get_name() == "匹配行数 100000"
+    assert rows["items/1"].get_name() == "首行"
+    assert query.set_text_contents("铅笔")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 2")
+    wait_for(lambda: window.get_child_count() == 6)
+    results = {r.get_accessible_id(): r for r in children(window)}
+    item = results["items/99999"]
+    assert item.get_name() == results["items/2"].get_name() == file_label
+    assert item.grab_focus() and item.do_action(0)
+    wait_for(lambda: rows["chosen"].get_name() == "已选行号 99999")
+    assert query.set_text_contents("首行")
+    wait_for(lambda: rows["matches"].get_name() == "匹配行数 1")
+    assert rows["chosen"].get_name() == "已选行号 99999"
+
+
 def verify_search(rows):
     query = rows["query"]
     assert query.get_role() == Atspi.Role.ENTRY
@@ -236,9 +253,10 @@ def verify_search(rows):
 is_list = sys.argv[2:3] == ["--list"]
 is_text = sys.argv[2:3] == ["--text"]
 overflow = sys.argv[2:3] == ["--search-overflow"]
-is_file = overflow or sys.argv[2:3] == ["--search-file"]
-is_flow_search = is_file or sys.argv[2:3] == ["--search"]
+collision = sys.argv[2:3] == ["--search-collision"]
+is_file = overflow or collision or sys.argv[2:3] == ["--search-file"]
 is_search = Path(sys.argv[1]).name == "search_list"
+is_flow_search = not is_search and (is_file or sys.argv[2:3] == ["--search"])
 if is_file:
     tmp = tempfile.TemporaryDirectory()
     source = Path(tmp.name) / "items.txt"
@@ -249,8 +267,10 @@ if is_file:
     source.write_bytes(("\ufeff首行\r\n" + file_label + "\r\n" + third + "\n" +
                         "其他\n"*99995 + file_label + "\n尾行").encode())
     tape = Path(tmp.name) / "selection.tape"
-    process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source, "--record", tape],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE if overflow else None)
+    args = (["--record", tape, sys.argv[3], source] if is_search else
+            ["--search", sys.argv[3], source, "--record", tape])
+    process = subprocess.Popen([sys.argv[1], *args], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE if overflow or collision else None)
 else:
     process = subprocess.Popen(sys.argv[1:])
 try:
@@ -261,7 +281,14 @@ try:
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name()[:60] for key, r in rows.items()}, flush=True)
     if is_file:
-        verify_flow_file(window, rows)
+        if is_search:
+            verify_native_file(window, rows)
+        else:
+            verify_flow_file(window, rows)
+        assert not tape.exists()
+        if collision:
+            # A different writer acquires the path while the window is open.
+            tape.write_bytes(b"other session")
     elif is_flow_search:
         verify_flow_search(window, rows)
     elif is_search:
@@ -278,10 +305,20 @@ finally:
     output, error = process.communicate(timeout=5)
 if is_file:
     with tmp:
+        assert not list(tape.parent.glob(".tessel-*.tmp"))
         if overflow:
             assert process.returncode > 0 and b"recording field too large" in error, (process.returncode, error)
             assert not output and not tape.exists()
             print("AT-SPI search and selection after recording overflow passed")
+        elif collision:
+            assert process.returncode > 0 and b"new path" in error, (process.returncode, error)
+            assert not output and tape.read_bytes() == b"other session"
+            print("AT-SPI recording path collision passed")
+        elif is_search:
+            assert process.returncode == 0 and not output, (process.returncode, output)
+            svg = subprocess.check_output([sys.argv[1], "--replay", tape, source], timeout=10)
+            assert b"99999" in svg and "首行".encode() in svg
+            print("AT-SPI native file search, retained selection and replay passed")
         else:
             assert process.returncode == 0 and output == f"99999\t{file_label}\n".encode(), (process.returncode, output)
             replay = subprocess.check_output([sys.argv[1], "--search-replay", tape, source], timeout=10)

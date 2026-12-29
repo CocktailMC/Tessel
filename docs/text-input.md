@@ -50,14 +50,22 @@ git -c core.quotepath=false ls-files > build/files.txt
 
 自定义文件遵循 [Flow 的 UTF-8 文件规则](flow-v1.md#文件格式和内存)。每行一个条目，行号从 1 开始，保留空行和重复标签，忽略开头的一个 BOM。请使用没有制表符和控制字符的单行文本，支持 LF 和 CRLF。程序分块加载文件，按匹配位置共享原始数据，只为可见项生成绘制命令。查询在 UI 线程执行，追加字符时可[只检查上次匹配的行](scale.md#连续输入与资源回收)。缩短或改写查询可能需要扫描全表。
 
-用 `--record` 录制真实操作，正常关闭窗口后写入文件。输入、候选文本、可见行和选择都可能出现在录制中。回放时保留相同的行内容和顺序，省略数据文件则使用内置示例。新版记录会校验整个初始列表，屏外行的变化也可能导致回放失败。`search_list` 与 [Flow 三语言文件搜索](flow-v1.md#录制文件搜索)使用不同的图，回放时请使用对应的程序。以下示例使用两个构建目录，回放和 `--verify` 不依赖桌面会话。
+用 `--record` 录制真实操作，请指定新路径。正常关闭窗口并完成录制后才会保存。如果另一个程序在此期间占用了路径，命令会报错并保留已有文件。输入、候选文本、可见行和选择都可能出现在录制中。回放时保留相同的行内容和顺序，省略数据文件则使用内置示例。新版记录会校验整个初始列表，屏外行的变化也可能导致回放失败。`search_list` 与 [Flow 三语言文件搜索](flow-v1.md#录制文件搜索)使用不同的图，回放时请使用对应的程序。
 
 ```sh
-./build/search_list --record build/search.tape "$FONT" build/files.txt
+session="$(mktemp -d)"
+./build/search_list --record "$session/search.tape" "$FONT" build/files.txt
+./build/search_list --replay "$session/search.tape" build/files.txt > "$session/search.svg"
+```
+
+没有桌面时也能导出测试录制。下面的命令使用内置十万行数据，验证中文预编辑、筛选、翻页、选择和回放。输出的 SVG 应只显示一条匹配 `#99999` 的结果。回放文件[最多 64 MiB](flow-v1.md#录制文件接口)。
+
+```sh
+session="$(mktemp -d)"
 cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
 cmake --build build-graph --target search_list -j2
-./build-graph/search_list --replay build/search.tape build/files.txt > build/search.svg
-./build-graph/search_list --verify
+./build-graph/search_list --verify --record "$session/check.tape"
+./build-graph/search_list --replay "$session/check.tape" > "$session/check.svg"
 ```
 
 旧版 `search_list` 会把文件开头的 BOM 计入首行文本。若旧录制所用的文件带 BOM，在副本开头再加一个 BOM 后用副本回放，例如 `(printf '\357\273\277' && cat original.txt) > build/legacy-copy.txt`。若旧文件最后以单独的 CR 结尾，请在副本中删掉这个 CR。Flow 三语言录制和新建的录制无需转换。
@@ -142,9 +150,12 @@ C++20 自定义窗口可实现 `TextClipboard`，在自己的输入路由中调�
 例如，搜索 `浅蓝` 有 25000 条匹配。在偏移 1 插入一个 `🍵` 后，文本为 `浅🍵蓝`，匹配数为零。删除区间 `[1, 2)` 后恢复原来的匹配。下面的 Linux 测试会在独立的搜索窗口里执行这组操作，同时检查文本事件、焦点和结果选择。需要可用的 AT-SPI 桌面会话、PyGObject、Atspi typelib 和中文字体。
 
 ```sh
-/usr/bin/python3 tests/atspi.py ./build/search_list --record build/accessible.tape "$FONT"
-./build-graph/search_list --replay build/accessible.tape > build/accessible.svg
+session="$(mktemp -d)"
+/usr/bin/python3 tests/atspi.py ./build/search_list --record "$session/accessible.tape" "$FONT"
+./build-graph/search_list --replay "$session/accessible.tape" > "$session/accessible.svg"
 ```
+
+也可运行 `/usr/bin/python3 tests/atspi.py ./build/search_list --search-file "$FONT"` 验证自定义文件的第 99999 行选择与回放。把选项换成 `--search-overflow` 可验证录制超限后仍能操作窗口，换成 `--search-collision` 可验证另一进程占用保存路径时已有内容保持不变。三个选项也适用于 Flow 示例。
 
 Windows 的 `uia_value` 测试创建隐藏窗口，直接调用提供程序，检查跨线程写入、焦点域限制和窗口销毁后的旧引用。可在 Windows GUI 构建目录中运行 `ctest --test-dir build -C Release -R uia_value --output-on-failure`。该测试还需在 Windows 桌面执行验证。
 

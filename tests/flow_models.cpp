@@ -191,10 +191,15 @@ void lineSource() {
     rejects(CTG_INVALID,[&]{file.modelFile("data",name.c_str());});
     CHECK(std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf🍵\r\n\r\n🍵");
     auto loaded=file.modelFile("data",name.c_str());
-    CHECK(fs::remove(path) && fs::remove(dir));
+    rejects(CTG_RUNTIME,[&]{Graph::saveNewRecording(name.c_str(),tape);});
+    CHECK(file.loadRecording(name.c_str())=="\xef\xbb\xbf🍵\r\n\r\n🍵");
+    CHECK(fs::remove(path));
+    Graph::saveNewRecording(name.c_str(),tape);
+    auto saved=file.loadRecording(name.c_str());
+    CHECK(saved==tape && fs::remove(path) && fs::remove(dir));
     file.validate();
     CHECK(file.modelItem(loaded,2)==ListItem{3,"🍵"});
-    file.replay(tape);
+    file.replay(saved);
     CHECK(file.modelSize(loaded)==4 && file.modelItem(loaded,0)==rows[0]);
 }
 
