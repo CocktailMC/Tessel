@@ -259,6 +259,10 @@ int tessel::detail::runWindow(const char* title,int w,int h,const char* font,ct_
     try {
         if (!title || !font || (!draw && !loop) || w<1 || h<1) throw std::invalid_argument("Invalid window arguments");
         RunGuard guard;
+        // Only the graph loop paints preedit text. Tell SDL before video
+        // initialization so it sends TEXT_EDITING and keeps the native candidate UI.
+        if (loop && !SDL_GetHint(SDL_HINT_IME_IMPLEMENTED_UI))
+            check(SDL_SetHintWithPriority(SDL_HINT_IME_IMPLEMENTED_UI,"composition",SDL_HINT_DEFAULT));
         Session session;
         const char* driver=std::getenv("TESSEL_RENDERER");
 #ifdef _WIN32

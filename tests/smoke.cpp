@@ -2,12 +2,18 @@
 #include <tessel/tessel.hpp>
 #include <SDL3/SDL.h>
 #include <cstdio>
+#include <string>
 int main(int argc,char** argv) {
     if (argc!=2) return 2;
     int clicks=0, ink=0, resizedInk=0;
     bool first=true,checked=false;
     int frames=0,rounded=0;
     size_t initial=0;
+    auto imeMode=[]() {
+        auto hint=SDL_GetHint(SDL_HINT_IME_IMPLEMENTED_UI);
+        return std::string(hint ? hint : "");
+    };
+    auto initialMode=imeMode();
     tessel::run("Smoke",320,160,argv[1],[&](tessel::Frame f) {
         f.text({8,8,290,48},"Cocktail 中文排版",18,0x102032);
         if (f.button(1,{10,60,140,50},"测试")) ++clicks;
@@ -29,6 +35,7 @@ int main(int argc,char** argv) {
         }
         if (first) {
             first=false;
+            if (imeMode()!=initialMode) throw std::runtime_error("Immediate mode changed IME handling");
             probeInk(f.raw,{8,8,290,48},&ink);
             std::puts(f.backend().data());
             if (vulkan) for (int i=0;i<14;++i) {

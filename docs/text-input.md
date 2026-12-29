@@ -73,6 +73,7 @@ cmake --build build-graph --target search_list -j2
 ## 路由与绘制
 
 - 先发布初始快照，再用 Tab、指针或 `ui.focus(id)` 聚焦。原生窗口在输入框获取焦点时开启 SDL 文本输入，使用当前字体的实际字形宽度计算单行可见范围、点击位置和候选窗锚点。离开输入框或切换焦点域会取消预编辑。
+- 图窗口默认在初始化 SDL 前声明 `SDL_IME_IMPLEMENTED_UI=composition`，让 SDL 把预编辑文本交给输入框绘制。候选列表仍由系统输入法显示。框架尊重已有的 SDL 提示或环境变量，原有 `ct_*` 即时绘制窗口也保留自己的设置。需要让系统同时绘制预编辑时，可运行 `SDL_IME_IMPLEMENTED_UI=none ./build/search_list "$FONT"`。此时平台可能仅发送最终提交，录制也只包含实际收到的事件。
 - `ui.editText` 发送到当前焦点。没有聚焦输入框时返回 false。Insert 替换选区，Backspace 和 DeleteForward 向前或向后删除。Left、Right、Home、End 和 Place 支持扩选。SelectAll 对应 Ctrl+A 或 Command+A。Place 用 `start` 指定光标位置。原生鼠标按下会计算并投递 Place，无窗口测试可显式投递。
 - Compose 的 `text` 保存预编辑内容，`start` 和 `length` 指定其中的选择范围。起点为 -1 时放在末尾，范围会裁到有效位置。空预编辑、Escape、失焦和卸载均不提交候选词。普通空格由 SDL 文本输入事件插入。无窗口可用 Insert 发送空格。
 - `RowSnapshot::text` 只含已确认的内容。只读的 `editor` 包含选区锚点、光标和预编辑状态。自绘可读取这些字段。SVG 用估算字宽，原生窗口复用现有字体度量和文字排版器。
@@ -108,4 +109,29 @@ cmake --build build --target native_test -j2
 ./build/native_test "$FONT"
 ```
 
-原生测试向独立窗口发送 SDL 编辑和提交事件，检查候选区域、焦点切换与提交结果。此测试覆盖框架与 SDL 的边界，实际输入法服务和候选窗仍需在对应桌面环境验证。
+原生测试向独立窗口发送 SDL 编辑和提交事件，检查候选区域、取消组合、焦点切换与提交结果。真实输入法另有下面的可选测试。
+
+## IBus 拼音实测
+
+Linux X11 下，[拼音集成测试](../tests/ibus_pinyin.py)在独立的 Xvfb、D-Bus 会话和临时用户目录中启动 IBus，启用 XIM 和智能拼音，关闭云输入。测试只在虚拟屏幕上按键和点击，不读取个人词库。需要可在 Xvfb 上运行的 Vulkan 驱动（可用 Mesa lavapipe）、中文字体、`xvfb-run`、`xauth`、libXtst、`dbus-run-session`、`gsettings`、IBus 的面板与配置服务、`ibus-libpinyin`、PyGObject 和 IBus 1.0 typelib。
+
+在 Linux GUI 构建中指定测试字体即可启用。默认构建和无窗口测试无需安装输入法。CTest 会测试 C++20，以及当前构建已启用的 C23 和 Rust 回放示例。
+
+```sh
+FONT="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
+cmake -S . -B build -DTESSEL_IBUS_TEST_FONT="$FONT"
+cmake --build build -j2
+ctest --test-dir build -R ibus_pinyin --output-on-failure
+cmake -S . -B build -DTESSEL_IBUS_TEST_FONT=
+```
+
+测试用十万行中文数据。输入 `zhongguo` 时搜索框显示预编辑，列表仍有十万行。按空格仅提交一次“中国”，结果收窄到原表第 99942 和 100000 行。继续输入后用退格修改预编辑，分别用 Escape 和失焦取消组合，已确认的查询保持不变。重新聚焦，按 ↓ 和回车选中第一条结果，输出原始行号 99942 和正文。每份原生录制都会交给所有参与的程序校验快照和最终输出。
+
+也可独立指定录制端和无窗口回放端。下面的命令使用已构建的 GUI 和无窗口示例。
+
+```sh
+/usr/bin/python3 tests/ibus_pinyin.py "$FONT" ./build/flow_cpp \
+    --replay ./build-graph/flow_cpp ./build-graph/flow_c23
+```
+
+此测试依赖智能拼音新词库将“中国”列为首选，允许中间预测词和绘制帧数变化。它检查输入事件、快照和选中行。候选窗的具体位置、Wayland 和 Windows 输入法仍需在相应桌面上验证。

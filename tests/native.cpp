@@ -1,7 +1,9 @@
 #include "native_test.hpp"
 #include <tessel/paint.hpp>
 #include "renderer.hpp"
+#include <cstdlib>
 #include <iostream>
+#include <string_view>
 
 using namespace tessel;
 namespace {
@@ -54,10 +56,15 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     SDL_free(windows);
     require(win,"missing input window");
     switch (t.step) {
-    case 0:
+    case 0: {
+        auto requested=std::getenv(SDL_HINT_IME_IMPLEMENTED_UI);
+        auto hint=SDL_GetHint(SDL_HINT_IME_IMPLEMENTED_UI);
+        require(hint && std::string_view(hint)==(requested ? requested : "composition"),
+                "wrong IME composition mode");
         require(!SDL_TextInputActive(win),"IME active without a focused field");
         push(SDL_EVENT_KEY_DOWN,0,SDLK_TAB);
         break;
+    }
     case 1:
         if (!row.focused) return false;
         require(SDL_TextInputActive(win),"focusing the field did not start text input");
@@ -83,12 +90,29 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
         if (row.text.empty()) return false;
         require(t.g.read(t.query.value)=="浅蓝色" && row.editor->caret==2 && t.g.read(t.submit.value)==1,
                 "committed UTF-8 or keyboard editing failed");
+        sendText("ni",true);
+        break;
+    case 4:
+        if (row.editor->preedit.empty()) return false;
+        require(row.editor->preedit=="ni" && row.text=="浅蓝色","unexpected second composition");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_BACKSPACE);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_ESCAPE);
+        break;
+    case 5:
+        if (!row.editor->preedit.empty()) return false;
+        require(row.focused && row.text=="浅蓝色" && row.editor->caret==2 && t.g.read(t.submit.value)==1,
+                "cancelling preedit changed the committed value");
+        sendText("hao",true);
+        break;
+    case 6:
+        if (row.editor->preedit.empty()) return false;
         push(SDL_EVENT_KEY_DOWN,0,SDLK_TAB);
         sendText("ignored");
         break;
-    case 4:
+    case 7:
         if (row.focused) return false;
-        require(!SDL_TextInputActive(win) && row.text=="浅蓝色" && view.rows[1].focused,"IME focus leak");
+        require(!SDL_TextInputActive(win) && row.editor->preedit.empty() &&
+                row.text=="浅蓝色" && view.rows[1].focused,"IME focus leak");
         ++t.step;
         return true;
     }
@@ -283,7 +307,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==5 ? 0 : 1;
+    return text.step==8 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
