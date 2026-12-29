@@ -111,8 +111,8 @@ class Graph {
     void exposeSlot(Slot);
     std::stop_source launch(Scope, Slot, std::function<Any(std::stop_token)>);
     void collect();
-    bool recordingPayloads() const;
-    void note(std::string);
+    std::string graphJson(bool values, std::size_t limit) const;
+    void note(std::string, const std::function<void(std::string&)>& append = {});
     void noteSource(std::size_t, const Any&, std::uint64_t origin, std::size_t horizon);
     std::string modelChecks() const;
     void play(const std::string&,Column*);
@@ -260,6 +260,8 @@ public:
 
     // Explicit opt-in for payloads. Metadata-only logs cannot be replayed.
     std::string inspect(bool values = false) const;
+    // An oversized graph header fails before activation. Once recording,
+    // size limits are reported at stop without interrupting graph input.
     void record(bool payloads = false);
     bool recording() const;
     std::string stopRecording();

@@ -141,5 +141,115 @@ void models() {
     equivalent.source("right",ListModel({{9,"B"}}));
     equivalent.replay(slices);
 }
-int main() try { interactive(); inputs(); models(); }
+constexpr std::size_t fieldLimit=16*1024*1024;
+void overflow(Graph& g,std::string_view message="recording field too large") {
+    CHECK(g.recording());
+    try {
+        (void)g.stopRecording();
+        throw std::runtime_error("returned a partial recording");
+    } catch (const std::invalid_argument& e) { CHECK(e.what()==message); }
+    CHECK(!g.recording());
+}
+void oversizedInput() {
+    Graph g;
+    auto text=g.source("text",std::string{});
+    g.record(true);
+    g.set(text,std::string(fieldLimit+1,'x'));
+    g.discardInputs();
+    overflow(g);
+
+    // Discard left this graph at frame zero. A new recording is independent
+    // and an input exactly at the reader's limit must still round-trip.
+    g.record(true);
+    g.set(text,std::string(fieldLimit,'y'));
+    g.discardInputs();
+    auto tape=g.stopRecording();
+    CHECK(tape.find(" 16777216:yyy")!=std::string::npos);
+    Graph copy;
+    copy.source("text",std::string{});
+    copy.replay(tape);
+    CHECK(!copy.pending());
+}
+void sessionLimit() {
+    Graph g;
+    auto text=g.source("text",std::string{});
+    g.record(true);
+    for (int i=0;i<4;++i) {
+        g.set(text,std::string(fieldLimit,'x'));
+        g.discardInputs();
+    }
+    g.set(text,"still running");
+    g.tick();
+    CHECK(g.read(text)=="still running");
+    overflow(g,"recording too large");
+}
+void invalidPayload() {
+    Graph g;
+    auto number=g.source("number",0.0);
+    g.record(true);
+    reject([&]{g.set(number,std::numeric_limits<double>::infinity());});
+    CHECK(!g.pending());
+    g.set(number,42.0);
+    g.tick();
+    Graph copy;
+    auto result=copy.source("number",0.0);
+    copy.replay(g.stopRecording());
+    CHECK(copy.read(result)==42.0);
+}
+void oversizedModel() {
+    Graph g;
+    auto data=g.source("rows",ListModel{});
+    g.record(true);
+    // Both labels fit independently. The serialized model includes keys
+    // and lengths, so the enclosing field is over budget.
+    std::vector<ListItem> items;
+    for (unsigned i=1;i<=2;++i) items.push_back({i,std::string(fieldLimit/2,'x')});
+    g.set(data,ListModel(std::move(items)));
+    g.tick();
+    CHECK(g.read(data).size()==2);
+    overflow(g);
+}
+void oversizedText() {
+    Graph g;
+    Column ui(g);
+    auto query=ui.textField("query","搜索");
+    ui.record(true);
+    ui.update(320,120);
+    ui.route({InputKind::Tab});
+    CHECK(ui.editText({EditKind::Compose,std::string(fieldLimit+1,'x')}));
+    CHECK(ui.editText({EditKind::Insert,"茶"}));
+    ui.update(320,120);
+    CHECK(g.read(query.value)=="茶");
+    overflow(g);
+}
+void oversizedStart() {
+    Graph g;
+    Column ui(g);
+    ui.text("label",std::string(fieldLimit+1,'x'));
+    ui.update(320,120);
+    ui.record(true); // Already published view, sampled by Column::record itself.
+    overflow(g);
+    ui.record(false);
+    CHECK(g.stopRecording()=="TESSEL/METADATA/1\n0 view\n0 finish\n");
+
+    // A header failure precedes activation. Ordinary inspection is not
+    // subject to the recording limit.
+    Graph large;
+    large.source("text",std::string(3*1024*1024,'<'));
+    reject([&]{large.record(true);});
+    CHECK(!large.recording() && large.inspect(true).size()>fieldLimit);
+    large.record(false);
+    CHECK(large.stopRecording()=="TESSEL/METADATA/1\n0 finish\n");
+}
+int main() try {
+    interactive();
+    inputs();
+    models();
+    oversizedInput();
+    sessionLimit();
+    invalidPayload();
+    oversizedModel();
+    oversizedText();
+    oversizedStart();
+}
 catch (const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

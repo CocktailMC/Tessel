@@ -15,7 +15,6 @@
 
 namespace tessel {
 using Id = std::size_t;
-constexpr std::size_t maxTapeSize=64*1024*1024;
 struct Graph::Jobs {
     struct Task {
         Scope scope;
@@ -29,7 +28,8 @@ struct Graph::Jobs {
     };
     std::vector<std::unique_ptr<Task>> tasks;
     bool dispatching = false;
-    bool recording = false, payloads = false, overflow = false;
+    bool recording = false, payloads = false;
+    std::exception_ptr recordingError;
     std::string tape;
     std::uint64_t nextScope = 1;
     Id nextWire = 0;
@@ -669,24 +669,27 @@ void Graph::transaction(const std::function<void()>& changes, bool preview) {
         impl->sealed = true;
         impl->editing = false;
         ++impl->revision;
-        if (recording() && !preview) {
-            auto line = detail::output();
-            line << "edit";
+        if (recording() && !preview) note("edit",[&](std::string& line) {
             for (auto& [id,d] : saved->domains)
-                if (!impl->domains.contains(id) && !d.parent) line << " remove " << id;
+                if (!impl->domains.contains(id) && !d.parent) line+=" remove "+std::to_string(id);
             for (auto& wire : saved->wires) {
                 if (!saved->wireIndex.contains(wire.serial) || impl->wireIndex.contains(wire.serial)) continue;
                 if (!impl->slots[wire.src].token || !impl->slots[wire.dst].token) continue;
-                line << " cut " << detail::field(saved->path(wire.dst));
+                line+=" cut";
+                detail::appendField(line,saved->path(wire.dst));
             }
             std::map<Id,Impl::Wire> ordered;
             for (auto& wire : impl->wires)
                 if (impl->wireIndex.contains(wire.serial) && !saved->wireIndex.contains(wire.serial))
                     ordered.emplace(wire.serial,wire);
-            for (auto& [serial,w] : ordered)
-                line << " link " << serial << ' ' << detail::field(impl->path(w.src)) << ' ' << detail::field(impl->path(w.dst)) << ' ' << int(w.policy);
-            note(line.str()+" end");
-        }
+            for (auto& [serial,w] : ordered) {
+                line+=" link "+std::to_string(serial);
+                detail::appendField(line,impl->path(w.src));
+                detail::appendField(line,impl->path(w.dst));
+                line+=" "+std::to_string(int(w.policy));
+            }
+            line+=" end";
+        });
     } catch (...) {
         impl = saved;
         if (preview) jobs->nextWire = nextSerial;
@@ -746,7 +749,6 @@ std::string_view typeName(std::type_index t) {
 }
 std::string encode(const std::any& a) {
     if (!a.has_value() || a.type()==typeid(Unit)) return {};
-    if (auto p=std::any_cast<std::string>(&a)) return *p;
     if (auto p=std::any_cast<std::int64_t>(&a)) return std::to_string(*p);
     if (auto p=std::any_cast<int>(&a)) return std::to_string(*p);
     if (auto p=std::any_cast<bool>(&a)) return *p ? "1" : "0";
@@ -754,8 +756,8 @@ std::string encode(const std::any& a) {
         std::string data;
         for (std::size_t i=0; i<rows->size(); ++i) {
             auto& item = rows->at(i);
-            data += std::to_string(item.key)+" "+detail::field(item.label);
-            if (data.size()>detail::maxFieldSize) throw std::invalid_argument("list recording field too large");
+            data+=std::to_string(item.key);
+            detail::appendField(data,item.label,detail::maxFieldSize);
         }
         return data;
     }
@@ -796,11 +798,14 @@ std::any decode(std::type_index t,const std::string& s) {
 }
 }
 std::string Graph::inspect(bool values) const {
-    using detail::quote;
+    return graphJson(values,std::string::npos);
+}
+std::string Graph::graphJson(bool values,std::size_t limit) const {
     auto& g = *impl;
     if (g.busy || g.editing) throw std::logic_error("inspection requires a safe point");
     constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes","resetFold"};
     auto out = detail::output();
+    detail::JsonQuote quote{out,limit};
     out << "{\"version\":1,\"frame\":" << g.frame << ",\"revision\":" << g.revision
         << ",\"queued\":" << g.external.size()+g.deferred.size() << ",\"nodes\":[";
     bool first=true;
@@ -822,6 +827,8 @@ std::string Graph::inspect(bool values) const {
                 // Inspection never traverses off-screen items.
                 if (auto list=std::any_cast<ListModel>(&s.committed))
                     out << ",\"size\":" << list->size();
+                else if (auto text=std::any_cast<std::string>(&s.committed))
+                    out << ",\"value\":" << quote(*text);
                 else out << ",\"value\":" << quote(encode(s.committed));
             }
             out << '}';
@@ -849,7 +856,7 @@ std::string Graph::inspect(bool values) const {
         out << d.wire;
     }
     out << "]}";
-    return out.str();
+    return std::move(out).str();
 }
 Id Graph::lookup(const std::string& path) const {
     for (auto& n:impl->nodes) if (n.live)
@@ -869,25 +876,38 @@ Id Graph::rewire(std::uint64_t revision,Id serial,const std::string& path,Policy
 }
 
 bool Graph::recording() const { return jobs->recording; }
-bool Graph::recordingPayloads() const { return recording() && jobs->payloads && !jobs->overflow; }
-void Graph::note(std::string line) {
-    if (!recording() || jobs->overflow) return;
+void Graph::note(std::string line,const std::function<void(std::string&)>& append) {
+    if (!recording() || jobs->recordingError) return;
     if (!jobs->payloads) line = std::to_string(impl->frame)+" "+line.substr(0,line.find(' '));
-    // Keep the application running even if a long session outgrows the
-    // replay budget. Report failure at stop, never return a partial tape.
-    if (jobs->payloads && line.size()>=maxTapeSize-jobs->tape.size()) {
-        jobs->overflow=true;
-        std::string{}.swap(jobs->tape);
-        return;
+    else {
+        // Serialization is observational. Drop the tape on a size limit,
+        // but let invalid payloads and other programming errors propagate.
+        try {
+            if (append) append(line);
+            if (line.size()>=detail::maxTapeSize-jobs->tape.size())
+                throw detail::RecordingLimit{detail::maxTapeSize};
+        } catch (const detail::RecordingLimit&) {
+            jobs->recordingError=std::current_exception();
+            std::string{}.swap(jobs->tape);
+            return;
+        }
     }
     jobs->tape+=line;
     jobs->tape+='\n';
 }
 void Graph::noteSource(Id s,const Any& a,std::uint64_t origin,Id horizon) {
-    if (!recordingPayloads()) { note("input"); return; }
-    auto data=encode(a);
-    (void)decode(a.type(),data);
-    note("input "+std::to_string(origin)+" "+std::to_string(horizon)+" "+detail::field(impl->path(s))+" "+detail::field(data));
+    note("input",[&](std::string& line) {
+        line+=" "+std::to_string(origin)+" "+std::to_string(horizon);
+        detail::appendField(line,impl->path(s));
+        if (auto text=std::any_cast<std::string>(&a)) detail::appendField(line,*text);
+        else {
+            auto data=encode(a);
+            // ListModel already enforces unique keys. Rebuilding the model
+            // just to validate a write would duplicate every row and index.
+            if (a.type()!=typeid(ListModel)) (void)decode(a.type(),data);
+            detail::appendField(line,data);
+        }
+    });
 }
 std::string Graph::modelChecks() const {
     // FNV-1a 64 detects accidental changes to trusted inputs. Use fixed-width
@@ -920,6 +940,7 @@ std::string Graph::modelChecks() const {
             auto [it,fresh]=seen.try_emplace(list->identity().get());
             if (fresh) it->second=checksum(*list);
             checks<<std::setw(16)<<it->second;
+            if (checks.view().size()>detail::maxFieldSize) throw detail::RecordingLimit{};
         }
     }
     return checks.str();
@@ -930,11 +951,13 @@ void Graph::record(bool payloads) {
         throw std::logic_error("start recording on a fresh idle graph");
     if (payloads) {
         auto checks=modelChecks();
-        auto header=detail::field(inspect(true));
-        jobs->tape=checks.empty() ? "TESSEL/1 "+header+"\n"
-                                  : "TESSEL/2 "+header+" "+detail::field(checks)+"\n";
+        std::string tape=checks.empty() ? "TESSEL/1" : "TESSEL/2";
+        detail::appendField(tape,graphJson(true,detail::maxFieldSize));
+        if (!checks.empty()) detail::appendField(tape,checks);
+        tape+='\n';
+        jobs->tape=std::move(tape);
     } else jobs->tape="TESSEL/METADATA/1\n";
-    jobs->overflow=false;
+    jobs->recordingError=nullptr;
     jobs->payloads=payloads;
     jobs->recording=true;
 }
@@ -942,7 +965,7 @@ std::string Graph::stopRecording() {
     if (!recording() || impl->editing || impl->busy) throw std::logic_error("no active recording at safe point");
     note("finish");
     jobs->recording=false;
-    if (jobs->overflow) throw std::invalid_argument("recording too large");
+    if (jobs->recordingError) std::rethrow_exception(std::exchange(jobs->recordingError,nullptr));
     return std::move(jobs->tape);
 }
 
@@ -951,7 +974,7 @@ void Graph::replay(const std::string& tape,Column* ui) {
     if (impl->busy || jobs->dispatching || replaying || recording() || impl->frame || impl->revision ||
         !impl->external.empty() || runningTasks() || (ui && &ui->graph()!=this))
         throw std::logic_error("replay requires a fresh idle graph");
-    if (tape.size()>maxTapeSize) throw std::invalid_argument("recording too large");
+    if (tape.size()>detail::maxTapeSize) throw std::invalid_argument("recording too large");
     auto saved = impl;
     auto serial = jobs->nextWire;
     impl = std::make_shared<Impl>(*saved);
@@ -969,7 +992,7 @@ void Graph::play(const std::string& tape,Column* ui) {
     std::istringstream in(tape);
     in.imbue(std::locale::classic());
     std::string op;
-    if (!(in>>op) || (op!="TESSEL/1" && op!="TESSEL/2") || readField(in)!=inspect(true))
+    if (!(in>>op) || (op!="TESSEL/1" && op!="TESSEL/2") || readField(in)!=graphJson(true,detail::maxFieldSize))
         throw std::invalid_argument("recording version or initial graph mismatch");
     if (op=="TESSEL/2") {
         auto checks=readField(in);
@@ -1039,7 +1062,7 @@ void Graph::play(const std::string& tape,Column* ui) {
                 int width,height;
                 require(bool(in>>width>>height) && width>=0 && height>=0);
                 ui->display(width,height,readField(in));
-                require(readField(in)==ui->rowsJson(true));
+                require(readField(in)==ui->rowsJson(true,detail::maxFieldSize));
             } else if (op=="pop") ui->popFocus();
             else if (op=="push" || op=="invoke" || op=="focus") {
                 std::uint64_t id;

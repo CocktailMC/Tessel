@@ -174,6 +174,31 @@ void lineSource() {
     copy.replay(tape);
     CHECK(copy.modelSize(source)==4 && copy.modelItem(source,0)==rows[0]);
 }
+
+void oversizedView() {
+    Scene s;
+    auto& g=s.g;
+    // The model fits in a field. Its visible '&' characters expand sixfold
+    // in the JSON snapshot, crossing the limit on the first update.
+    ListItem input[]={{42,std::string(3*1024*1024,'&')},{7,"茶"}};
+    g.record(true);
+    g.set(s.data,input);
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==2);
+    g.route(CTG_TAB);
+    CHECK(g.editText(Edit::Insert,"茶"));
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==1);
+    g.route(CTG_ARROW_DOWN);
+    g.route(CTG_ENTER);
+    s.draw();
+    CHECK(g.read(s.selected.value)==7);
+    rejects(CTG_INVALID,[&]{(void)g.stop();});
+    rejects(CTG_STATE,[&]{(void)g.stop();});
+    g.set(s.data,rows);
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==0 && g.read(s.selected.value)==7);
+}
 }
 
 int main() try {
@@ -182,6 +207,7 @@ int main() try {
     extendQuery();
     transaction();
     replay();
+    oversizedView();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

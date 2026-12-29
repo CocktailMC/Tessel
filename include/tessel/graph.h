@@ -178,6 +178,8 @@ CTG_API ctg_status ctg_read_model_item(ctg_graph*,ctg_model_out,size_t index,ctg
 CTG_API ctg_status ctg_read_text(ctg_graph*,ctg_text_value_out,ctg_bytes*);
 CTG_API ctg_status ctg_inspect(ctg_graph*,uint32_t include_values,ctg_bytes*);
 CTG_API ctg_status ctg_svg(ctg_graph*,ctg_bytes*);
+// Once started, oversized payloads do not interrupt input or updates.
+// ctg_stop then ends recording and returns CTG_INVALID without a partial tape.
 CTG_API ctg_status ctg_record(ctg_graph*,uint32_t include_payloads);
 CTG_API ctg_status ctg_stop(ctg_graph*,ctg_bytes*);
 CTG_API ctg_status ctg_replay(ctg_graph*,const char*,size_t);

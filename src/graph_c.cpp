@@ -3,6 +3,7 @@
 #include <tessel/model_position.hpp>
 #include <tessel/paint.hpp>
 #include <tessel/search_panel.hpp>
+#include "debug_text.hpp"
 #include "editor.hpp"
 #ifdef CTG_GUI
 #include <tessel/native.hpp>
@@ -423,7 +424,7 @@ ctg_status ctg_stop(ctg_graph* g,ctg_bytes* out) {
 }
 ctg_status ctg_replay(ctg_graph* g,const char* data,size_t n) {
     return with(g,[&](auto& c){
-        if (!data || n>64*1024*1024) throw Failure{CTG_ARGUMENT,"invalid recording"};
+        if (!data || n>detail::maxTapeSize) throw Failure{CTG_ARGUMENT,"invalid recording"};
         c.ui.replay(std::string(data,n));
     });
 }

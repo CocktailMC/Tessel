@@ -317,6 +317,17 @@ def verify_file_recordings(exes):
         path.write_bytes(tape[:-4])
         reject("--search-replay", path, source)
 
+        # The first visible row expands past 16 MiB in JSON. The same
+        # file remains searchable, and no client saves a partial recording.
+        path.unlink()
+        source.write_bytes(b"&" * (3 * 1024 * 1024) + b"\ntarget")
+        for exe in exes:
+            assert output(exe, "--search-pick", source, "target") == b"2\ttarget\n"
+            p = subprocess.run([exe, "--search-pick", source, "target", "--record", path],
+                               capture_output=True, timeout=15)
+            assert p.returncode > 0 and b"recording field too large" in p.stderr, (exe, p)
+            assert not p.stdout and not path.exists()
+
 
 if __name__ == "__main__":
     verify(sys.argv[1:])

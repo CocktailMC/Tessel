@@ -1,4 +1,4 @@
-"""Run with panels FONT, search_list FONT or a Flow example --list/--text/--search/--search-file FONT."""
+"""Run with panels FONT, search_list FONT or Flow --list/--text/--search/--search-file/--search-overflow FONT."""
 import subprocess
 import sys
 import tempfile
@@ -235,17 +235,22 @@ def verify_search(rows):
 
 is_list = sys.argv[2:3] == ["--list"]
 is_text = sys.argv[2:3] == ["--text"]
-is_file = sys.argv[2:3] == ["--search-file"]
+overflow = sys.argv[2:3] == ["--search-overflow"]
+is_file = overflow or sys.argv[2:3] == ["--search-file"]
 is_flow_search = is_file or sys.argv[2:3] == ["--search"]
 is_search = Path(sys.argv[1]).name == "search_list"
 if is_file:
     tmp = tempfile.TemporaryDirectory()
     source = Path(tmp.name) / "items.txt"
     file_label = "蓝色铅笔/" + "资料目录/" * 80 + "说明🍵.md"
-    source.write_bytes(("\ufeff首行\r\n" + file_label + "\r\n" + "其他\n"*99996 + file_label + "\n尾行").encode())
+    # An oversized first snapshot must not prevent opening the window,
+    # filtering through the accessible editor or selecting a duplicate.
+    third = "&" * (3 * 1024 * 1024) if overflow else "其他"
+    source.write_bytes(("\ufeff首行\r\n" + file_label + "\r\n" + third + "\n" +
+                        "其他\n"*99995 + file_label + "\n尾行").encode())
     tape = Path(tmp.name) / "selection.tape"
     process = subprocess.Popen([sys.argv[1], "--search", sys.argv[3], source, "--record", tape],
-                               stdout=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE if overflow else None)
 else:
     process = subprocess.Popen(sys.argv[1:])
 try:
@@ -270,10 +275,15 @@ try:
 finally:
     if process.poll() is None:
         process.terminate()
-    output, _ = process.communicate(timeout=5)
+    output, error = process.communicate(timeout=5)
 if is_file:
     with tmp:
-        assert process.returncode == 0 and output == f"99999\t{file_label}\n".encode(), (process.returncode, output)
-        replay = subprocess.check_output([sys.argv[1], "--search-replay", tape, source], timeout=10)
-        assert replay == output, replay
-    print("AT-SPI file search, duplicate labels, retained selection and replay passed")
+        if overflow:
+            assert process.returncode > 0 and b"recording field too large" in error, (process.returncode, error)
+            assert not output and not tape.exists()
+            print("AT-SPI search and selection after recording overflow passed")
+        else:
+            assert process.returncode == 0 and output == f"99999\t{file_label}\n".encode(), (process.returncode, output)
+            replay = subprocess.check_output([sys.argv[1], "--search-replay", tape, source], timeout=10)
+            assert replay == output, replay
+            print("AT-SPI file search, duplicate labels, retained selection and replay passed")

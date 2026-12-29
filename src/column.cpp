@@ -647,10 +647,11 @@ bool Column::editText(TextEdit e) {
     if (e.kind!=Compose && e.kind!=Insert && !s.composition.preedit.empty()) return false;
     if (e.kind==Insert && e.text.empty()) return false;
     int count=detail::validateText(e.text);
-    if (graph().recordingPayloads()) {
-        graph().note("text "+std::to_string(int(e.kind))+" "+std::to_string(e.start)+" "+
-                     std::to_string(e.length)+" "+std::to_string(e.extend)+" "+detail::field(e.text));
-    } else if (graph().recording()) graph().note("text");
+    if (graph().recording()) graph().note("text",[&](std::string& line) {
+        line+=" "+std::to_string(int(e.kind))+" "+std::to_string(e.start)+" "+
+              std::to_string(e.length)+" "+std::to_string(e.extend);
+        detail::appendField(line,e.text);
+    });
     s.interactionDirty=true;
     s.entry.reset();
     if (e.kind==Compose) {
@@ -992,13 +993,12 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
 }
 
 void Column::noteView() const {
-    if (!graph().recordingPayloads()) {
-        graph().note("view");
-        return;
-    }
-    auto& v = snapshot();
-    graph().note("view "+std::to_string(v.width)+" "+std::to_string(v.height)+" "+
-                 detail::field(state->backendName)+" "+detail::field(rowsJson(true)));
+    graph().note("view",[&](std::string& line) {
+        auto& v=snapshot();
+        line+=" "+std::to_string(v.width)+" "+std::to_string(v.height);
+        detail::appendField(line,state->backendName);
+        detail::appendField(line,rowsJson(true,detail::maxFieldSize));
+    });
 }
 void Column::record(bool payloads) {
     if (state->capture || state->focus || !state->domains.empty() || state->interactionDirty)
@@ -1009,12 +1009,12 @@ void Column::record(bool payloads) {
 std::string Column::inspect(bool values) const {
     auto json = graph().inspect(values);
     json.pop_back();
-    return json + rowsJson(values);
+    return json + rowsJson(values,std::string::npos);
 }
-std::string Column::rowsJson(bool values) const {
-    using detail::quote;
+std::string Column::rowsJson(bool values,std::size_t limit) const {
     auto& view = snapshot();
     auto out = detail::output();
+    detail::JsonQuote quote{out,limit};
     out << ",\"width\":" << view.width << ",\"height\":" << view.height << ",\"rows\":[";
     bool first=true;
     for (auto& row:view.rows) {
@@ -1033,6 +1033,6 @@ std::string Column::rowsJson(bool values) const {
         out << '}';
     }
     out << "]}";
-    return out.str();
+    return std::move(out).str();
 }
 }

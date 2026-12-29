@@ -173,7 +173,7 @@ class Column {
     const Snapshot& display(int, int, std::string);
     struct State;
     std::unique_ptr<State> state;
-    std::string rowsJson(bool values) const;
+    std::string rowsJson(bool values, std::size_t limit) const;
     void noteView() const;
     void withRows(const std::function<void()>&);
     void synchronize() const;
