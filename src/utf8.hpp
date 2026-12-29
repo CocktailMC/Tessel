@@ -2,6 +2,12 @@
 #include <string_view>
 
 namespace tessel::detail {
+// The caller has already validated a non-empty UTF-8 string.
+inline std::string_view lastScalarBytes(std::string_view bytes) {
+    auto i=bytes.size()-1;
+    while (i && (static_cast<unsigned char>(bytes[i])&0xc0)==0x80) --i;
+    return bytes.substr(i);
+}
 // Consume one scalar. Layout replaces malformed input, editors also check validity.
 inline char32_t nextScalar(std::string_view& bytes, bool* valid=nullptr) {
     auto invalid=[&]() -> char32_t { if (valid) *valid=false; return 0xfffd; };

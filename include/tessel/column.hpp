@@ -38,6 +38,15 @@ struct TextField {
     EventOut<std::string> inserted;
     EventOut<Unit> submit;
 };
+enum class ClipboardAction { Copy, Cut, Paste };
+// A synchronous text-only backend. Return empty/false on failure.
+// Implementations must not re-enter the column or its graph.
+struct TextClipboard {
+    static constexpr std::size_t pasteLimit = 1024 * 1024; // resulting UTF-8 bytes
+    virtual ~TextClipboard() = default;
+    virtual std::string readText() = 0;
+    virtual bool writeText(const std::string&) = 0;
+};
 struct TextView {
     int anchor = 0, caret = 0;
     std::string preedit{};
@@ -193,6 +202,9 @@ public:
     TextField textField(std::string key, std::string label, std::string initial = {}, RowStyle = {42,16});
     // Routed to the current keyboard focus. Composition is transient and never inserts text.
     bool editText(TextEdit);
+    // Resolve the selection including earlier input in this batch. Only the
+    // resulting edits enter the graph and recording, never the clipboard I/O.
+    bool clipboard(ClipboardAction, TextClipboard&);
     const RowSnapshot* focusedField() const;
     // One layout box, stable index-based identities, only visible labels are materialized.
     ListPorts virtualList(std::string key, std::int64_t count,

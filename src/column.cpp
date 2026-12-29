@@ -663,6 +663,31 @@ bool Column::editText(TextEdit e) {
     }
     return true;
 }
+bool Column::clipboard(ClipboardAction action,TextClipboard& clipboard) {
+    using enum ClipboardAction;
+    if (!focusedField() || !state->composition.preedit.empty() || graph().replaying) return false;
+    const auto& field=*state->target(*state->focus).field;
+    auto preview=graph().previewFold(field.input.erase(),field.state.erase());
+    if (!preview.has_value()) return false;
+    const auto& editor=std::any_cast<const detail::Editor&>(preview);
+    auto [lo,hi]=std::minmax(editor.anchor,editor.caret);
+    auto first=lo==hi ? 0 : detail::byteAt(editor.value,lo);
+    auto length=detail::byteAt(std::string_view(editor.value).substr(first),hi-lo);
+    switch (action) {
+    case Copy: case Cut:
+        if (!length || !clipboard.writeText(editor.value.substr(first,length))) return false;
+        return action==Copy || editText({EditKind::Backspace});
+    case Paste: {
+        auto text=clipboard.readText();
+        if (text.empty() || text.size()>TextClipboard::pasteLimit ||
+            editor.value.size()-length>TextClipboard::pasteLimit-text.size()) return false;
+        try { detail::validateText(text); }
+        catch (const std::invalid_argument&) { return false; }
+        return editText({EditKind::Insert,std::move(text)});
+    }
+    }
+    return false;
+}
 void Column::route(Input in) {
     synchronize();
     auto& s = *state;

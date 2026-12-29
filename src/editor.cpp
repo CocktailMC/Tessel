@@ -76,47 +76,55 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     out.line={r.x+pad,r.y+top,std::max(0.f,r.w-2*pad-2),r.h-top};
     out.caret=edit.caret;
     out.anchor=edit.anchor;
-    std::string display=row.text;
+    std::string_view display=row.text;
+    std::string composed;
     if (!edit.preedit.empty()) {
         out.begin=std::min(edit.anchor,edit.caret);
+        int end=std::max(edit.anchor,edit.caret);
         auto start=byteAt(display,out.begin);
-        display.replace(start,byteAt(display,std::max(edit.anchor,edit.caret))-start,edit.preedit);
+        composed.assign(display);
+        composed.replace(start,byteAt(display,end)-start,edit.preedit);
+        display=composed;
+        count=count-(end-out.begin)+composing;
         out.end=out.begin+composing;
         out.caret=out.begin+edit.start;
         out.anchor=out.caret+edit.length;
-    }
-    std::vector<std::size_t> bytes{0};
-    std::vector<char32_t> scalars;
-    std::string_view rest(display);
-    while (!rest.empty()) {
-        scalars.push_back(nextScalar(rest));
-        bytes.push_back(display.size()-rest.size());
     }
     auto advance=[&](char32_t before,char32_t cp) {
         // SVG uses an estimate. Native measurements use the same font as ct_text.
         if (measure) return float(std::max(0,measure(row.pixels,before,cp)));
         return row.pixels*(cp<128 ? 0.6f : 1.f);
     };
-    // Keep the caret visible. The first visible glyph has no preceding kerning pair.
+    // Walk back from the caret instead of allocating two arrays for the
+    // entire pasted line. Only the first visible glyph loses its kerning pair.
     int first=row.focused ? out.caret : 0;
+    auto begin=first==count ? display.size() : byteAt(display,first);
+    char32_t following=0;
     float tail=0;
     while (first>0) {
-        auto cp=scalars[first-1];
+        auto bytes=lastScalarBytes(display.substr(0,begin));
+        auto size=bytes.size();
+        auto cp=nextScalar(bytes);
+        if (first<out.caret) tail+=advance(cp,following);
         if (tail+advance(0,cp)>out.line.w) break;
         --first;
-        if (first>0) tail+=advance(scalars[first-1],cp);
+        begin-=size;
+        following=cp;
     }
     out.first=first;
     out.stops.push_back(0);
     char32_t previous=0;
-    auto end=std::size_t(first);
-    while (end<scalars.size()) {
-        float next=out.stops.back()+advance(previous,scalars[end]);
+    auto end=begin;
+    auto rest=display.substr(begin);
+    while (!rest.empty()) {
+        auto cp=nextScalar(rest);
+        float next=out.stops.back()+advance(previous,cp);
         if (next>out.line.w) break;
         out.stops.push_back(next);
-        previous=scalars[end++];
+        end=display.size()-rest.size();
+        previous=cp;
     }
-    out.visible=display.substr(bytes[first],bytes[end]-bytes[first]);
+    out.visible=display.substr(begin,end-begin);
     return out;
 }
 void paintField(Painter& p,const RowSnapshot& row,const Advance& measure) {

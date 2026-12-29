@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace tessel {
 static detail::Advance metrics(ct_frame* raw) {
@@ -30,6 +31,14 @@ void paint(Frame f, const Snapshot& view) {
 }
 
 namespace {
+struct NativeClipboard final : TextClipboard {
+    std::string readText() override {
+        std::unique_ptr<char,decltype(&SDL_free)> bytes(SDL_GetClipboardText(),SDL_free);
+        if (!bytes || std::string_view(bytes.get()).size()>pasteLimit) return {};
+        return bytes.get();
+    }
+    bool writeText(const std::string& text) override { return SDL_SetClipboardText(text.c_str()); }
+};
 struct Client {
     Column& column;
 #ifdef TESSEL_TESTING
@@ -102,6 +111,19 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             if (c.focusedField()) return c.editText({EditKind::End,{},-1,0,key.shift});
             key.kind=ListEnd;
             break;
+        case SDLK_C: case SDLK_X: case SDLK_V: {
+            // Leave AltGr and desktop shortcuts to the platform.
+#ifdef __APPLE__
+            constexpr auto shortcut=SDL_KMOD_GUI;
+#else
+            constexpr auto shortcut=SDL_KMOD_CTRL;
+#endif
+            auto mods=e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT|SDL_KMOD_SHIFT|SDL_KMOD_MODE);
+            if (key.repeat || !(mods & shortcut) || (mods & ~shortcut)) return false;
+            NativeClipboard clipboard;
+            return c.clipboard(e.key.key==SDLK_C ? ClipboardAction::Copy :
+                               e.key.key==SDLK_X ? ClipboardAction::Cut : ClipboardAction::Paste,clipboard);
+        }
         case SDLK_A:
             return (e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) && c.editText({EditKind::SelectAll});
         default: return false;

@@ -1,4 +1,5 @@
 #include <tessel/paint.hpp>
+#include "editor.hpp"
 #include <iostream>
 
 using namespace tessel;
@@ -128,6 +129,34 @@ void editing() {
     CHECK(!ui.focusedField() && s.update().rows[0].editor->preedit.empty());
 }
 
+void measuredViewport() {
+    RowSnapshot row{};
+    row.bounds={0,0,44,42}; // 22px after padding and caret
+    row.pixels=16;
+    row.text="A中🍵Z";
+    row.focused=true;
+    row.editor=TextView{1,3};
+    auto measure=[](int,char32_t before,char32_t cp) {
+        if (cp==U'🍵') return before ? 10 : 14;
+        if (cp<128) return 5;
+        return before ? 9 : 12;
+    };
+    auto line=detail::layoutField(row,measure);
+    CHECK(line.first==1 && line.visible=="中🍵");
+    CHECK(line.x(0)==10 && line.x(1)==10 && line.x(2)==22 && line.x(3)==32);
+    CHECK(line.hit(15)==1 && line.hit(16)==2 && line.hit(27)==3);
+    row.editor=TextView{3,1,"字🍵",2,0};
+    line=detail::layoutField(row,measure);
+    CHECK(line.visible=="字🍵" && line.begin==1 && line.end==3 && line.caret==3);
+    row.editor=TextView{4,4};
+    row.focused=false;
+    CHECK(detail::layoutField(row,measure).visible=="A中");
+    row.bounds.w=23;
+    row.focused=true;
+    line=detail::layoutField(row,measure);
+    CHECK(line.visible.empty() && line.first==4 && line.hit(0)==4);
+}
+
 void invalidAndLifecycle() {
     Graph g;
     Column ui(g);
@@ -175,6 +204,7 @@ void privateMetadata() {
 int main() try {
     composition();
     editing();
+    measuredViewport();
     invalidAndLifecycle();
     privateMetadata();
 } catch (const std::exception& e) {

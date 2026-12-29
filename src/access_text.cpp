@@ -60,15 +60,10 @@ TextChange AccessibleText::changeFrom(const AccessibleText& before) const {
         b=next;
         ++start;
     }
-    auto last=[](std::string_view bytes) {
-        auto i=bytes.size()-1;
-        while (i && (static_cast<unsigned char>(bytes[i])&0xc0)==0x80) --i;
-        return bytes.substr(i);
-    };
     int suffix=0;
     while (!a.empty() && !b.empty()) {
-        auto tail=last(a);
-        if (tail!=last(b)) break;
+        auto tail=lastScalarBytes(a);
+        if (tail!=lastScalarBytes(b)) break;
         a.remove_suffix(tail.size());
         b.remove_suffix(tail.size());
         ++suffix;

@@ -482,6 +482,24 @@ const Graph::Any& Graph::internalRead(Slot s) const {
     if (!impl->sealed || impl->busy) throw std::logic_error("read requires an idle, validated graph");
     return impl->slots[id].committed;
 }
+// For the column's private, pure editor fold only. Resolve commands like
+// SelectAll + Cut without running effects, committing a tick or keeping a
+// second selection that could outlive discarded inputs or an unmount.
+Graph::Any Graph::previewFold(Slot source, Slot state) const {
+    auto result=internalRead(state);
+    const auto& g=*impl;
+    auto src=check(source);
+    const auto& node=g.nodes[g.slots[check(state)].node];
+    if (node.op!=Op::Fold) throw std::logic_error("expected an editor fold");
+    auto incoming=g.slots[node.first].incoming;
+    if (!incoming) return {};
+    const auto& wire=g.wires[*incoming];
+    if (wire.src!=src || wire.policy!=Policy::Immediate) return {};
+    for (const auto& message:g.external)
+        if (message.slot==src && wire.serial<message.horizon)
+            result=node.eval(result,message.data);
+    return result;
+}
 void Graph::tick() {
     validate();
     if (jobs->dispatching || impl->busy) throw std::logic_error("recursive graph execution");
