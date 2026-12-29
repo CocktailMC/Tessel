@@ -60,6 +60,34 @@ cmake --build build-graph --target search_list -j2
 ./build-graph/search_list --verify
 ```
 
+## 备用字体
+
+如果搜索结果中的“🍵”显示为问号，可在启动应用前用 `TESSEL_FALLBACK_FONTS` 指定包含该字符的单色字体。图窗口、即时模式和三种语言的原生示例都使用这项设置。主字体仍由窗口参数指定。
+
+下面的 Linux 示例使用 Noto Sans、中文字体和单色 Noto Emoji。先确认三款字体均已安装，且 `EMOJI` 指向非空的字体文件路径。也可直接填写本机的字体路径。
+
+```sh
+cmake --build build --target flow_cpp -j2
+LATIN="$(fc-match -f '%{file}' 'Noto Sans:charset=0041')"
+CJK="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
+EMOJI="$(fc-list -f '%{file}\n' ':family=Noto Emoji:charset=1f375:color=false' | head -n 1)"
+printf '%s\n' '中国地图/资料目录/说明🍵.md' '项目计划.txt' > build/font-example.txt
+TESSEL_FALLBACK_FONTS="$CJK:$EMOJI" ./build/flow_cpp --search "$LATIN" build/font-example.txt
+```
+
+- Linux 用冒号分隔多个文件路径，Windows 用分号。空项和重复路径会跳过。不设置时只使用主字体。备用字体按字号和路径顺序在需要时打开。打不开的备用文件会产生 SDL 警告并跳过，主字体打不开时窗口启动失败。
+- 每个 Unicode 标量优先使用主字体，缺字时按配置顺序尝试备用字体，最后使用问号。主字体决定基线和行距。只在相邻字符使用同一字体时计算字偶间距。折行、省略、鼠标定位、选区和输入法光标共用这套度量规则。
+- 原生渲染使用单色字形。建议使用轮廓字体，部分仅含彩色图层的字体无法提供可用字形。多码点表情仍按标量处理。复制、辅助技术、录制和回放保留原文。SVG 导出仍用估算字宽和查看器字体。
+
+启用字体回归测试需要 GUI 构建和 SDL3_ttf，运行时无需显示器或 GPU。测试使用缺少“你”和“🍵”的拉丁字体、支持“你”但缺少“🍵”的中文字体，以及支持“🍵”的单色字体。CMake 的测试参数在所有平台均用分号分隔。
+
+```sh
+cmake -S . -B build -DTESSEL_TEST_FONTS="$LATIN;$CJK;$EMOJI"
+cmake --build build --target font_fallback_test -j2
+ctest --test-dir build -R font_fallback --output-on-failure
+cmake -S . -B build -DTESSEL_TEST_FONTS=
+```
+
 ## 端口和时序
 
 | 端口 | 类型 | 何时产生输出 |

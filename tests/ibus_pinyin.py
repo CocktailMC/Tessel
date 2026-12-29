@@ -277,7 +277,8 @@ def main():
     # Never inherit a desktop, existing input context or personal dictionary.
     with tempfile.TemporaryDirectory(prefix="tessel-ibus-", dir="/tmp") as directory:
         root = Path(directory)
-        env = {key: os.environ[key] for key in ("PATH", "USER", "VK_DRIVER_FILES", "LD_LIBRARY_PATH")
+        env = {key: os.environ[key] for key in ("PATH", "USER", "VK_DRIVER_FILES", "LD_LIBRARY_PATH",
+                                                "TESSEL_FALLBACK_FONTS")
                if key in os.environ}
         env.update(HOME=directory, LANG="C.UTF-8", SDL_VIDEO_DRIVER="x11", GDK_BACKEND="x11",
                    GTK_IM_MODULE="ibus", XMODIFIERS="@im=ibus", NO_AT_BRIDGE="1")

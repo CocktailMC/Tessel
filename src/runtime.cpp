@@ -1,4 +1,4 @@
-#include <list>
+#include "font.hpp"
 #include "renderer.hpp"
 #include "window.hpp"
 #include <tessel/layout.hpp>
@@ -114,56 +114,28 @@ struct D3DRenderer : tessel::Renderer {
     }
 };
 #endif
-struct Font {
-    std::unique_ptr<TTF_Font,decltype(&TTF_CloseFont)> face;
-    struct Entry {
-        std::shared_ptr<tessel::Texture> texture;
-        std::list<char32_t>::iterator age;
-    };
-    std::list<char32_t> recent;
-    std::map<char32_t,Entry> cache;
-    Font(const char* path,int px):face(own<TTF_CloseFont>(TTF_OpenFont(path,float(px)))) {}
-    char32_t lookup(char32_t cp) {
-        return TTF_FontHasGlyph(face.get(),cp) ? cp : U'?';
-    }
-    tessel::Metrics measure(char32_t prev, char32_t cp) {
-        int advance=0, kern=0;
-        cp=lookup(cp);
-        check(TTF_GetGlyphMetrics(face.get(),cp,nullptr,nullptr,nullptr,nullptr,&advance));
-        if (prev) TTF_GetGlyphKerning(face.get(),lookup(prev),cp,&kern);
-        return {advance+kern,kern};
-    }
-    std::shared_ptr<tessel::Texture> texture(tessel::Renderer* r,char32_t cp) {
-        cp=lookup(cp);
-        if (auto it=cache.find(cp); it!=cache.end()) {
-            recent.splice(recent.begin(),recent,it->second.age);
-            return it->second.texture;
-        }
-        auto surface=own<SDL_DestroySurface>(TTF_RenderGlyph_Blended(face.get(),cp,{255,255,255,255}));
-        auto tex=r->upload(surface.get());
-        recent.push_front(cp);
-        cache.emplace(cp,Entry{tex,recent.begin()});
-        if (cache.size()>1024) {
-            cache.erase(recent.back());
-            recent.pop_back();
-        }
-        return tex;
-    }
-};
+std::vector<std::string> windowFonts(const char* primary) {
+    auto extra=SDL_getenv("TESSEL_FALLBACK_FONTS");
+    return tessel::detail::fontPaths(primary,extra ? extra : "");
+}
 }
 
 struct ct_frame {
     tessel::Renderer* renderer;
-    std::string path,backend;
-    std::map<int,Font> fonts;
+    const std::vector<std::string> paths;
+    std::string backend;
+    std::map<int,tessel::detail::Font> fonts;
     int width=0,height=0;
     float x=-1,y=-1;
     uint64_t active=0;
     bool down=false,up=false,quit=false,failed=false;
 
-    ct_frame(tessel::Renderer* r,const char* file,const char* driver):renderer(r),path(file),
+    ct_frame(tessel::Renderer* r,const char* file,const char* driver):renderer(r),paths(windowFonts(file)),
         backend(std::string(SDL_GetCurrentVideoDriver())+" / "+driver) {
-        fonts.try_emplace(16,path.c_str(),16);
+        font(16);
+    }
+    tessel::detail::Font& font(int px) {
+        return fonts.try_emplace(px,paths,px).first->second;
     }
     template<class F> void protect(F f) noexcept {
         if (failed) return;
@@ -200,26 +172,25 @@ void probeInk(ct_frame* f, SDL_Rect area, int* ink) {
 #endif
 
 int tessel::detail::glyphAdvance(ct_frame* f,int px,char32_t before,char32_t current) {
-    auto& font=f->fonts.try_emplace(px,f->path.c_str(),px).first->second;
-    return font.measure(before,current).advance;
+    return f->font(px).measure(before,current).advance;
 }
 
 void ct_text(ct_frame* f,ct_rect r,const char* text,int px,uint32_t rgb,int align) {
     if (!text || !visible(r)) return;
     f->protect([&] {
         px=std::clamp(px,1,256);
-        auto& font=f->fonts.try_emplace(px,f->path.c_str(),px).first->second;
+        auto& font=f->font(px);
         float y=r.y;
         float bottom=std::min(r.y+r.h,float(f->height));
         if (y>=bottom || r.x>=f->width || r.x+r.w<=0) return;
-        int step=std::max(1,TTF_GetFontLineSkip(font.face.get()));
+        int step=font.lineSkip();
         tessel::layoutLines(text,int(r.w),[&](char32_t a,char32_t b){
             return font.measure(a,b);
         },tessel::Align(align),[&](tessel::Line&& line) {
             for (auto g:line.glyphs) {
                 if (g.code==U' ' || r.x+g.x>=f->width) continue;
-                auto tex=font.texture(f->renderer,g.code);
-                ct_rect dst{r.x+g.x,y,float(tex->w),float(tex->h)};
+                auto [tex,offset]=font.image(*f->renderer,g.code);
+                ct_rect dst{r.x+g.x,y+offset,float(tex->w),float(tex->h)};
                 if (dst.x+dst.w>0 && dst.y+dst.h>0)
                     f->renderer->glyph(dst,r,rgb,tex);
             }
