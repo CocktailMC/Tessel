@@ -1,6 +1,7 @@
 #pragma once
 #include "graph.hpp"
 #include "tessel.h"
+#include <filesystem>
 #include <span>
 #include <string_view>
 
@@ -79,6 +80,8 @@ public:
     explicit ListModel(std::vector<ListItem>);
     // LF or CRLF, optional UTF-8 BOM. Keys are one-based source line numbers.
     static ListModel fromLines(std::string_view text);
+    // Read a stable regular file (up to INT32_MAX bytes) without a whole-file buffer.
+    static ListModel fromFile(const std::filesystem::path& path);
     std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
     // Total rows in the shared backing store, including non-matches.
     std::size_t retainedRows() const { return data ? data->size() : 0; }

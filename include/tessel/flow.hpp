@@ -74,6 +74,9 @@ public:
     auto modelLines(const char* key,std::string_view text) {
         return get<ctg_model_out>(ctg_model_lines,key,ctg_bytes{text.data(),text.size()});
     }
+    auto modelFile(const char* key,const char* path) {
+        return get<ctg_model_out>(ctg_model_file,key,path);
+    }
     auto modelFilter(const char* key) { return get<ctg_model_filter_ports>(ctg_model_filter,key); }
     auto modelPosition(const char* key) { return get<ctg_model_position_ports>(ctg_model_position,key); }
     auto keyedList(const char* key,uint32_t height=32,uint32_t limit=0) {

@@ -173,14 +173,8 @@ int main(int argc,char** argv) {
         ctg_keyed_list_ports items;
         ctg_model_position_ports position;
         ctg_index_ports selected;
-        if (source) {
-            size_t length;
-            char* data=read_file(source,INT32_MAX,&length);
-            if (!data) goto end;
-            ctg_status status=ctg_model_lines(g,"file",(ctg_bytes){data,length},&model);
-            free(data);
-            TRY(status);
-        } else TRY(search_data(g,&model));
+        if (source) TRY(ctg_model_file(g,"file",source,&model));
+        else TRY(search_data(g,&model));
         TRY(ctg_text_field(g,"query","输入关键词筛选",(ctg_bytes){0},&field));
         // Select the previous numeric layout only from its header, never from a view.
         const char* marker=tape ? strstr(tape,"{\"key\":\"matches\",\"op\":\"map\"") : NULL;

@@ -122,6 +122,9 @@ CTG_API ctg_status ctg_model_source(ctg_graph*,const char* key,const ctg_list_it
 // Create a source from up to INT32_MAX bytes of UTF-8 (optional BOM, LF or CRLF).
 // Lines are copied, including empty ones. Keys start at 1. A final LF ends the last line.
 CTG_API ctg_status ctg_model_lines(ctg_graph*,const char* key,ctg_bytes text,ctg_model_out*);
+// Same snapshot from a regular file. Keep it stable until return. path is UTF-8.
+// CTG_INVALID for malformed data or oversize files, CTG_RUNTIME for I/O errors.
+CTG_API ctg_status ctg_model_file(ctg_graph*,const char* key,const char* path,ctg_model_out*);
 CTG_API ctg_status ctg_set_model(ctg_graph*,ctg_model_out,const ctg_list_item*,size_t count);
 CTG_API ctg_status ctg_model_filter(ctg_graph*,const char* key,ctg_model_filter_ports*);
 // first resets to zero when the ordered model changes, even at equal size.

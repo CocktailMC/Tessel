@@ -48,7 +48,7 @@ git -c core.quotepath=false ls-files > build/files.txt
 ./build/search_list "$FONT" build/files.txt
 ```
 
-自定义文件采用 UTF-8，每行一个条目，行号从 1 开始，允许重复标签。程序一次读入文件，按匹配位置共享原始数据，只为可见项生成绘制命令。查询在 UI 线程执行，追加字符时可[只检查上次匹配的行](scale.md#连续输入与资源回收)。缩短或改写查询可能需要扫描全表。
+自定义文件遵循 [Flow 的 UTF-8 文件规则](flow-v1.md#文件格式和内存)。每行一个条目，行号从 1 开始，保留空行和重复标签，忽略开头的一个 BOM。请使用没有制表符和控制字符的单行文本，支持 LF 和 CRLF。程序分块加载文件，按匹配位置共享原始数据，只为可见项生成绘制命令。查询在 UI 线程执行，追加字符时可[只检查上次匹配的行](scale.md#连续输入与资源回收)。缩短或改写查询可能需要扫描全表。
 
 用 `--record` 录制真实操作，正常关闭窗口后写入文件。输入、候选文本、可见行和选择都可能出现在录制中。回放时保留相同的行内容和顺序，省略数据文件则使用内置示例。新版记录会校验整个初始列表，屏外行的变化也可能导致回放失败。`search_list` 与 [Flow 三语言文件搜索](flow-v1.md#录制文件搜索)使用不同的图，回放时请使用对应的程序。以下示例使用两个构建目录，回放和 `--verify` 不依赖桌面会话。
 
@@ -59,6 +59,8 @@ cmake --build build-graph --target search_list -j2
 ./build-graph/search_list --replay build/search.tape build/files.txt > build/search.svg
 ./build-graph/search_list --verify
 ```
+
+旧版 `search_list` 会把文件开头的 BOM 计入首行文本。若旧录制所用的文件带 BOM，在副本开头再加一个 BOM 后用副本回放，例如 `(printf '\357\273\277' && cat original.txt) > build/legacy-copy.txt`。若旧文件最后以单独的 CR 结尾，请在副本中删掉这个 CR。Flow 三语言录制和新建的录制无需转换。
 
 ## 备用字体
 

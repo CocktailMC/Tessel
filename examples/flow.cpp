@@ -144,7 +144,7 @@ static void saveNewRecording(const char* path,const std::string& tape) {
 static void searchDemo(Graph& g,const std::string& action,const char* argument,
                        const char* source,const char* recording,int32_t rank=1) {
     auto data=[&] {
-        if (source) return g.modelLines("file",readFile(source,INT32_MAX));
+        if (source) return g.modelFile("file",source);
         std::vector<ListItem> rows;
         rows.reserve(100000);
         for (uint32_t key=1;key<=100000;++key)

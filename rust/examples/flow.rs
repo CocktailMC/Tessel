@@ -109,10 +109,7 @@ fn search_demo(
     recording: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let model = if let Some(file) = source {
-        if std::fs::metadata(file)?.len() > i32::MAX as u64 {
-            return Err("list file too large".into());
-        }
-        g.model_lines("file", &std::fs::read(file)?)?
+        g.model_file("file", file)?
     } else {
         let labels: Vec<_> = (1..=100_000)
             .map(|key| {

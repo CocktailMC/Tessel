@@ -137,6 +137,40 @@ cmake --build build-bench --target search_bench -j2
 
 默认模式使用基础虚拟列表。`--panel` 改用搜索面板，预先选中靠近表尾的行。每轮从 `42` 变为 `421` 时，该行会被筛掉，清空查询后又出现。程序在计时结束后核对面板保留的行号、文本和筛选提示。
 
+### 文件加载峰值内存
+
+文件搜索使用 `ListModel::fromFile`。它先计数，再按 64 KiB 分块填充预留的行表。这样可以省掉原始文件副本和行表扩容时的临时副本，代价是多读一遍。文件应在两次扫描期间保持不变。虚拟化只限制可见行的布局和绘制开销，完整模型仍驻留内存。
+
+下面的 Linux 测量覆盖进程启动、文件加载、筛选、选中末行和退出。在同一台机器上用 Release 版 `flow_cpp` 各运行三次，取峰值常驻内存中位数。基线为 `977844b` 的整文件读取。不同系统、分配器和行长度会影响结果。
+
+| 数据 | 行数 | 文件字节 | 整文件读取 KiB | 分块读取 KiB |
+|---|---:|---:|---:|---:|
+| 短行 | 100,000 | 1,488,900 | 9,716 | 8,736 |
+| 中英文路径 | 100,000 | 9,588,819 | 28,732 | 19,668 |
+| 短行 | 1,000,000 | 15,888,900 | 58,992 | 43,948 |
+| 中英文路径 | 1,000,000 | 96,888,819 | 247,388 | 153,300 |
+
+可在上面的构建目录中复测。需要 Python 3 和 GNU time。每次应输出最后一行的行号和 `唯一目标-target`。
+
+```sh
+cmake --build build-bench --target flow_cpp -j2
+python3 - <<'PY'
+import subprocess, tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "lines.txt"
+    for count in (100000, 1000000):
+        for prefix in ("行号 #", "资料目录 / Tessel 帮助与常用工具 / 文件检索与行选择 / Resource index #"):
+            with path.open("w", encoding="utf-8", newline="\r\n") as out:
+                for i in range(1, count):
+                    print(prefix + str(i), file=out)
+                print("唯一目标-target", file=out)
+            for _ in range(3):
+                subprocess.run(["/usr/bin/time", "-f", "%M KiB", "./build-bench/flow_cpp",
+                                "--search-pick", path, "唯一目标"], check=True)
+PY
+```
+
 ### 结果变化与滚动时序
 
 `Graph::resetFold<C, E, T>` 使用值输入 `reset` 的初值建立状态。该值变化时，初始化函数根据新值重建状态。事件输入 `in` 每收到一个事件，都用归约函数更新状态，输出到值槽 `value`。该节点遵守组合环路检查。初始化和归约应保持纯函数语义。

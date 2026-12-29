@@ -18,24 +18,13 @@ constexpr int width=560, height=620;
 
 // Use line numbers as stable keys so duplicate labels remain independently actionable.
 ListModel load(const char* path) {
+    if (path) return ListModel::fromFile(path);
     std::vector<ListItem> rows;
-    if (path) {
-        std::ifstream file(path);
-        if (!file) throw std::runtime_error("cannot open UTF-8 list");
-        for (std::string line; std::getline(file,line);) {
-            if (line.ends_with('\r')) line.pop_back();
-            if (line.find('\0')!=std::string::npos || rows.size()>=UINT32_MAX)
-                throw std::runtime_error("expected one text item per line");
-            rows.push_back({std::uint32_t(rows.size()+1),std::move(line)});
-        }
-        if (!file.eof()) throw std::runtime_error("cannot read list");
-    } else {
-        constexpr const char* names[]={"铅笔","钢笔","笔记本","文件夹","橡皮"};
-        constexpr const char* colors[]={"浅蓝","绿色","深蓝","红色"};
-        rows.reserve(100000);
-        for (std::uint32_t i=0; i<100000; ++i)
-            rows.push_back({i+1,std::string(colors[i%4])+names[i%5]+"    #"+std::to_string(i+1)});
-    }
+    constexpr const char* names[]={"铅笔","钢笔","笔记本","文件夹","橡皮"};
+    constexpr const char* colors[]={"浅蓝","绿色","深蓝","红色"};
+    rows.reserve(100000);
+    for (std::uint32_t i=0; i<100000; ++i)
+        rows.push_back({i+1,std::string(colors[i%4])+names[i%5]+"    #"+std::to_string(i+1)});
     return ListModel(std::move(rows));
 }
 

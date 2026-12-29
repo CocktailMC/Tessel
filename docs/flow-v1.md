@@ -199,6 +199,7 @@ int main() {
 |---|---|---|---|
 | 创建值源 | `ctg_model_source` | `modelSource` | `model_source` |
 | 从 UTF-8 行创建值源 | `ctg_model_lines` | `modelLines` | `model_lines` |
+| 从 UTF-8 文件创建值源 | `ctg_model_file` | `modelFile` | `model_file` |
 | 提交替换数据 | `ctg_set_model` | `set` | `set_model` |
 | 子串筛选 | `ctg_model_filter` | `modelFilter` | `model_filter` |
 | 滚动位置及总数 | `ctg_model_position` | `modelPosition` | `model_position` |
@@ -294,9 +295,12 @@ TESSEL_LIB_DIR="$PWD/build-graph" cargo run --manifest-path rust/Cargo.toml \
 
 ### 文件格式和内存
 
-- 由应用读入文件字节。传给 `ctg_model_lines` 的是 `ctg_bytes`，C++20 接收 `std::string_view`，Rust 接收 `&[u8]`。三者都调用同一个解析器，返回可用 `set` 或 `set_model` 替换的模型源。直接链接 `tessel_graph` 的程序也可用 `ListModel::fromLines` 构造快照。
+- 打开本地文件时，使用 `ctg_model_file(g, "data", path, &out)`、`g.modelFile("data", path)` 或 `g.model_file("data", path)?`。路径为 UTF-8，C 和 C++ 以零结尾，Rust 使用 `&str`。请使用包含这个新增函数的 Flow v1 动态库。三个文件搜索示例都走这个入口。
+- 若已持有字节，仍可传给 `ctg_model_lines`、`modelLines` 或 `model_lines`，对应类型是 `ctg_bytes`、`std::string_view` 和 `&[u8]`。直接链接 `tessel_graph` 的程序可用 `ListModel::fromFile(path)` 或 `ListModel::fromLines(text)`。两种输入使用同一套行解析规则，行内容和顺序相同时可以互相回放。
 - 使用 UTF-8，允许开头有一个 BOM。换行可以是 LF 或 CRLF。空行占一个行号，重复行和行首尾空格都会保留。末尾换行结束最后一项。空文件和只含 BOM 的文件均为零行。标签遵循单行输入约束，拒绝无效 UTF-8、制表符、NUL、单独的 CR 等控制字符，并报告出错行号。
-- 行号在同一份文件的各次筛选中保持不变。跨文件重排或增删行时若需保留业务身份，请改用显式键的 `modelSource`。Flow v1 单次输入上限为 `INT32_MAX` 字节。加载期间原始字节和解析出的行同时占用内存，函数返回后即可释放输入。筛选仍在图线程同步执行，首次查询或改写关键词可能扫描全表。
+- 文件接口要求可定位的普通文件，最多 `INT32_MAX` 字节。调用期间请保持文件不变。运行时同步读两遍，先统计行数并预留空间，再分块解析。短读、长度或行数变化会报错，同长度且同行数的原地改写可能无法发现。I/O 错误返回 `CTG_RUNTIME`，超限或格式错误返回 `CTG_INVALID`。这些错误不会创建节点，可用原键重试。
+- 成功后图持有完整行表，文件已经关闭，字节输入也可释放。文件接口省去一份完整的文件缓冲，仍需为所有标签、行索引和跨块长行分配内存。参见[峰值内存测量](scale.md#文件加载峰值内存)。首次筛选或改写关键词可能在图线程扫描全表。
+- 行号在同一份文件的各次筛选中保持不变。可用 `set` 或 `set_model` 替换模型，文件改动不会自动同步。跨文件重排或增删行时若需保留业务身份，请改用显式键的 `modelSource`。
 
 Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-file "$FONT"`。该测试自行创建十万行的临时文件，通过辅助技术接口在两个同名结果中选择原始第 99999 行，改变查询后再核对退出时和无窗口回放时输出的行号与标签。
 

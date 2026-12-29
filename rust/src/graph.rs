@@ -313,6 +313,7 @@ unsafe extern "C" {
         out: *mut ModelOut,
     ) -> i32;
     fn ctg_model_lines(g: Raw, k: *const c_char, text: InputBytes<'_>, out: *mut ModelOut) -> i32;
+    fn ctg_model_file(g: Raw, k: *const c_char, path: *const c_char, out: *mut ModelOut) -> i32;
     fn ctg_set_model(g: Raw, model: ModelOut, rows: *const BorrowedItem<'_>, n: usize) -> i32;
     fn ctg_model_filter(g: Raw, k: *const c_char, out: *mut ModelFilter) -> i32;
     fn ctg_model_position(g: Raw, k: *const c_char, out: *mut ModelPosition) -> i32;
@@ -505,6 +506,15 @@ impl Graph {
             self.ptr(),
             string(key)?.as_ptr(),
             text.into()
+        )
+    }
+    /// Load a stable regular file with the same row semantics as `model_lines`.
+    pub fn model_file(&mut self, key: &str, path: &str) -> Result<ModelOut> {
+        get!(
+            ctg_model_file,
+            self.ptr(),
+            string(key)?.as_ptr(),
+            string(path)?.as_ptr()
         )
     }
     /// Queue a replacement snapshot for a model source.
@@ -885,6 +895,8 @@ fn committed_text_and_transient_composition() -> Result<()> {
 #[test]
 fn lines_copy_and_validate_before_creating_a_source() -> Result<()> {
     let mut g = Graph::new()?;
+    assert_eq!(g.model_file("data", "a\0b").unwrap_err().code, 1);
+    assert_eq!(g.model_file("data", ".").unwrap_err().code, 6);
     let error = g.model_lines("data", b"one\n\xff").unwrap_err();
     assert!(error.message.contains("line 2"));
     let mut buffer = b"\xef\xbb\xbfabc\r\n\nabc".to_vec();

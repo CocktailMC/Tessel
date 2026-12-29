@@ -233,8 +233,32 @@ def verify_files(exes):
 
         reject(source, "missing")
         reject(Path(tmp), "directory")
+        if sys.platform.startswith("linux"):
+            # Sparse, rejected before any file-sized allocation or scan.
+            with source.open("wb") as stream:
+                stream.truncate(2**31)
+            reject(source, "", message=b"too large")
         source.write_bytes(b"")
         pick("", "")
+        source.write_bytes(b"\xef\xbb\xbf")
+        pick("", "")
+        # Split a CRLF, a four-byte scalar, and an invalid sequence at the
+        # reader's 64 KiB boundary. A BOM elsewhere is part of the label.
+        block = 64 * 1024
+        first = "x" * (block - 1)
+        source.write_bytes((first + "\r\n\n\ufeff尾\n").encode())
+        pick("1\t" + first + "\n", "xx")
+        pick("2\t\n", "", "2")
+        pick("3\t\ufeff尾\n", "尾")
+        prefix = b"a\n" + b"x" * (2 * block - 4)
+        source.write_bytes(prefix + "🍵末".encode())
+        pick("2\t" + prefix[2:].decode() + "🍵末\n", "末")
+        source.write_bytes(prefix + b"\xf0\x9f\na")
+        reject(source, "a", message=b"line 2")
+        source.write_bytes(b"x" * (block - 1) + b"\r")
+        reject(source, "", message=b"line 1")
+        source.write_bytes(b"x" * (block - 1) + b"\n")
+        pick("", "", "2")
         fixture = "\ufeff 前后空格 \r\n蓝🍵\r\n\n蓝🍵\n<&>ABC\n尾行".encode()
         source.write_bytes(fixture)
         pick("1\t 前后空格 \n", "")

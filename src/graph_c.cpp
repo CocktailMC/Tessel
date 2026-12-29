@@ -5,6 +5,7 @@
 #include <tessel/search_panel.hpp>
 #include "debug_text.hpp"
 #include "editor.hpp"
+#include "utf8.hpp"
 #ifdef CTG_GUI
 #include <tessel/native.hpp>
 #endif
@@ -222,6 +223,17 @@ ctg_status ctg_model_lines(ctg_graph* g,const char* key,ctg_bytes text,ctg_model
     return result(g,out,[&](ctg_graph& c){
         auto rows=ListModel::fromLines(textView(text));
         return ctg_model_out{c.keep(c.graph.source(stringArg(key),std::move(rows)))};
+    });
+}
+ctg_status ctg_model_file(ctg_graph* g,const char* key,const char* path,ctg_model_out* out) {
+    return result(g,out,[&](ctg_graph& c){
+        stringArg(key);
+        std::string_view name=stringArg(path);
+        bool valid=true;
+        for (auto rest=name;valid && !rest.empty();) detail::nextScalar(rest,&valid);
+        if (!valid) throw std::invalid_argument("expected UTF-8 path");
+        auto rows=ListModel::fromFile(std::u8string(name.begin(),name.end()));
+        return ctg_model_out{c.keep(c.graph.source(key,std::move(rows)))};
     });
 }
 ctg_status ctg_set_model(ctg_graph* g,ctg_model_out h,const ctg_list_item* items,size_t count) {

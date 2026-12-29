@@ -1,5 +1,8 @@
 #include <tessel/flow.hpp>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <random>
 
 using namespace tessel::flow;
 #define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(#__VA_ARGS__); } while(false)
@@ -173,6 +176,26 @@ void lineSource() {
     auto source=copy.modelLines("data","🍵\n\n🍵");
     copy.replay(tape);
     CHECK(copy.modelSize(source)==4 && copy.modelItem(source,0)==rows[0]);
+
+    // File errors must leave the graph and key free for a retry. Once loaded,
+    // the same recording works without access to the original path.
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("tessel-lines-"+std::to_string(std::random_device{}()));
+    CHECK(fs::create_directory(dir));
+    auto path=dir/u8"中文 list.txt";
+    auto utf8=path.u8string();
+    std::string name(utf8.begin(),utf8.end());
+    Graph file;
+    rejects(CTG_RUNTIME,[&]{file.modelFile("data",name.c_str());});
+    CHECK(std::ofstream(path,std::ios::binary)<<"🍵\n\n\xff");
+    rejects(CTG_INVALID,[&]{file.modelFile("data",name.c_str());});
+    CHECK(std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf🍵\r\n\r\n🍵");
+    auto loaded=file.modelFile("data",name.c_str());
+    CHECK(fs::remove(path) && fs::remove(dir));
+    file.validate();
+    CHECK(file.modelItem(loaded,2)==ListItem{3,"🍵"});
+    file.replay(tape);
+    CHECK(file.modelSize(loaded)==4 && file.modelItem(loaded,0)==rows[0]);
 }
 
 void oversizedView() {

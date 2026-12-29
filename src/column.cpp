@@ -4,6 +4,7 @@
 #include "drawing.hpp"
 #include "editor.hpp"
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,29 +37,97 @@ ListModel::ListModel(std::vector<ListItem> rows) {
         if (!seen.insert(item.key).second) throw std::invalid_argument("duplicate list key");
     data = std::make_shared<const std::vector<ListItem>>(std::move(rows));
 }
-ListModel ListModel::fromLines(std::string_view text) {
-    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    if (text.empty()) return {};
-    const auto count=std::size_t(std::count(text.begin(),text.end(),'\n'))+!text.ends_with('\n');
-    if (count>UINT32_MAX) throw std::invalid_argument("too many lines");
-    auto rows=std::make_shared<std::vector<ListItem>>();
-    rows->reserve(count);
-    while (!text.empty()) {
-        auto end=text.find('\n');
-        auto label=text.substr(0,end);
-        if (end!=text.npos && label.ends_with('\r')) label.remove_suffix(1);
-        auto key=std::uint32_t(rows->size()+1);
+namespace {
+constexpr std::string_view bom="\xef\xbb\xbf";
+
+std::size_t lineCount(std::string_view text,bool last) {
+    return std::size_t(std::count(text.begin(),text.end(),'\n'))+
+           (last && !text.empty() && !text.ends_with('\n'));
+}
+
+// Generated line numbers are unique, so no auxiliary key set is needed.
+// Only a label crossing a block boundary needs an intermediate buffer.
+struct Lines {
+    const std::size_t expected;
+    std::vector<ListItem> rows;
+    std::string partial;
+    explicit Lines(std::size_t count):expected(count) {
+        if (count>UINT32_MAX) throw std::invalid_argument("too many lines");
+        rows.reserve(count);
+    }
+    void add(std::string_view tail,bool lf) {
+        if (rows.size()>=expected) throw std::runtime_error("list file changed while reading");
+        if (!partial.empty()) partial.append(tail);
+        auto label=partial.empty() ? tail : std::string_view(partial);
+        if (lf && label.ends_with('\r')) label.remove_suffix(1);
+        auto key=std::uint32_t(rows.size()+1);
         try { detail::validateText(label); }
         catch (const std::invalid_argument& e) {
             throw std::invalid_argument("line "+std::to_string(key)+": "+e.what());
         }
-        rows->push_back({key,std::string(label)});
-        if (end==text.npos) break;
-        text.remove_prefix(end+1);
+        if (partial.empty()) rows.push_back({key,std::string(label)});
+        else {
+            partial.resize(label.size());
+            rows.push_back({key,std::move(partial)});
+            partial.clear();
+        }
     }
-    // Generated line numbers are unique, so no auxiliary key set is needed.
+    void parse(std::string_view block,bool last) {
+        while (!block.empty()) {
+            auto end=block.find('\n');
+            if (end==block.npos && !last) {
+                partial.append(block);
+                return;
+            }
+            add(block.substr(0,end),end!=block.npos);
+            if (end==block.npos) break;
+            block.remove_prefix(end+1);
+        }
+    }
+};
+}
+
+ListModel ListModel::fromLines(std::string_view text) {
+    if (text.starts_with(bom)) text.remove_prefix(bom.size());
+    if (text.empty()) return {};
+    Lines lines(lineCount(text,true));
+    lines.parse(text,true);
     ListModel result;
-    result.data=std::move(rows);
+    result.data=std::make_shared<std::vector<ListItem>>(std::move(lines.rows));
+    return result;
+}
+
+ListModel ListModel::fromFile(const std::filesystem::path& path) {
+    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("expected a regular list file");
+    std::ifstream file(path,std::ios::binary|std::ios::ate);
+    const std::streamoff size=file.tellg();
+    if (size<0) throw std::runtime_error("cannot open list file");
+    if (size>INT32_MAX) throw std::invalid_argument("list file too large");
+
+    // Count first to avoid reallocating the row array, especially for short labels.
+    // Both passes use the same handle and check for short reads and growth.
+    char buffer[64*1024];
+    auto scan=[&](auto consume) {
+        if (!file.seekg(0)) throw std::runtime_error("cannot rewind list file");
+        for (auto left=size;left>0;) {
+            auto n=std::min<std::streamoff>(left,sizeof buffer);
+            if (!file.read(buffer,n)) throw std::runtime_error("cannot read list file");
+            std::string_view block(buffer,std::size_t(n));
+            if (left==size && block.starts_with(bom)) block.remove_prefix(bom.size());
+            left-=n;
+            consume(block,left==0);
+        }
+        if (file.peek()!=std::ifstream::traits_type::eof() || file.bad())
+            throw std::runtime_error("list file changed or read failed");
+    };
+    std::size_t count=0;
+    scan([&](auto block,bool last){ count+=lineCount(block,last); });
+    Lines lines(count);
+    scan([&](auto block,bool last){ lines.parse(block,last); });
+    if (lines.rows.size()!=count) throw std::runtime_error("list file changed while reading");
+    if (!count) return {};
+    ListModel result;
+    result.data=std::make_shared<std::vector<ListItem>>(std::move(lines.rows));
     return result;
 }
 const ListItem& ListModel::at(std::size_t i) const {

@@ -152,6 +152,12 @@ static int line_source(void) {
     ctg_graph* g=NULL;
     CHECK(ctg_create(CTG_ABI_V1,&g)==0);
     ctg_model_out source={0}, empty;
+    CHECK(ctg_model_file(NULL,"data","",&source)==CTG_ARGUMENT);
+    CHECK(ctg_model_file(g,NULL,"",&source)==CTG_ARGUMENT);
+    CHECK(ctg_model_file(g,"data",NULL,&source)==CTG_ARGUMENT);
+    CHECK(ctg_model_file(g,"data","",NULL)==CTG_ARGUMENT);
+    CHECK(ctg_model_file(g,"data","\xff",&source)==CTG_INVALID);
+    CHECK(ctg_model_file(g,"data",".",&source)==CTG_RUNTIME && !source.id);
     CHECK(ctg_model_lines(g,"data",(ctg_bytes){NULL,1},&source)==CTG_ARGUMENT);
     CHECK(ctg_model_lines(g,"data",(ctg_bytes){"",SIZE_MAX},&source)==CTG_ARGUMENT);
     CHECK(ctg_model_lines(g,"data",(ctg_bytes){0},NULL)==CTG_ARGUMENT);
