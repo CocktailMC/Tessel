@@ -114,8 +114,9 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             if (c.focusedField()) return c.editText({EditKind::End,{},-1,0,key.shift});
             key.kind=ListEnd;
             break;
-        case SDLK_C: case SDLK_X: case SDLK_V: {
-            // Leave AltGr and desktop shortcuts to the platform.
+        case SDLK_A: case SDLK_C: case SDLK_X: case SDLK_V: {
+            // AltGr can arrive as Ctrl+Alt. Selecting all here would cause
+            // the following text input to overwrite the entire field.
 #ifdef __APPLE__
             constexpr auto shortcut=SDL_KMOD_GUI;
 #else
@@ -123,12 +124,11 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
 #endif
             auto mods=e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT|SDL_KMOD_SHIFT|SDL_KMOD_MODE);
             if (key.repeat || !(mods & shortcut) || (mods & ~shortcut)) return false;
+            if (e.key.key==SDLK_A) return c.editText({EditKind::SelectAll});
             NativeClipboard clipboard;
             return c.clipboard(e.key.key==SDLK_C ? ClipboardAction::Copy :
                                e.key.key==SDLK_X ? ClipboardAction::Cut : ClipboardAction::Paste,clipboard);
         }
-        case SDLK_A:
-            return (e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) && c.editText({EditKind::SelectAll});
         default: return false;
         }
         c.route(key);

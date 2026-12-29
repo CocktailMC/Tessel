@@ -10,12 +10,13 @@ namespace {
 void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
-void push(Uint32 type, float x=0, SDL_Keycode key=0, bool repeat=false) {
+void push(Uint32 type, float x=0, SDL_Keycode key=0, bool repeat=false, SDL_Keymod mods=0) {
     SDL_Event event{};
     event.type = type;
     if (type == SDL_EVENT_KEY_DOWN) {
         event.key.key = key;
         event.key.repeat = repeat;
+        event.key.mod = mods;
     } else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP) {
         event.button.button = SDL_BUTTON_LEFT;
         event.button.x = x;
@@ -35,7 +36,8 @@ struct TextTest {
     int step=0;
     TextTest() {
         g.wire(query.submit,submit.inc);
-        ui.button("done","完成");
+        auto list=ui.virtualList("results",2,[](std::int64_t i){return std::to_string(i);});
+        g.wire(g.source<std::int64_t>("first",0),list.first);
     }
 };
 void sendText(const char* bytes,bool composing=false) {
@@ -49,6 +51,13 @@ void sendText(const char* bytes,bool composing=false) {
     require(SDL_PushEvent(&e),SDL_GetError());
 }
 bool textProbe(Frame,const Snapshot& view,void* ptr) {
+#ifdef __APPLE__
+    constexpr auto shortcut=SDL_KMOD_LGUI;
+    constexpr auto other=SDL_KMOD_LCTRL;
+#else
+    constexpr auto shortcut=SDL_KMOD_LCTRL;
+    constexpr auto other=SDL_KMOD_LGUI;
+#endif
     auto& t=*static_cast<TextTest*>(ptr);
     auto& row=view.rows.at(0);
     auto windows=SDL_GetWindows(nullptr);
@@ -113,6 +122,33 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
         if (row.focused) return false;
         require(!SDL_TextInputActive(win) && row.editor->preedit.empty() &&
                 row.text=="浅蓝色" && view.rows[1].focused,"IME focus leak");
+        // Return to the field and type in the same event batch. AltGr+A
+        // can arrive as Ctrl+Alt+A followed by the actual text input.
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_UP);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_UP);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,SDL_KMOD_LCTRL|SDL_KMOD_RALT);
+        sendText("ą");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,shortcut|SDL_KMOD_MODE);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,shortcut|SDL_KMOD_SHIFT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,other);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,true,shortcut);
+        break;
+    case 8:
+        if (!row.focused) return false;
+        require(SDL_TextInputActive(win) && row.text=="浅蓝ą色","AltGr replaced the query after refocus");
+        require(row.editor->anchor==3 && row.editor->caret==3,
+                "unrelated shortcut selected the query after refocus");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_UP);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,shortcut|SDL_KMOD_CAPS);
+        sendText("中国");
+        break;
+    case 9:
+        if (row.text=="浅蓝ą色") return false;
+        require(row.focused && SDL_TextInputActive(win) && row.text=="中国" &&
+                row.editor->anchor==2 && row.editor->caret==2 && t.g.read(t.submit.value)==1,
+                "select all and replace failed after refocus");
         ++t.step;
         return true;
     }
@@ -307,7 +343,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==8 ? 0 : 1;
+    return text.step==10 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

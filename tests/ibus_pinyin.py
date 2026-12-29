@@ -63,17 +63,18 @@ class Keyboard:
                 self.x.XFree(children)
 
     def key(self, symbol, modifier=None):
-        code = self.x.XKeysymToKeycode(self.display, c.c_ulong(symbol))
-        if not code:
-            raise RuntimeError(f"Missing keysym {symbol:x}")
-        if modifier:
-            mod = self.x.XKeysymToKeycode(self.display, c.c_ulong(modifier))
-            self.test.XTestFakeKeyEvent(self.display, mod, 1, c.c_ulong(0))
-        for down in (1, 0):
-            self.test.XTestFakeKeyEvent(self.display, code, down, c.c_ulong(0))
-        if modifier:
-            self.test.XTestFakeKeyEvent(self.display, mod, 0, c.c_ulong(0))
-        self.x.XSync(self.display, 0)
+        keys = [modifier, symbol] if modifier else [symbol]
+        codes = [self.x.XKeysymToKeycode(self.display, c.c_ulong(key)) for key in keys]
+        if not all(codes):
+            raise RuntimeError(f"Missing X keycode for {keys}")
+        # XIM forwards keypresses asynchronously. If XTEST releases Ctrl
+        # in the same instant, SDL can see an unmodified letter on refocus.
+        # Hold the modifier across both transitions of the main key.
+        for down, order in ((1, codes), (0, reversed(codes))):
+            for code in order:
+                self.test.XTestFakeKeyEvent(self.display, code, down, c.c_ulong(0))
+                self.x.XSync(self.display, 0)
+                time.sleep(0.04)
         time.sleep(0.10)
 
     def click(self, window, x, y):
@@ -115,10 +116,12 @@ class Keyboard:
         ctrl, shift = 0xffe3, 0xffe1
         self.key(ord("a"), ctrl)
         self.key(ord("c"), ctrl)
+        wait_for(lambda: clipboard.wait_for_text() == "中国", process, "copied query")
         self.key(0xff08)
         self.key(ord("v"), ctrl)
         self.key(0xff51, shift)  # Shift+Left
         self.key(ord("x"), ctrl)
+        wait_for(lambda: clipboard.wait_for_text() == "国", process, "cut character")
         self.key(ord("v"), ctrl)
         self.key(0xff54)  # Down
         self.key(0xff54)  # Focus the long result without activating it.
@@ -129,6 +132,16 @@ class Keyboard:
         assert clipboard.wait_for_text() == "国"
         self.key(ord("c"), ctrl)
         wait_for(lambda: clipboard.wait_for_text() == LONG_ROW, process, "complete result label")
+        # Navigate back across the list boundary and immediately replace
+        # the query. Composition must resume on the newly focused field.
+        self.key(0xff52)  # Up
+        self.key(0xff52)
+        self.key(ord("a"), ctrl)
+        self.key(ord("v"), ctrl)
+        for char in "ni":
+            self.key(ord(char))
+        self.key(0xff1b)
+        self.key(0xff54)
         self.key(0xff0d)  # Return
         time.sleep(0.35)
 
@@ -136,7 +149,8 @@ class Keyboard:
 def verify(tape):
     lines = tape.read_text(encoding="utf-8").splitlines()
     inserts = [line for line in lines if line.startswith("text 0 ")]
-    assert inserts == ["text 0 -1 0 0 6:中国", "text 0 -1 0 0 6:中国", "text 0 -1 0 0 3:国"], inserts
+    assert inserts == ["text 0 -1 0 0 6:中国", "text 0 -1 0 0 6:中国", "text 0 -1 0 0 3:国",
+                       f"text 0 -1 0 0 {len(LONG_ROW.encode())}:{LONG_ROW}"], inserts
     # Dictionaries and frame coalescing vary. Check the ordered states, not
     # intermediate predictions, key counts or the number of renders.
     expected = [
@@ -144,7 +158,9 @@ def verify(tape):
         ("中国", False, True), ("中国", True, True), ("中国", False, False),
         ("中国", False, True), ("", False, True), ("中国", False, True),
         ("中", False, True), ("中国", False, True),
-        ("中国", False, False),
+        ("中国", False, False), ("中国", False, True),
+        (LONG_ROW, False, True), (LONG_ROW, True, True),
+        (LONG_ROW, False, True), (LONG_ROW, False, False),
     ]
     last = None
     for line in lines:
@@ -153,9 +169,15 @@ def verify(tape):
         rows = json.loads("{" + line[line.index(',"width"') + 1:])["rows"]
         field, matches = rows[:2]
         query, preedit, focused = field["text"], field["preedit"], bool(field["focus"])
-        assert query in ("", "中国", "中") and (not preedit or focused), field
+        assert query in ("", "中国", "中", LONG_ROW) and (not preedit or focused), field
         assert 0 <= field["start"] <= len(preedit), field
-        if query:
+        if query == LONG_ROW:
+            assert matches["text"] == "匹配 1 行，共 100000 行", matches
+            assert len(rows) == 4 and rows[3]["key"] == "items/rows/100000"
+            assert rows[3]["text"] == LONG_ROW
+            if focused:
+                assert rows[2]["text"] == "尚未选择" and field["anchor"] == field["caret"] == len(query)
+        elif query:
             assert matches["text"] == "匹配 2 行，共 100000 行", matches
             assert [row["key"] for row in rows[3:]] == ["items/rows/99942", "items/rows/100000"]
             assert rows[4]["text"] == LONG_ROW
@@ -166,7 +188,7 @@ def verify(tape):
             expected.pop(0)
         last = rows
     assert not expected, f"Missing IME states starting at {expected[0]}"
-    assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[4]["focus"], last
+    assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[3]["focus"], last
 
 
 def exercise(args, root, daemon):
@@ -195,7 +217,7 @@ def exercise(args, root, daemon):
             for reader in args.replay or args.programs:
                 result = subprocess.check_output([reader, "--search-replay", tape, source], timeout=8)
                 assert result == output, (reader, result)
-            print(f"{writer} passed IBus composition, full row copy and row 100000 replay", flush=True)
+            print(f"{writer} passed IBus composition, list copy, refocus and row 100000 replay", flush=True)
     finally:
         keyboard.x.XCloseDisplay(keyboard.display)
 
