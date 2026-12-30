@@ -24,11 +24,13 @@ class JsonOutput final : private std::streambuf {
     std::string* result;
     std::string_view expected;
     std::size_t budget;
+    const std::size_t outputLimit;
     bool equal=true;
     std::ostream out{this};
 
     JsonOutput(std::string* result,std::string_view expected,std::size_t limit)
-        : result(result),expected(expected),budget(limit) {
+        : result(result),expected(expected),budget(limit),
+          outputLimit(limit==std::string::npos ? std::string::npos : maxTapeSize) {
         setp(block,block+sizeof block);
         out.exceptions(std::ios::badbit|std::ios::failbit);
         out.imbue(std::locale::classic());
@@ -39,8 +41,10 @@ class JsonOutput final : private std::streambuf {
         std::string_view bytes(pbase(),pending());
         if (bytes.size()>budget) throw RecordingLimit{};
         budget-=bytes.size();
-        if (result) result->append(bytes);
-        else if (equal) {
+        if (result) {
+            if (result->size()>outputLimit-bytes.size()) throw RecordingLimit{outputLimit};
+            result->append(bytes);
+        } else if (equal) {
             equal=expected.starts_with(bytes);
             if (equal) expected.remove_prefix(bytes.size());
         }
@@ -110,9 +114,14 @@ inline void appendField(std::string& out,std::string_view v,std::size_t limit=ma
     out+=v;
 }
 inline void appendJsonField(std::string& out,auto emit) {
-    std::string json;
-    JsonOutput::append(json,emit,maxFieldSize);
-    appendField(out,json);
+    // The caller owns rollback. Write directly into the tape, then insert
+    // the decimal byte count before the colon without staging a second copy.
+    out+=" :";
+    auto start=out.size();
+    JsonOutput::append(out,emit,maxFieldSize);
+    auto length=std::to_string(out.size()-start);
+    if (out.size()>maxTapeSize-length.size()) throw RecordingLimit{maxTapeSize};
+    out.insert(start-1,length);
 }
 inline std::ostringstream output() {
     std::ostringstream s;

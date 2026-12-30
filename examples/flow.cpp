@@ -90,7 +90,7 @@ static void textDemo(Graph& g,const std::string& action,const char* path) {
         g.route(CTG_BLUR);
         if (g.editText(Edit::Insert,"ignored")) throw std::runtime_error("unfocused edit");
         frame();
-        Graph::saveNewRecording(path,g.stop());
+        g.stopToNewFile(path);
     } else {
         g.replayFile(path);
         std::cout<<g.read(field.value)<<'\n'<<g.read(last.value)<<'\n'
@@ -172,7 +172,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
                     throw std::runtime_error("could not select requested result");
             }
         } else g.run("Tessel Flow Search",480,640,argument);
-        if (recording) Graph::saveNewRecording(recording,g.stop());
+        if (recording) g.stopToNewFile(recording);
     } else if (action=="--search-record") {
         g.record(true);
         auto frame=[&]{g.update(480,282); std::cout<<g.inspect(true)<<'\n';};
@@ -219,7 +219,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         frame();
         g.set(data,{});
         frame();
-        Graph::saveNewRecording(argument,g.stop());
+        g.stopToNewFile(argument);
     } else {
         g.replayBytes(bytes);
         if (!source)
@@ -282,7 +282,7 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
         frame();
         g.scroll(60,110,INT32_MIN);
         frame();
-        Graph::saveNewRecording(path,g.stop());
+        g.stopToNewFile(path);
     } else {
         g.replayFile(path);
         std::cout<<g.read(first.value)<<' '<<g.read(selected.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
@@ -344,7 +344,7 @@ int main(int argc,char** argv) try {
         g.invoke("left/plus");
         g.invoke("left/plus");
         frame();
-        Graph::saveNewRecording(argv[2],g.stop());
+        g.stopToNewFile(argv[2]);
     } else if (argc==2) { g.run("Tessel Panels",420,440,argv[1]); return 0; }
     else { std::cerr<<"flow_cpp <font> | --record file | --replay file | --debug | --list <font> | --list-record file | --list-replay file | --text <font> | --text-record file | --text-replay file | --search <font> [lines.txt [--record tape]] | --search-pick lines.txt query [rank] [--record tape] | --search-record file | --search-replay tape [lines.txt]\n"; return 2; }
     std::cout<<g.read(a.value)<<' '<<g.read(b.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();

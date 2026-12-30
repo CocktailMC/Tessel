@@ -327,9 +327,14 @@ Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-fi
 | 读取文件 | `ctg_load_recording(g, path, &bytes)` | `g.loadRecording(path)` | `g.load_recording(path)?` |
 | 独立打开并复用 | `ctg_open_recording(path, &owner, &bytes)` | `Recording file(path)` | `Recording::open(path)?` |
 | 在已建好的图中回放文件 | `ctg_replay(g, bytes.data, bytes.size)` | `g.replayFile(path)` | `g.replay_file(path)?` |
+| 停止录制并保存到新文件 | `ctg_stop(g, &bytes)` 成功后调用 `ctg_save_new_recording(path, bytes)` | `g.stopToNewFile(path)` | `g.stop_to_new_file(path)?` |
 | 保存到新文件 | `ctg_save_new_recording(path, bytes)` | `Graph::saveNewRecording(path, tape)` | `Graph::save_new_recording(path, &tape)?` |
 
 原生 C++ 程序可包含 [recording.hpp](../include/tessel/recording.hpp)，链接 `Tessel::graph` 后调用 `tessel::loadRecording(path)` 和 `tessel::saveNewRecording(path, tape)`。Flow 接口使用 UTF-8 路径。
+
+只需要保存文件时，使用表中的“停止录制并保存到新文件”。C++ 和 Rust 封装直接把图返回的字节交给保存函数，省去一份[完整录制的副本](scale.md#录制写入峰值内存)。C 调用这两个函数期间应保持字节有效，避免在同一张图上读取其他字节。图可保留这个缓冲区直至下次返回字节或销毁。
+
+保存前录制已经结束。即使目标路径已存在或创建文件失败，也不能再次停止同一次录制。需要更换路径重试时，先用 `g.stop()` 取得独立副本，再用最后一行的方法保存。C 可以保留 `ctg_stop` 返回的字节，在它们仍有效时重试保存。
 
 一次回放时，C 可直接把 `ctg_load_recording` 得到的字节传给 `ctg_replay`，两次调用之间避免用同一张图返回其他字节。C++ Flow 和 Rust 可用表中的文件回放方法。需要可修改的独立副本时，`loadRecording` 和 `load_recording` 仍返回字符串和字节向量。
 

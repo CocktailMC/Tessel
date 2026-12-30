@@ -193,8 +193,16 @@ void lineSource() {
     CHECK(std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf🍵\r\n\r\n🍵");
     auto loaded=file.modelFile("data",name.c_str());
     rejects(CTG_RUNTIME,[&]{Graph::saveNewRecording(name.c_str(),tape);});
+    file.record(true);
+    rejects(CTG_RUNTIME,[&]{file.stopToNewFile(name.c_str());});
+    rejects(CTG_STATE,[&]{(void)file.stop();});
     CHECK(file.loadRecording(name.c_str())=="\xef\xbb\xbf🍵\r\n\r\n🍵");
     CHECK(fs::remove(path));
+    file.record(true);
+    auto expected=file.stop();
+    file.record(true);
+    file.stopToNewFile(name.c_str());
+    CHECK(file.loadRecording(name.c_str())==expected && fs::remove(path));
     Graph::saveNewRecording(name.c_str(),tape);
     auto saved=file.loadRecording(name.c_str());
     static_assert(!std::is_copy_constructible_v<Recording>);
@@ -234,7 +242,7 @@ void oversizedView() {
     g.route(CTG_ENTER);
     s.draw();
     CHECK(g.read(s.selected.value)==7);
-    rejects(CTG_INVALID,[&]{(void)g.stop();});
+    rejects(CTG_INVALID,[&]{g.stopToNewFile(".");});
     rejects(CTG_STATE,[&]{(void)g.stop();});
     g.set(s.data,rows);
     s.draw();

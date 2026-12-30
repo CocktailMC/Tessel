@@ -914,36 +914,45 @@ Id Graph::rewire(std::uint64_t revision,Id serial,const std::string& path,Policy
 }
 
 bool Graph::recording() const { return jobs->recording; }
-void Graph::note(std::string line,const std::function<void(std::string&)>& append) {
+void Graph::note(std::string command,const std::function<void(std::string&)>& append) {
     if (!recording() || jobs->recordingError) return;
-    if (!jobs->payloads) line = std::to_string(impl->frame)+" "+line.substr(0,line.find(' '));
-    else {
-        // Serialization is observational. Drop the tape on a size limit,
-        // but let invalid payloads and other programming errors propagate.
-        try {
-            if (append) append(line);
-            if (line.size()>=detail::maxTapeSize-jobs->tape.size())
-                throw detail::RecordingLimit{detail::maxTapeSize};
-        } catch (const detail::RecordingLimit&) {
-            jobs->recordingError=std::current_exception();
-            std::string{}.swap(jobs->tape);
-            return;
-        }
+    auto& tape=jobs->tape;
+    if (!jobs->payloads) {
+        tape+=std::to_string(impl->frame)+" "+command.substr(0,command.find(' '))+"\n";
+        return;
     }
-    jobs->tape+=line;
-    jobs->tape+='\n';
+    // Serialize directly into the tape. A rejected input must leave the
+    // previous commands intact, even if part of its payload was written.
+    auto checkpoint=tape.size();
+    try {
+        tape+=command;
+        if (append) append(tape);
+        if (tape.size()>=detail::maxTapeSize) throw detail::RecordingLimit{detail::maxTapeSize};
+        tape+='\n';
+    } catch (const detail::RecordingLimit&) {
+        jobs->recordingError=std::current_exception();
+        std::string{}.swap(tape);
+    } catch (...) {
+        tape.resize(checkpoint);
+        throw;
+    }
 }
 void Graph::noteSource(Id s,const Any& a,std::uint64_t origin,Id horizon) {
-    note("input",[&](std::string& line) {
-        line+=" "+std::to_string(origin)+" "+std::to_string(horizon);
-        detail::appendField(line,impl->path(s));
-        if (auto text=std::any_cast<std::string>(&a)) detail::appendField(line,*text);
+    note("input",[&](std::string& tape) {
+        // Validate the value first. A nearly full tape must not turn a bad
+        // payload into a size error and let the graph accept the input.
+        auto append=[&](std::string_view payload) {
+            tape+=" "+std::to_string(origin)+" "+std::to_string(horizon);
+            detail::appendField(tape,impl->path(s));
+            detail::appendField(tape,payload);
+        };
+        if (auto text=std::any_cast<std::string>(&a)) append(*text);
         else {
             auto data=encode(a);
             // ListModel already enforces unique keys. Rebuilding the model
             // just to validate a write would duplicate every row and index.
             if (a.type()!=typeid(ListModel)) (void)decode(a.type(),data);
-            detail::appendField(line,data);
+            append(data);
         }
     });
 }

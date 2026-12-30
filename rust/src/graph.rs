@@ -765,9 +765,20 @@ impl Graph {
     pub fn record(&mut self, payloads: bool) -> Result<()> {
         check(unsafe { ctg_record(self.ptr(), payloads as u32) })
     }
-    pub fn stop(&mut self) -> Result<Vec<u8>> {
+    fn stopped_bytes(&mut self) -> Result<&[u8]> {
         let b: Result<Bytes> = get!(ctg_stop, self.ptr());
-        Ok(b?.copy())
+        let b = b?;
+        // A successful stop always returns a nonempty tape. The exclusive
+        // borrow prevents graph calls from replacing its storage.
+        Ok(unsafe { std::slice::from_raw_parts(b.data.cast(), b.size) })
+    }
+    pub fn stop(&mut self) -> Result<Vec<u8>> {
+        Ok(self.stopped_bytes()?.to_vec())
+    }
+    /// Stop first, then save without copying or overwriting a file.
+    /// Use stop() instead if a failed save needs to be retried.
+    pub fn stop_to_new_file(&mut self, path: &str) -> Result<()> {
+        Self::save_new_recording(path, self.stopped_bytes()?)
     }
     /// Load at most 64 MiB. Replay checks the recording against the graph.
     pub fn load_recording(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -945,6 +956,30 @@ fn recording_paths_and_bounds() -> Result<()> {
     assert!(Recording::open("a\0b").is_err());
     assert!(Recording::open(".").is_err());
     assert_eq!(g.replay_file(".").unwrap_err().code, 6);
+    g.record(true)?;
+    assert_eq!(g.stop_to_new_file("a\0b").unwrap_err().code, 1);
+    assert_eq!(g.stop().unwrap_err().code, 5);
+    Ok(())
+}
+
+#[test]
+fn stopping_to_a_new_file_preserves_bytes_and_rejects_collisions() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("tessel-stop-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("记录.tape");
+    let path = file.to_str().unwrap();
+    let mut g = Graph::new()?;
+    g.source("number", 42)?;
+    g.record(true)?;
+    let expected = g.stop()?;
+    g.record(true)?;
+    g.stop_to_new_file(path)?;
+    g.record(false)?;
+    assert_eq!(g.stop_to_new_file(path).unwrap_err().code, 6);
+    assert_eq!(g.stop().unwrap_err().code, 5);
+    assert_eq!(g.load_recording(path)?, expected);
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
     Ok(())
 }
 

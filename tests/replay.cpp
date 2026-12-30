@@ -307,18 +307,65 @@ void sessionLimit() {
     CHECK(g.read(text)=="still running");
     overflow(g,"recording too large");
 }
+void viewSessionLimit() {
+    constexpr auto total=4*fieldLimit;
+    auto write=[](Column& ui,std::size_t padding) {
+        ui.record(true);
+        for (int i=0;i<3;++i) ui.update(320,120);
+        // Keep the backend length at four digits as the last view grows.
+        ui.update(320,120,std::string(1000+padding,'b'));
+    };
+    Graph blank;
+    blank.source("number",0.0);
+    Column empty(blank);
+    empty.text("label","");
+    write(empty,0);
+    auto room=total-blank.stopRecording().size();
+    // Each view length gains digits when the escaped label is added.
+    auto digits=std::to_string(fieldLimit).size()-std::to_string(viewBytes(recordLabel("")).size()).size();
+    auto bytes=room/4-digits;
+    std::string label(bytes/6,'&');
+    label.append(bytes%6,'x');
+    for (auto extra:{0,1,512}) {
+        Graph g;
+        auto number=g.source("number",0.0);
+        Column ui(g);
+        ui.text("label",label);
+        write(ui,room%4+extra);
+        if (extra) {
+            // Cross the limit in "finish" or inside the final JSON block.
+            overflow(g,"recording too large");
+            CHECK(ui.snapshot().rows.at(0).text==label);
+        } else {
+            // Only "finish\n" fits. A bad value must still be rejected
+            // without consuming that space or invalidating the session.
+            reject([&]{g.set(number,std::numeric_limits<double>::infinity());});
+            CHECK(!g.pending());
+            auto tape=g.stopRecording();
+            CHECK(tape.size()==total);
+            Graph copy;
+            copy.source("number",0.0);
+            Column view(copy);
+            view.text("label",label);
+            view.replayBytes(tape);
+            CHECK(view.snapshot().rows.at(0).text==label);
+        }
+    }
+}
 void invalidPayload() {
     Graph g;
     auto number=g.source("number",0.0);
     g.record(true);
+    g.set(number,1.0);
+    g.tick();
     reject([&]{g.set(number,std::numeric_limits<double>::infinity());});
-    CHECK(!g.pending());
+    CHECK(!g.pending() && g.read(number)==1.0);
     g.set(number,42.0);
     g.tick();
     Graph copy;
     auto result=copy.source("number",0.0);
     copy.replay(g.stopRecording());
-    CHECK(copy.read(result)==42.0);
+    CHECK(copy.read(result)==42.0 && copy.frame()==2);
 }
 void oversizedModel() {
     Graph g;
@@ -374,6 +421,7 @@ int main() try {
     viewLimit();
     oversizedInput();
     sessionLimit();
+    viewSessionLimit();
     invalidPayload();
     oversizedModel();
     oversizedText();

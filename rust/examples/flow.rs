@@ -79,7 +79,7 @@ fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::erro
         g.route(Input::Blur, 0., 0., false, false)?;
         assert!(!g.edit_text(Insert("ignored"))?);
         frame(&mut g)?;
-        Graph::save_new_recording(path, &g.stop()?)?;
+        g.stop_to_new_file(path)?;
     } else {
         g.replay_file(path)?;
         println!("{}", g.read_text(field.value)?);
@@ -202,7 +202,7 @@ fn search_demo(
             g.run("Tessel Flow Search", 480, 640, font)?;
         }
         if let Some(path) = recording {
-            Graph::save_new_recording(path, &g.stop()?)?;
+            g.stop_to_new_file(path)?;
         }
     }
     let key = g.read(selected.value)?;

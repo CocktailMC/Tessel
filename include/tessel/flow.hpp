@@ -162,6 +162,11 @@ public:
     std::string svg() const { return copy(get<ctg_bytes>(ctg_svg)); }
     void record(bool payloads=false) { check(ctg_record(g.get(),payloads)); }
     std::string stop() { return copy(get<ctg_bytes>(ctg_stop)); }
+    // Stop first, then save the graph's bytes before another call can replace
+    // them. Use stop() instead if a failed save needs to be retried.
+    void stopToNewFile(const char* path) {
+        check(ctg_save_new_recording(path,get<ctg_bytes>(ctg_stop)));
+    }
     std::string loadRecording(const char* path) { return copy(get<ctg_bytes>(ctg_load_recording,path)); }
     static void saveNewRecording(const char* path,std::string_view tape) {
         check(ctg_save_new_recording(path,{tape.data(),tape.size()}));
