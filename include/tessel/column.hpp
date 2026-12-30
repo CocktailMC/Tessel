@@ -120,19 +120,38 @@ public:
     }
 };
 // One matcher per search node, used on the graph's single writer thread.
-// Hints affect work only. No model or result index is kept alive by the matcher.
+// The default keeps only a weak hint. Neither mode owns the source rows.
 class ListMatcher {
+    using Indices=std::vector<std::uint32_t>;
     struct Hint {
-        std::weak_ptr<const void> source;
-        std::weak_ptr<const std::vector<std::uint32_t>> indices;
+        std::weak_ptr<const Indices> indices;
         std::string query;
         bool empty=false;
     };
+    struct Entry {
+        std::shared_ptr<const Indices> indices; // null for all or no matches
+        std::string query;
+        bool empty;
+        std::size_t bytes() const {
+            return query.size()+(indices ? indices->capacity()*sizeof(std::uint32_t) : 0);
+        }
+    };
+    std::size_t budget=0;
+    mutable std::weak_ptr<const void> source;
     mutable Hint hint;
+    mutable std::vector<Entry> recent;
     mutable std::size_t scanned=0;
 public:
+    // Retain up to eight recent queries. Charge query bytes and the reserved
+    // capacity of each index. An empty query or a different input clears them.
+    static ListMatcher withHistory(std::size_t maxBytes=4*1024*1024) {
+        ListMatcher matcher;
+        matcher.budget=maxBytes;
+        return matcher;
+    }
     ListModel operator()(const ListModel& input,std::string_view query) const;
     std::size_t examined() const { return scanned; }
+    std::size_t historyBytes() const;
 };
 struct KeyedListPorts {
     ValueIn<ListModel> items;

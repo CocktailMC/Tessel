@@ -167,25 +167,61 @@ ListModel ListModel::matching(std::string_view query) const {
         return filter([c=query.front()](const ListItem& item){return item.label.find(c)!=std::string::npos;});
     return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
 }
+std::size_t ListMatcher::historyBytes() const {
+    std::size_t bytes=0;
+    for (const auto& entry:recent) bytes+=entry.bytes();
+    return bytes;
+}
 ListModel ListMatcher::operator()(const ListModel& input,std::string_view query) const {
     scanned=0;
-    if (query.empty() || !input.size()) {
+    auto id=input.identity();
+    if (query.empty() || !input.size() || source.lock()!=id) {
+        recent.clear();
         hint={};
-        return input;
+        source=id;
+        if (query.empty() || !input.size()) return input;
     }
-    auto source=input.identity();
     auto candidates=input;
-    if (hint.source.lock()==source && query.starts_with(hint.query)) {
+    std::size_t prefix=0;
+    if (!hint.query.empty() && query.starts_with(hint.query)) {
         if (hint.empty) return {};
         if (auto previous=hint.indices.lock()) {
             candidates.order=std::move(previous);
-            if (query==hint.query) return candidates;
+            prefix=hint.query.size();
+            if (prefix==query.size()) return candidates;
         }
     }
+    // An exact hit needs no scan. After a deletion or a branch in the edit
+    // history, the longest surviving prefix gives the smallest candidate set.
+    auto best=recent.end();
+    for (auto it=recent.begin();it!=recent.end();++it) {
+        if (it->query.size()>prefix && query.starts_with(it->query)) {
+            best=it;
+            prefix=it->query.size();
+        }
+    }
+    if (best!=recent.end()) {
+        std::rotate(best,best+1,recent.end());
+        const auto& entry=recent.back();
+        if (entry.empty) return {};
+        if (entry.indices) candidates.order=entry.indices;
+        if (prefix==query.size()) return candidates;
+    }
     auto result=candidates.matching(query);
-    if (result.size()==input.size()) hint={};
-    else hint={source,result.order,std::string(query),!result.size()};
     scanned=candidates.size();
+    // A full hit on an input slice must not keep its identity alive.
+    auto indices=result.size()==input.size() ? nullptr : result.order;
+    hint={};
+    if (query.size()<=budget && (!indices || indices->capacity()<=(budget-query.size())/sizeof(std::uint32_t))) {
+        Entry entry{std::move(indices),std::string(query),!result.size()};
+        while (recent.size()>=8 || historyBytes()>budget-entry.bytes())
+            recent.erase(recent.begin());
+        recent.push_back(std::move(entry));
+    } else if (result.size()!=input.size() && (!budget || query.size()<=budget)) {
+        // Oversized indices can still narrow the next query while their
+        // caller holds the result. The default matcher always uses this path.
+        hint={indices,std::string(query),!result.size()};
+    }
     return result;
 }
 

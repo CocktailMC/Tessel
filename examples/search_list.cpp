@@ -45,7 +45,7 @@ struct Search {
         auto chosen=ui.number("chosen","已选行号",{32,15});
         auto list=ui.keyedList("items",{38,16});
         ui.bindSearch(query.value,list.activate);
-        auto hits=g.map<std::string,ListModel>("filter",[all,match=ListMatcher{}](const std::string& text){
+        auto hits=g.map<std::string,ListModel>("filter",[all,match=ListMatcher::withHistory()](const std::string& text){
             return match(all,text);
         });
         auto size=g.map<ListModel,Index>("size",[](const auto& rows){return Index(rows.size());});

@@ -12,7 +12,17 @@ auto elapsed(Clock::time_point start) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
 }
 
-void bench(int count,bool withPanel) {
+std::string_view editName(Edit edit) {
+    switch (edit) {
+        case Edit::Insert: return "type";
+        case Edit::Backspace: return "backspace";
+        case Edit::Undo: return "undo";
+        case Edit::Redo: return "redo";
+        default: throw std::logic_error("unexpected benchmark command");
+    }
+}
+
+void bench(int count,bool withPanel,bool history) {
     Graph g;
     auto model=[&] {
         std::string lines;
@@ -48,24 +58,39 @@ void bench(int count,bool withPanel) {
     struct Sample {
         std::string_view query;
         int matches;
+        Edit operation=Edit::Insert;
         std::array<int64_t,passes> micros{};
     };
-    Sample cases[]={
+    int four=count==100000 ? 40951 : 468559;
+    int pair=count==100000 ? 3970 : 49401;
+    int triple=count==100000 ? 300 : 3999;
+    std::array<Sample,8> cases{{
         {"行",count},{"号",count},{"行号 #",count},
-        {"4",count==100000 ? 40951 : 468559},
-        {"42",count==100000 ? 3970 : 49401},
-        {"421",count==100000 ? 300 : 3999},
+        {"4",four},{"42",pair},{"421",triple},
         {"无结果",0},{"",count}
-    };
+    }};
+    if (history) cases={{
+        {"4",four},{"42",pair},{"421",triple},{"42",pair,Edit::Backspace},
+        {"421",triple,Edit::Undo},{"42",pair,Edit::Redo},
+        {"4",four,Edit::Backspace},{"",count,Edit::Backspace}
+    }};
     for (int i=-warmup;i<passes;++i) {
         for (auto& sample:cases) {
             auto start=Clock::now();
-            g.editText(Edit::SelectAll);
-            if (sample.query.empty()) g.editText(Edit::Backspace);
-            else g.editText(Edit::Insert,sample.query);
+            if (history) {
+                // Type one digit per frame, then revisit prefixes. Finish
+                // each pass with an empty query so the next one starts cold.
+                std::string_view input;
+                if (sample.operation==Edit::Insert) input=sample.query.substr(sample.query.size()-1);
+                if (!g.editText(sample.operation,input)) throw std::runtime_error("unhandled edit");
+            } else {
+                g.editText(Edit::SelectAll);
+                if (sample.query.empty()) g.editText(Edit::Backspace);
+                else g.editText(Edit::Insert,sample.query);
+            }
             g.update(480,640);
             auto time=elapsed(start);
-            if (g.needsUpdate() || g.read(position.first)!=0 ||
+            if (g.needsUpdate() || g.read(field.value)!=sample.query || g.read(position.first)!=0 ||
                 g.read(position.count)!=sample.matches || g.modelSize(filter.out)!=size_t(sample.matches))
                 throw std::runtime_error("unexpected search result");
             if (withPanel) {
@@ -76,10 +101,12 @@ void bench(int count,bool withPanel) {
             if (i>=0) sample.micros[i]=time;
         }
     }
+    if (history) std::cout<<"edit\t";
     std::cout<<"query\tmatches\tp50_us\tp95_us\n";
     for (auto& sample:cases) {
         auto& times=sample.micros;
         std::sort(times.begin(),times.end());
+        if (history) std::cout<<editName(sample.operation)<<'\t';
         std::cout<<'"'<<sample.query<<"\"\t"<<sample.matches<<'\t'
                  <<times[passes/2-1]<<'\t'<<times[(passes*95+99)/100-1]<<'\n';
     }
@@ -87,10 +114,11 @@ void bench(int count,bool withPanel) {
 }
 
 int main(int argc,char** argv) try {
-    bool panel=argc==2 && std::string_view(argv[1])=="--panel";
-    if (argc!=1 && !panel) throw std::invalid_argument("search_bench [--panel]");
-    bench(100000,panel);
-    bench(1000000,panel);
+    bool history=argc==2 && std::string_view(argv[1])=="--history";
+    bool panel=history || (argc==2 && std::string_view(argv[1])=="--panel");
+    if (argc!=1 && !panel) throw std::invalid_argument("search_bench [--panel|--history]");
+    bench(100000,panel,history);
+    bench(1000000,panel,history);
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

@@ -60,11 +60,107 @@ void narrow() {
     step("42",100000,3970);
 }
 
-void sourceIdentity() {
+void history() {
+    std::string text;
+    for (int i=1;i<=100000;++i) text+="行号 #"+std::to_string(i)+"\n";
+    auto all=ListModel::fromLines(text);
+    auto match=ListMatcher::withHistory();
+    auto step=[&](std::string_view query,std::size_t visits) {
+        // Drop every returned model before the next edit.
+        CHECK(match(all,query)==all.matching(query));
+        CHECK(match.examined()==visits && match.historyBytes()<=4*1024*1024);
+    };
+    step("4",100000);
+    step("42",40951);
+    step("421",3970);
+    step("42",0);
+    step("421",0);
+    step("42",0);
+    step("4",0);
+    step("429",3970); // use the longest prefix, even if it's not the newest
+    step("43",40951);
+    step("43x",3970);
+    step("43xy",0);
+    step("行",100000);
+    step("行",0);
+    CHECK(match.historyBytes()>0);
+    auto copy=match;
+    step("",0);
+    CHECK(match.historyBytes()==0);
+    CHECK(copy(all,"4")==all.matching("4") && copy.examined()==0);
+    step("4",100000);
+    CHECK(match({},"4").size()==0 && match.historyBytes()==0);
+}
+
+void limits() {
+    auto rows=ListModel::fromLines("q0\nq1\nq2\nq3\nq4\nq5\nq6\nq7\nq8");
+    auto match=ListMatcher::withHistory();
+    for (int i=0;i<8;++i) CHECK(match(rows,"q"+std::to_string(i)).size()==1);
+    CHECK(match(rows,"q0").size()==1 && match.examined()==0);
+    CHECK(match(rows,"q8").size()==1 && match.examined()==9);
+    CHECK(match(rows,"q0").size()==1 && match.examined()==0);
+    CHECK(match(rows,"q1").size()==1 && match.examined()==9); // least recently used
+
+    // Measure the actual allocation instead of assuming a vector growth policy.
+    auto probe=ListMatcher::withHistory();
+    CHECK(probe(rows,"q2").size()==1);
+    auto bytes=probe.historyBytes();
+    CHECK(bytes>=2+sizeof(std::uint32_t));
+    auto one=ListMatcher::withHistory(bytes);
+    CHECK(one(rows,"q2").size()==1 && one.historyBytes()==bytes);
+    CHECK(one(rows,"q1").size()==1 && one.historyBytes()==bytes);
+    CHECK(one(rows,"q1").size()==1 && one.examined()==0);
+    CHECK(one(rows,"q2").size()==1 && one.examined()==9);
+
+    auto tiny=ListMatcher::withHistory(2);
+    for (auto miss:{"x","y","z"}) CHECK(!tiny(rows,miss).size() && tiny.examined()==9);
+    CHECK(tiny.historyBytes()==2);
+    CHECK(!tiny(rows,"y").size() && tiny.examined()==0);
+    CHECK(!tiny(rows,"x").size() && tiny.examined()==9);
+    CHECK(!tiny(rows,"abc").size() && tiny.historyBytes()==2);
+    CHECK(!tiny(rows,"abc").size() && tiny.examined()==9);
+
+    rows=ListModel::fromLines("aa\nab\nb");
+    for (auto small:{ListMatcher::withHistory(0),ListMatcher::withHistory(2)}) {
+        auto held=small(rows,"a");
+        CHECK(held.size()==2 && small.historyBytes()==0);
+        CHECK(small(rows,"ab").size()==1 && small.examined()==2);
+        CHECK(small(rows,"ab").size()==1 && small.examined()==3);
+        CHECK(small.historyBytes()==0);
+    }
+}
+
+void editHistory() {
+    Graph g;
+    Column ui(g);
+    auto field=ui.textField("query","搜索");
+    auto rows=ListModel::fromLines("蓝天\n蓝色\n红色");
+    auto match=ListMatcher::withHistory();
+    auto filter=g.combine<ListModel,std::string,ListModel>("filter",std::ref(match));
+    g.wire(g.source("data",rows),filter.left);
+    g.wire(field.value,filter.right);
+    ui.update(240,120);
+    ui.route({InputKind::Tab});
+    auto step=[&](TextEdit edit,std::string_view query,std::size_t visits) {
+        CHECK(ui.editText(edit));
+        ui.update(240,120);
+        CHECK(g.read(field.value)==query && match.examined()==visits);
+        CHECK(g.read(filter.out)==rows.matching(query));
+    };
+    step({EditKind::Insert,"蓝"},"蓝",3);
+    step({EditKind::Insert,"色"},"蓝色",2);
+    step({EditKind::Backspace},"蓝",0);
+    step({EditKind::Undo},"蓝色",0);
+    step({EditKind::Redo},"蓝",0);
+    step({EditKind::Backspace},"",0);
+    CHECK(match.historyBytes()==0);
+    step({EditKind::Undo},"蓝",3);
+}
+
+void sourceIdentity(ListMatcher match) {
     auto all=ListModel::fromLines("蓝色\n红色\n蓝色\n黄色");
     auto left=all.filter([](const ListItem& row){return row.key<=2;});
     auto right=all.filter([](const ListItem& row){return row.key>2;});
-    ListMatcher match;
     auto first=match(left,"蓝");
     auto second=match(right,"蓝色");
     CHECK(match.examined()==2 && first.at(0).key==1 && second.at(0).key==3);
@@ -81,12 +177,12 @@ void sourceIdentity() {
     CHECK(match(right,"蓝色").at(0).key==3 && retained.at(0).key==1);
 }
 
-void rollback() {
+void rollback(ListMatcher match) {
     Graph g;
     auto data=g.source("data",ListModel::fromLines("aa\nabb\nac\nxx"));
     auto other=g.source("other",ListModel::fromLines("abb\nac\nxx\naa"));
     auto query=g.source("query",std::string("a"));
-    auto filter=g.combine<ListModel,std::string,ListModel>("filter",ListMatcher{});
+    auto filter=g.combine<ListModel,std::string,ListModel>("filter",match);
     bool fail=false;
     auto count=g.map<ListModel,std::size_t>("count",[&](const ListModel& rows) {
         if (fail) throw std::invalid_argument("abort");
@@ -138,14 +234,36 @@ void releaseOnUnmount() {
         CHECK(match(all,"ab").size()==1 && match.examined()==3);
         CHECK(g.stats().nodes==0 && g.stats().slots==0);
     }
+    auto cached=std::make_shared<ListMatcher>(ListMatcher::withHistory());
+    std::weak_ptr<ListMatcher> lifetime=cached;
+    auto scope=g.scope();
+    g.edit([&]{
+        scope=g.mount("history",[&](Graph& child) {
+            auto filter=child.combine<ListModel,std::string,ListModel>("filter",
+                [cached](const auto& rows,const auto& q){return (*cached)(rows,q);});
+            child.wire(child.source("data",all),filter.left);
+            child.wire(child.source("query",std::string("a")),filter.right);
+            return child.expose(filter.out);
+        }).scope;
+    });
+    CHECK(cached->historyBytes()>0);
+    cached.reset();
+    CHECK(!lifetime.expired());
+    g.edit([&]{g.unmount(scope);});
+    CHECK(lifetime.expired());
 }
 }
 
 int main() try {
     predicateOrder();
     narrow();
-    sourceIdentity();
-    rollback();
+    history();
+    limits();
+    editHistory();
+    for (auto match:{ListMatcher{},ListMatcher::withHistory()}) {
+        sourceIdentity(match);
+        rollback(match);
+    }
     releaseOnUnmount();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
