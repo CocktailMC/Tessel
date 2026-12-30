@@ -331,6 +331,8 @@ unsafe extern "C" {
     fn ctg_label(g: Raw, k: *const c_char, title: *const c_char) -> i32;
     fn ctg_text_label(g: Raw, k: *const c_char, out: *mut TextValueIn) -> i32;
     fn ctg_search_panel(g: Raw, k: *const c_char, out: *mut SearchPanel) -> i32;
+    fn ctg_bind_search(g: Raw, query: TextValueOut, activate: I64EventOut) -> i32;
+    fn ctg_focus_search(g: Raw, accepted: *mut u32) -> i32;
     fn ctg_text_field(
         g: Raw,
         k: *const c_char,
@@ -562,6 +564,15 @@ impl Graph {
     /// Bind the original model to source and filtered rows to list.items.
     pub fn search_panel(&mut self, key: &str) -> Result<SearchPanel> {
         get!(ctg_search_panel, self.ptr(), string(key)?.as_ptr())
+    }
+    /// Associate a query and a result list for the search shortcut before the first update.
+    pub fn bind_search(&mut self, query: TextValueOut, activate: I64EventOut) -> Result<()> {
+        check(unsafe { ctg_bind_search(self.ptr(), query, activate) })
+    }
+    /// Return true if the matching query received focus and a select-all edit.
+    pub fn focus_search(&mut self) -> Result<bool> {
+        let accepted: Result<u32> = get!(ctg_focus_search, self.ptr());
+        Ok(accepted? != 0)
     }
     /// A non-interactive label driven by a text value slot.
     pub fn text_label(&mut self, key: &str) -> Result<TextValueIn> {
@@ -1040,6 +1051,7 @@ fn model_ownership_filter_and_replay() -> Result<()> {
         };
         let field = g.text_field("q", "搜索", "")?;
         let rows = g.keyed_list("items", 32, 2)?;
+        g.bind_search(field.value, rows.activate)?;
         let filter = g.model_filter("filter")?;
         let pos = g.model_position("offset")?;
         let selected = g.last_index("selected", -1)?;
@@ -1074,6 +1086,13 @@ fn model_ownership_filter_and_replay() -> Result<()> {
     g.invoke("items/rows/2")?;
     g.update(320, 200)?;
     assert_eq!(g.read(selected.value)?, 2);
+    g.route(Input::ArrowDown, 0., 0., false, false)?;
+    assert!(g.focus_search()? && g.edit_text(TextEdit::Insert("苹果"))?);
+    g.update(320, 200)?;
+    assert_eq!(g.model_size(hits)?, 1);
+    assert_eq!(g.model_item(hits, 0)?.0, 1);
+    assert!(g.focus_search()? && g.edit_text(TextEdit::Insert("笔"))?);
+    g.update(320, 200)?;
     g.set_model(model, &[(u32::MAX, "钢笔"), (0, "")])?;
     assert_eq!(g.model_size(model)?, 3);
     g.update(320, 200)?;

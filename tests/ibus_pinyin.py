@@ -132,11 +132,10 @@ class Keyboard:
         assert clipboard.wait_for_text() == "国"
         self.key(ord("c"), ctrl)
         wait_for(lambda: clipboard.wait_for_text() == LONG_ROW, process, "complete result label")
-        # Navigate back across the list boundary and immediately replace
-        # the query. Composition must resume on the newly focused field.
-        self.key(0xff52)  # Up
-        self.key(0xff52)
-        self.key(ord("a"), ctrl)
+        # Find jumps from the last result to the query. The next paste must
+        # replace the selection, then composition must resume on this field.
+        self.key(ord("f"), ctrl)
+        time.sleep(0.2)
         self.key(ord("v"), ctrl)
         for char in "ni":
             self.key(ord(char))
@@ -148,6 +147,8 @@ class Keyboard:
 
 def verify(tape):
     lines = tape.read_text(encoding="utf-8").splitlines()
+    find = next(i for i, line in enumerate(lines) if line.startswith("focus "))
+    assert lines[find + 1].startswith("text 7 "), "Find must record a select-all edit"
     inserts = [line for line in lines if line.startswith("text 0 ")]
     assert inserts == ["text 0 -1 0 0 6:中国", "text 0 -1 0 0 6:中国", "text 0 -1 0 0 3:国",
                        f"text 0 -1 0 0 {len(LONG_ROW.encode())}:{LONG_ROW}"], inserts
@@ -163,6 +164,7 @@ def verify(tape):
         (LONG_ROW, False, True), (LONG_ROW, False, False),
     ]
     last = None
+    selected = False
     for line in lines:
         if not line.startswith("view "):
             continue
@@ -178,6 +180,9 @@ def verify(tape):
             if focused:
                 assert rows[2]["text"] == "尚未选择" and field["anchor"] == field["caret"] == len(query)
         elif query:
+            if last and last[-1]["focus"] and focused:
+                assert (field["anchor"], field["caret"]) == (0, len(query)), field
+                selected = True
             assert matches["text"] == "匹配 2 行，共 100000 行", matches
             assert [row["key"] for row in rows[3:]] == ["items/rows/99942", "items/rows/100000"]
             assert rows[4]["text"] == LONG_ROW
@@ -187,6 +192,7 @@ def verify(tape):
         if expected and expected[0] == (query, bool(preedit), focused):
             expected.pop(0)
         last = rows
+    assert selected, "No selection after Find from the last result"
     assert not expected, f"Missing IME states starting at {expected[0]}"
     assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[3]["focus"], last
 

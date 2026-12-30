@@ -37,6 +37,7 @@ struct TextTest {
     TextTest() {
         g.wire(query.submit,submit.inc);
         auto list=ui.virtualList("results",2,[](std::int64_t i){return std::to_string(i);});
+        ui.bindSearch(query.value,list.activate);
         g.wire(g.source<std::int64_t>("first",0),list.first);
     }
 };
@@ -78,6 +79,7 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
         if (!row.focused) return false;
         require(SDL_TextInputActive(win),"focusing the field did not start text input");
         sendText("lan",true);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_SPACE);
         break;
@@ -149,6 +151,28 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
         require(row.focused && SDL_TextInputActive(win) && row.text=="中国" &&
                 row.editor->anchor==2 && row.editor->caret==2 && t.g.read(t.submit.value)==1,
                 "select all and replace failed after refocus");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_END);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,SDL_KMOD_LCTRL|SDL_KMOD_RALT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut|SDL_KMOD_MODE);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut|SDL_KMOD_SHIFT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,other);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,true,shortcut);
+        sendText("ignored");
+        break;
+    case 10:
+        require(view.rows.at(2).focused && row.text=="中国" && !SDL_TextInputActive(win),
+                "modified or repeated Find stole list focus");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut|SDL_KMOD_CAPS);
+        break;
+    case 11:
+        require(row.focused && SDL_TextInputActive(win) && row.text=="中国" &&
+                row.editor->anchor==0 && row.editor->caret==2,"Find did not select the query");
+        sendText("🍵");
+        break;
+    case 12:
+        require(row.focused && row.text=="🍵" && row.editor->caret==1 && t.g.read(t.submit.value)==1,
+                "replacing the search query triggered submit or lost text");
         ++t.step;
         return true;
     }
@@ -343,7 +367,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==10 ? 0 : 1;
+    return text.step==13 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

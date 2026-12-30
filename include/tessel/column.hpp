@@ -203,6 +203,10 @@ public:
     Number number(std::string key, std::string name = "计数", RowStyle = {64,40});
     Button button(std::string key, std::string label, RowStyle = {48,16});
     TextField textField(std::string key, std::string label, std::string initial = {}, RowStyle = {42,16});
+    // Explicit keyboard routing only. The filter and selection still use wires.
+    void bindSearch(ValueOut<std::string> query, EventOut<std::int64_t> activate);
+    // Focus the associated field and select its text, if the shortcut is available.
+    bool focusSearch();
     // Routed to the current keyboard focus. Composition is transient and never inserts text.
     bool editText(TextEdit);
     // Resolve the selection including earlier input in this batch. Only the

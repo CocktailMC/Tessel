@@ -135,6 +135,11 @@ CTG_API ctg_status ctg_keyed_list(ctg_graph*,const char* key,uint32_t row_height
 // Chinese search results. Wire the original model to source, the filtered
 // model to list.items and a stable key (negative for none) to selected.
 CTG_API ctg_status ctg_search_panel(ctg_graph*,const char* key,ctg_search_panel_ports*);
+// Before the first update, associate a field's value and a list's activate
+// output for keyboard navigation. Filtering still needs its own wires.
+CTG_API ctg_status ctg_bind_search(ctg_graph*,ctg_text_value_out query,ctg_i64_event_out activate);
+// Focus the matching query and select all text. accepted is 0 if unavailable.
+CTG_API ctg_status ctg_focus_search(ctg_graph*,uint32_t* accepted);
 CTG_API ctg_status ctg_label(ctg_graph*,const char* key,const char* label);
 // Read-only label. Its accessible name follows the connected text value.
 CTG_API ctg_status ctg_text_label(ctg_graph*,const char* key,ctg_text_value_in*);

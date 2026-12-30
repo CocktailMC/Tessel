@@ -151,7 +151,7 @@ ctest --test-dir build-graph -R 'flow_text|graph_abi|graph_parity' --output-on-f
 
 ## 跨语言搜索与模型替换
 
-三种语言都能运行十万行搜索示例。输入 `42` 后应有 3970 项。按 ↓ 进入首项，按 End 再按回车，面板会显示「已选第 99942 行」及其原文。按 Home 再按 ↑ 返回输入框，把查询改成 `蓝`。第 99942 行是绿色条目，选择区会标出「不在结果中」。清空查询后仍保留选择。
+三种语言都能运行十万行搜索示例。输入 `42` 后应有 3970 项。按 ↓ 进入首项，按 End 再按回车，面板会显示「已选第 99942 行」及其原文。按 Ctrl+F 返回输入框，直接键入 `蓝` 替换原查询。第 99942 行是绿色条目，选择区会标出「不在结果中」。清空查询后仍保留选择。
 
 ```sh
 ./build/flow_cpp --search "$FONT"
@@ -207,6 +207,8 @@ int main() {
 | 滚动位置及总数 | `ctg_model_position` | `modelPosition` | `model_position` |
 | 按键标识的虚拟列表 | `ctg_keyed_list` | `keyedList` | `keyed_list` |
 | 搜索结果面板 | `ctg_search_panel` | `searchPanel` | `search_panel` |
+| 绑定搜索快捷键 | `ctg_bind_search(g, query.value, items.activate)` | `g.bindSearch(query.value, items.activate)` | `g.bind_search(query.value, items.activate)?` |
+| 聚焦并全选查询 | `ctg_focus_search(g, &accepted)` | `g.focusSearch()` | `g.focus_search()?` |
 | 连接模型值槽 | `ctg_wire_model` | `wire` | `wire_model` |
 | 读取项数 | `ctg_read_model_size` | `modelSize` | `model_size` |
 | 按显示索引读取一项 | `ctg_read_model_item` | `modelItem` | `model_item` |
@@ -216,7 +218,9 @@ int main() {
 - 筛选按区分大小写的 UTF-8 子串匹配，保留顺序和业务键。空查询返回全部项。连续追加字符时，筛选节点可[复用上一次的匹配位置](scale.md#连续输入与资源回收)。匹配项共享原始文本。`first` 是当前结果中的显示索引，`activate` 通过整数事件槽输出业务键。已选键可以暂时不在当前结果中。
 - 结果内容或顺序变化时，即使数量不变也会重置首行。给列表和滚动位置连接同一个结果值槽，保持两根线的策略一致。详见[结果变化与滚动时序](scale.md#结果变化与滚动时序)。
 
-以下命令用 C++ 录制搜索和模型替换操作，再由三种语言逐视图回放。16 个视图覆盖中文预编辑、跨页选择、按下时换序、重名、无匹配项和空模型。最后输出 `0 0 4294967295`，表示结果为空、首行位置为零，保留上次选中的最大无符号 32 位键。
+搜索示例在第一次更新前绑定输入框和结果列表。使用搜索面板时传入 `panel.list.activate`。这两个新增的 Flow v1 函数需要配套的动态库，旧客户端可继续使用原有接口。无窗口调用时检查 `accepted` 或返回的布尔值。成功后可以在同一批次内插入文字，下一次 `update` 会发布新查询。绑定、焦点域和回放语义见[搜索快捷键](text-input.md#搜索快捷键)。
+
+以下命令用 C++ 录制搜索和模型替换操作，再由三种语言逐视图回放。16 个视图覆盖中文预编辑、跨页选择、按下时换序、重名、快捷键换词、无匹配项和空模型。最后输出 `0 0 4294967295`，表示结果为空、首行位置为零，保留上次选中的最大无符号 32 位键。
 
 ```sh
 ./build-graph/flow_cpp --search-record build-graph/models.tape > build-graph/models.jsonl

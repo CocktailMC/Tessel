@@ -99,6 +99,10 @@ public:
         return get<ctg_keyed_list_ports>(ctg_keyed_list,key,height,limit);
     }
     auto searchPanel(const char* key) { return get<ctg_search_panel_ports>(ctg_search_panel,key); }
+    void bindSearch(ctg_text_value_out query,ctg_i64_event_out activate) {
+        check(ctg_bind_search(g.get(),query,activate));
+    }
+    bool focusSearch() { return get<uint32_t>(ctg_focus_search)!=0; }
     void label(const char* key,const char* title) { check(ctg_label(g.get(),key,title)); }
     auto textLabel(const char* key) { return get<ctg_text_value_in>(ctg_text_label,key); }
     auto textField(const char* key,const char* title,std::string_view initial={}) {

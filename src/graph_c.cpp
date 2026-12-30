@@ -289,6 +289,12 @@ ctg_status ctg_search_panel(ctg_graph* g,const char* key,ctg_search_panel_ports*
                                       {c.keep(p.summary)},{c.keep(p.selection)}};
     });
 }
+ctg_status ctg_bind_search(ctg_graph* g,ctg_text_value_out query,ctg_i64_event_out activate) {
+    return with(g,[&](ctg_graph& c){ c.ui.bindSearch(c.get<TextOut>(query),c.get<IndexOut>(activate)); });
+}
+ctg_status ctg_focus_search(ctg_graph* g,uint32_t* accepted) {
+    return result(g,accepted,[](ctg_graph& c){ return uint32_t(c.ui.focusSearch()); });
+}
 ctg_status ctg_text_field(ctg_graph* g,const char* key,const char* label,ctg_bytes initial,ctg_text_field_ports* out) {
     return result(g,out,[&](ctg_graph& c){
         auto field=c.ui.mount(stringArg(key),[&](Graph& graph,Column& ui){

@@ -238,6 +238,98 @@ void typeAndNavigate() {
     }
 }
 
+void searchShortcut() {
+    struct Search {
+        Graph g;
+        Column ui{g,{0,0}};
+        TextField query=ui.textField("query","搜索","蓝🍵");
+        ListPorts list=ui.virtualList("results",1'000'000,[](Index n){return std::to_string(n);},{20},2);
+        Fold<Index,Index> first=g.fold<Index>("first",Index{0},std::plus<Index>{});
+        Fold<Index,Log> log=g.fold<Index>("log",Log{},[](Log a,Index i){a.push_back(i);return a;});
+        Search() {
+            g.wire(list.scroll,first.in,Policy::Deferred);
+            g.wire(first.value,list.first);
+            g.wire(list.activate,log.in);
+        }
+        const Snapshot& frame() { return ui.update(320,150); }
+    } s,copy;
+    auto& ui=s.ui;
+    ui.bindSearch(s.query.value,s.list.activate);
+    CHECK(!ui.focusSearch());
+    ui.record(true);
+    s.frame();
+    CHECK(ui.focusSearch());
+    auto& r=s.frame().rows.at(0);
+    CHECK(r.focused && r.editor->anchor==0 && r.editor->caret==2);
+    CHECK(ui.editText({EditKind::Compose,"lan"}) && !ui.focusSearch());
+    CHECK(s.frame().rows[0].editor->preedit=="lan");
+    ui.route({Cancel});
+    ui.route({ArrowDown});
+    ui.route({ListEnd});
+    ui.route({Enter});
+    CHECK(ui.focusSearch());
+    CHECK(focused(s.frame())=="query");
+    CHECK(focused(s.frame())=="query" && s.g.read(s.first.value)==999998);
+    CHECK(s.g.read(s.log.value).empty() && !ui.pending());
+    ui.route({Down,20,50});
+    CHECK(ui.captured() && !ui.focusSearch());
+    ui.route({Up,20,50});
+    CHECK(focused(s.frame())=="results/999998");
+    CHECK(ui.focusSearch());
+    CHECK(ui.editText({EditKind::Insert,"中国"}));
+    ui.route({ArrowDown});
+    ui.route({Enter});
+    // Select all includes the queued insertion and cancels the pending entry.
+    CHECK(ui.focusSearch() && ui.editText({EditKind::Insert,"茶"}));
+    CHECK(focused(s.frame())=="query" && !ui.pending());
+    CHECK(s.g.read(s.query.value)=="茶" && s.g.read(s.log.value)==Log{999998});
+    auto tape=s.g.stopRecording();
+    CHECK(tape.find("\nfocus 1\ntext 7 ")!=tape.npos);
+    // The replay graph has no shortcut binding.
+    copy.ui.replayBytes(tape);
+    CHECK(copy.ui.inspect(true)==ui.inspect(true) && !copy.ui.focusSearch());
+}
+
+void searchScopes() {
+    Graph g;
+    Column ui(g,{0,0});
+    auto field=ui.mount("first",[](Graph& child,Column& c) {
+        return child.expose(c.textField("query","Q","old").value);
+    });
+    auto other=ui.textField("other","Q","other");
+    auto items=ui.mount("items",[](Graph& child,Column& c) {
+        auto list=c.virtualList("list",1,[](Index){return "row";});
+        child.wire(child.source<Index>("index",0),list.first);
+        return child.expose(list.activate);
+    });
+    auto empty=ui.virtualList("empty",0,[](Index){return "";});
+    g.wire(g.source<Index>("offset",0),empty.first);
+    ui.button("unrelated","button");
+    ui.bindSearch(field.ports,items.ports);
+    ui.bindSearch(other.value,empty.activate);
+    auto frame=[&]() -> const Snapshot& {return ui.update(320,280);};
+    frame();
+    CHECK(!ui.focusSearch()); // two queries, no focus
+    ui.route({Tab});
+    ui.route({Tab});
+    CHECK(ui.focusSearch() && focused(frame())=="other");
+    ui.route({Tab});
+    CHECK(focused(frame())=="items/list/0");
+    ui.pushFocus(items.scope);
+    CHECK(!ui.focusSearch());
+    ui.popFocus();
+    CHECK(ui.focusSearch() && focused(frame())=="first/query");
+    ui.route({Tab,0,0,true});
+    CHECK(focused(frame())=="unrelated" && !ui.focusSearch());
+    ui.edit([&]{g.unmount(field.scope);});
+    frame();
+    CHECK(ui.focus(ui.snapshot().rows.at(1).id) && !ui.focusSearch());
+    ui.edit([&]{ui.bindSearch(other.value,items.ports);});
+    CHECK(ui.focusSearch() && focused(frame())=="other");
+    ui.route({Blur});
+    CHECK(ui.focusSearch() && focused(frame())=="other"); // two lists, one query
+}
+
 void blockedAndUnmounted() {
     Graph g;
     Column ui(g,{0,0});
@@ -271,6 +363,8 @@ int main() try {
     deferred();
     stableKeys();
     typeAndNavigate();
+    searchShortcut();
+    searchScopes();
     blockedAndUnmounted();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

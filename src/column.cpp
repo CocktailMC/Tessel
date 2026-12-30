@@ -193,7 +193,9 @@ struct Column::State {
         EventOut<TextEdit> input;
         ValueOut<detail::Editor> state;
         EventOut<Unit> submit;
+        ValueOut<std::string> value;
     };
+    struct Search { std::uint64_t field; Scope scope; };
     struct List {
         std::int64_t count;
         std::size_t limit;
@@ -202,6 +204,7 @@ struct Column::State {
         EventOut<std::int64_t> scroll, activate;
         std::optional<ValueOut<ListModel>> model{};
         std::string emptyLabel{};
+        std::optional<Search> search{};
     };
     // A navigation command reads the published slice, even if a graph tick
     // has already changed the model. ListModel copies share immutable storage.
@@ -536,7 +539,7 @@ TextField Column::textField(std::string key,std::string label,std::string initia
     g.wire(input,inserted.in,Policy::Immediate);
     g.wire(editor.value,text.in);
     State::Row row{g.qualify(key),std::move(label),style,Role::TextField,false,{},{},{},g.scope(),state->nextId++};
-    row.field=State::Field{input,editor.value,submit};
+    row.field=State::Field{input,editor.value,submit,text.out};
     state->add(std::move(row));
     return {text.out,inserted.out,submit};
 }
@@ -576,6 +579,24 @@ KeyedListPorts Column::keyedList(std::string key, RowStyle style, std::size_t ma
     // Reserve numbers only. No per-item UI objects or translation table.
     s.nextId += keyRange;
     return {items.in,first.in,scroll,activate};
+}
+void Column::bindSearch(ValueOut<std::string> query,EventOut<std::int64_t> activate) {
+    auto& s=*state;
+    auto& g=s.graph;
+    if (s.building || g.editing()!=s.editing || (s.initialized && !s.editing))
+        throw std::logic_error("column already initialized");
+    auto value=g.check(query.erase()),action=g.check(activate.erase());
+    g.requireVisible(value);
+    g.requireVisible(action);
+    State::Row* field=nullptr;
+    State::List* list=nullptr;
+    for (auto& row:s.rows) if (g.alive(row.scope)) {
+        if (row.field && g.check(row.field->value.erase())==value) field=&row;
+        if (row.list && g.check(row.list->activate.erase())==action) list=&*row.list;
+    }
+    if (!field || !list) throw std::invalid_argument("expected field value and list activation in this column");
+    if (list->search && g.alive(list->search->scope)) throw std::invalid_argument("list already has a search field");
+    list->search=State::Search{field->id,field->scope};
 }
 void Column::setLayout(Arrange layout) {
     if (state->building || state->initialized || graph().editing() || graph().scope().generation())
@@ -699,6 +720,27 @@ bool Column::focus(std::uint64_t id) {
             return true;
         }
     return false;
+}
+bool Column::focusSearch() {
+    synchronize();
+    auto& s=*state;
+    if (!s.initialized || s.capture || !s.composition.preedit.empty()) return false;
+    const auto* origin=s.focus ? &s.target(*s.focus) : nullptr;
+    std::uint64_t id=0;
+    // Search the declared lists, never their potentially large item models.
+    // With no focus, only a unique active query is a safe destination.
+    for (auto& row:s.rows) {
+        if (!row.list || !row.list->search || !s.allowed(row)) continue;
+        auto& link=*row.list->search;
+        if (origin && origin!=&row && origin->id!=link.field) continue;
+        if (!s.graph.alive(link.scope) ||
+            (!s.domains.empty() && !s.graph.within(link.scope,s.domains.back().scope))) continue;
+        if (id && id!=link.field) return false;
+        id=link.field;
+    }
+    // Record ordinary focus and edit operations so older readers replay the
+    // resolved target. focus() also drops pending navigation and confirmations.
+    return id && focus(id) && editText({EditKind::SelectAll});
 }
 const RowSnapshot* Column::focusedField() const {
     synchronize();

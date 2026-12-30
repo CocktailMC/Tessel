@@ -148,6 +148,7 @@ fn search_demo(
         g.wire_model(model, panel.source, Policy::Batched)?;
         (panel.list, None, panel.selected)
     };
+    g.bind_search(query.value, items.activate)?;
     let filter = g.model_filter("filter")?;
     let position = g.model_position("offset")?;
     let selected = g.last_index("selection", -1)?;

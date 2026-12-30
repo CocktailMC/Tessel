@@ -139,6 +139,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         items=panel.list;
         chosen=panel.selected;
     }
+    g.bindSearch(query.value,items.activate);
     auto filter=g.modelFilter("filter");
     auto position=g.modelPosition("offset");
     auto selected=g.lastIndex("selection");
@@ -204,9 +205,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         g.route(CTG_ARROW_DOWN);
         g.route(CTG_ENTER);
         frame();
-        g.route(CTG_DOWN,60,40);
-        g.route(CTG_UP,60,40);
-        g.editText(Edit::SelectAll);
+        if (!g.focusSearch()) throw std::runtime_error("cannot return to search");
         g.editText(Edit::Insert,"空");
         frame();
         g.editText(Edit::SelectAll);

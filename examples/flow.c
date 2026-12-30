@@ -155,6 +155,7 @@ int main(int argc,char** argv) {
             items=panel.list;
             chosen=panel.selected;
         }
+        TRY(ctg_bind_search(g,field.value,items.activate));
         TRY(ctg_model_filter(g,"filter",&filter));
         TRY(ctg_model_position(g,"offset",&position));
         TRY(ctg_last_index(g,"selection",-1,&selected));

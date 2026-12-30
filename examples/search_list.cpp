@@ -44,6 +44,7 @@ struct Search {
         auto count=ui.number("matches","匹配行数",{32,15});
         auto chosen=ui.number("chosen","已选行号",{32,15});
         auto list=ui.keyedList("items",{38,16});
+        ui.bindSearch(query.value,list.activate);
         auto hits=g.map<std::string,ListModel>("filter",[all,match=ListMatcher{}](const std::string& text){
             return match(all,text);
         });
@@ -150,11 +151,7 @@ void verify(const char* output) {
     ui.route({InputKind::PageUp});
     if (!app.frame().rows.back().focused || ui.snapshot().rows.back().key!="items/99979")
         throw std::runtime_error("wrong filtered page");
-    ui.route({InputKind::ListHome});
-    app.frame();
-    ui.route({InputKind::ArrowUp});
-    if (!ui.focusedField()) throw std::runtime_error("cannot return to query");
-    ui.editText({EditKind::SelectAll});
+    if (!ui.focusSearch() || !ui.focusedField()) throw std::runtime_error("cannot return to query");
     ui.editText({EditKind::Insert,"#99999"});
     auto& single=app.frame();
     if (single.rows.size()!=5 || single.rows.back().key!="items/99999")

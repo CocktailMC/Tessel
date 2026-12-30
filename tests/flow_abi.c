@@ -258,6 +258,8 @@ static int models(void) {
 static int search_panel(void) {
     ctg_graph* g=NULL;
     ctg_search_panel_ports panel;
+    ctg_text_field_ports query;
+    uint32_t accepted;
     ctg_model_out rows;
     ctg_value_out first,key;
     ctg_text_value_in label;
@@ -265,7 +267,15 @@ static int search_panel(void) {
     CHECK(ctg_create(CTG_ABI_V1,&g)==CTG_OK);
     CHECK(ctg_search_panel(g,"panel",NULL)==CTG_ARGUMENT);
     CHECK(ctg_search_panel(g,NULL,&panel)==CTG_ARGUMENT);
+    CHECK(ctg_text_field(g,"query","搜索",(ctg_bytes){"old",3},&query)==CTG_OK);
     CHECK(ctg_search_panel(g,"panel",&panel)==CTG_OK);
+    CHECK(ctg_focus_search(g,NULL)==CTG_ARGUMENT);
+    CHECK(ctg_focus_search(g,&accepted)==CTG_OK && !accepted);
+    CHECK(ctg_bind_search(g,(ctg_text_value_out){query.submit.id},panel.list.activate)==CTG_HANDLE);
+    CHECK(ctg_bind_search(g,panel.summary,panel.list.activate)==CTG_INVALID);
+    CHECK(ctg_bind_search(g,query.value,panel.list.scroll)==CTG_INVALID);
+    CHECK(ctg_bind_search(g,query.value,panel.list.activate)==CTG_OK);
+    CHECK(ctg_bind_search(g,query.value,panel.list.activate)==CTG_INVALID);
     CHECK(ctg_text_label(g,"mirror",NULL)==CTG_ARGUMENT);
     CHECK(ctg_text_label(g,"mirror",&label)==CTG_OK);
     CHECK(ctg_text_label(g,"mirror",&label)==CTG_INVALID);
@@ -280,6 +290,14 @@ static int search_panel(void) {
     CHECK(ctg_wire_text_value(g,panel.selection,label,CTG_BATCHED,NULL)==CTG_OK);
     CHECK(ctg_update(g,480,440)==CTG_OK);
     CHECK(ctg_read_text(g,panel.summary,&bytes)==CTG_OK && !strcmp(bytes.data,"共 3 行"));
+    CHECK(ctg_bind_search(g,query.value,panel.list.activate)==CTG_STATE);
+    CHECK(ctg_route(g,CTG_TAB,0,0,0)==CTG_OK);
+    CHECK(ctg_route(g,CTG_ARROW_DOWN,0,0,0)==CTG_OK);
+    CHECK(ctg_route(g,CTG_LIST_END,0,0,0)==CTG_OK);
+    CHECK(ctg_focus_search(g,&accepted)==CTG_OK && accepted);
+    CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"new",3},-1,0,0,&accepted)==CTG_OK && accepted);
+    CHECK(ctg_update(g,480,440)==CTG_OK);
+    CHECK(ctg_read_text(g,query.value,&bytes)==CTG_OK && !strcmp(bytes.data,"new"));
     CHECK(ctg_read_text(g,panel.selection,&bytes)==CTG_OK && !strcmp(bytes.data,"已选第 2 行    （空行）"));
     CHECK(ctg_invoke(g,"panel/matches")==CTG_INVALID);
     CHECK(ctg_invoke(g,"mirror")==CTG_INVALID);

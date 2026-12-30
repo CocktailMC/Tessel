@@ -49,6 +49,30 @@ struct Scene {
     }
 };
 
+void searchShortcut() {
+    Scene s,other;
+    auto& g=s.g;
+    rejects(CTG_HANDLE,[&]{g.bindSearch(other.query.value,s.list.activate);});
+    rejects(CTG_HANDLE,[&]{g.bindSearch(s.query.value,other.list.activate);});
+    g.bindSearch(s.query.value,s.list.activate);
+    g.record(true);
+    s.draw();
+    CHECK(g.focusSearch() && g.editText(Edit::Insert,"蓝"));
+    s.draw();
+    g.route(CTG_ARROW_DOWN);
+    g.route(CTG_LIST_END);
+    s.draw();
+    g.route(CTG_ENTER);
+    s.draw();
+    CHECK(g.read(s.selected.value)==UINT32_MAX);
+    CHECK(g.focusSearch() && g.editText(Edit::Insert,"红"));
+    s.draw();
+    CHECK(g.modelSize(s.hits.out)==1 && g.modelItem(s.hits.out,0)==rows[1]);
+    CHECK(g.read(s.selected.value)==UINT32_MAX);
+    other.g.replay(g.stop());
+    CHECK(other.g.inspect(true)==g.inspect(true) && !other.g.focusSearch());
+}
+
 void changes() {
     Scene s;
     auto& g=s.g;
@@ -251,6 +275,7 @@ void oversizedView() {
 }
 
 int main() try {
+    searchShortcut();
     lineSource();
     changes();
     extendQuery();
