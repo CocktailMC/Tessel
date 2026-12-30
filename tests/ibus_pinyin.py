@@ -77,13 +77,22 @@ class Keyboard:
                 time.sleep(0.04)
         time.sleep(0.10)
 
-    def click(self, window, x, y):
+    def move(self, window, x, y):
         rx, ry, child = c.c_int(), c.c_int(), c.c_ulong()
         self.x.XTranslateCoordinates(self.display, window, self.root, x, y,
                                     c.byref(rx), c.byref(ry), c.byref(child))
         self.test.XTestFakeMotionEvent(self.display, -1, rx, ry, c.c_ulong(0))
-        for down in (1, 0):
-            self.test.XTestFakeButtonEvent(self.display, 1, down, c.c_ulong(0))
+
+    def click(self, window, x, y, drag_to=None):
+        self.move(window, x, y)
+        self.test.XTestFakeButtonEvent(self.display, 1, 1, c.c_ulong(0))
+        if drag_to:
+            self.x.XSync(self.display, 0)
+            time.sleep(0.15)
+            self.move(window, *drag_to)
+            self.x.XSync(self.display, 0)
+            time.sleep(0.15)
+        self.test.XTestFakeButtonEvent(self.display, 1, 0, c.c_ulong(0))
         self.x.XSync(self.display, 0)
         time.sleep(0.35)
 
@@ -110,13 +119,15 @@ class Keyboard:
             self.key(ord(char))
         time.sleep(0.3)
         self.click(window, 50, 500)  # Blur during composition
-        self.click(window, 145, 46)
+        # Drag backwards and release over the first result. The original
+        # field must still own both the selection and the next copy.
+        self.click(window, 145, 46, drag_to=(30, 176))
         # Use the private display's clipboard. Restore the whole query, then
         # cut and restore a backward selection containing just the last scalar.
         ctrl, shift = 0xffe3, 0xffe1
-        self.key(ord("a"), ctrl)
         self.key(ord("c"), ctrl)
         wait_for(lambda: clipboard.wait_for_text() == "中国", process, "copied query")
+        self.key(ord("a"), ctrl)
         self.key(0xff08)
         self.key(ord("v"), ctrl)
         self.key(0xff51, shift)  # Shift+Left
@@ -165,6 +176,7 @@ def verify(tape):
     ]
     last = None
     selected = False
+    dragged = False
     for line in lines:
         if not line.startswith("view "):
             continue
@@ -180,6 +192,9 @@ def verify(tape):
             if focused:
                 assert rows[2]["text"] == "尚未选择" and field["anchor"] == field["caret"] == len(query)
         elif query:
+            if query == "中国" and focused and (field["anchor"], field["caret"]) == (2, 0):
+                assert rows[2]["text"] == "尚未选择"
+                dragged = True
             if last and last[-1]["focus"] and focused:
                 assert (field["anchor"], field["caret"]) == (0, len(query)), field
                 selected = True
@@ -192,6 +207,7 @@ def verify(tape):
         if expected and expected[0] == (query, bool(preedit), focused):
             expected.pop(0)
         last = rows
+    assert dragged, "Missing backward pointer selection"
     assert selected, "No selection after Find from the last result"
     assert not expected, f"Missing IME states starting at {expected[0]}"
     assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[3]["focus"], last

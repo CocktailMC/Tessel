@@ -143,11 +143,12 @@ std::shared_ptr<const Drawing> draw(const RowSnapshot& row, const RowPaint& cust
 void paint(Painter& f, const Snapshot& view) {
     detail::paintMeasured(f,view,{});
 }
-void detail::paintMeasured(Painter& f, const Snapshot& view,const Advance& measure) {
+void detail::paintMeasured(Painter& f, const Snapshot& view,const Advance& measure,const FieldLayout* focused) {
     for (const auto& row : view.rows) {
         if (row.bounds.w <= 0 || row.bounds.h <= 0) continue;
         if (row.editor && (!row.drawing || row.drawing->field)) {
-            paintField(f,row,measure);
+            if (row.focused && focused) paintField(f,row,*focused);
+            else paintField(f,row,layoutField(row,measure));
             continue;
         }
         if (!row.drawing) { standard(f,row); continue; }

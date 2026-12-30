@@ -23,6 +23,15 @@ struct FieldLayout {
     int hit(float x) const;
 };
 FieldLayout layoutField(const RowSnapshot&, const Advance&);
-void paintField(Painter&, const RowSnapshot&, const Advance&);
-void paintMeasured(Painter&, const Snapshot&, const Advance&);
+// Only the window adapter knows the font. Record the resolved Place edits so
+// replay and raw input clients never need the adapter's pixel measurements.
+struct TextDrag {
+    std::uint64_t id;
+    FieldLayout layout;
+    int last;
+    static void route(Column&, Input, const Advance&);
+    static const FieldLayout* held(const Column&);
+};
+void paintField(Painter&, const RowSnapshot&, const FieldLayout&);
+void paintMeasured(Painter&, const Snapshot&, const Advance&, const FieldLayout* focused=nullptr);
 }

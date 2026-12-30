@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 
 namespace tessel {
 static detail::Advance metrics(ct_frame* raw) {
@@ -16,7 +17,7 @@ static detail::Advance metrics(ct_frame* raw) {
         return detail::glyphAdvance(raw,pixels,before,cp);
     };
 }
-void paint(Frame f, const Snapshot& view) {
+static void paintFrame(Frame f,const Snapshot& view,const detail::FieldLayout* focused) {
     struct Native final : Painter {
         Frame frame;
         explicit Native(Frame f) : frame(f) {}
@@ -30,7 +31,10 @@ void paint(Frame f, const Snapshot& view) {
             text(r,detail::fitLine(label,r.w,pixels,metrics(frame.raw)),pixels,color,center);
         }
     } target(f);
-    detail::paintMeasured(target,view,metrics(f.raw));
+    detail::paintMeasured(target,view,metrics(f.raw),focused);
+}
+void paint(Frame f, const Snapshot& view) {
+    paintFrame(f,view,nullptr);
 }
 
 namespace {
@@ -52,7 +56,9 @@ struct Client {
 bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
     using enum InputKind;
     switch (e.type) {
-    case SDL_EVENT_MOUSE_MOTION: c.route({Move,e.motion.x,e.motion.y}); break;
+    case SDL_EVENT_MOUSE_MOTION:
+        detail::TextDrag::route(c,{Move,e.motion.x,e.motion.y},metrics(raw));
+        break;
     case SDL_EVENT_MOUSE_WHEEL: {
         float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y : -e.wheel.y;
         if (!std::isfinite(delta) || !delta) return false;
@@ -63,13 +69,8 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return false;
-        c.route({e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? Down : Up,e.button.x,e.button.y});
-        if (e.type==SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            if (auto row=c.focusedField()) {
-                auto hit=detail::layoutField(*row,metrics(raw)).hit(e.button.x);
-                c.editText({EditKind::Place,{},hit,0,bool(SDL_GetModState()&SDL_KMOD_SHIFT)});
-            }
-        }
+        detail::TextDrag::route(c,{e.type==SDL_EVENT_MOUSE_BUTTON_DOWN ? Down : Up,
+            e.button.x,e.button.y,bool(SDL_GetModState()&SDL_KMOD_SHIFT)},metrics(raw));
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: c.route({Leave}); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -182,14 +183,16 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             syncCapture();
             auto field=c.focusedField();
             session.sync(field);
+            std::optional<detail::FieldLayout> measured;
+            auto layout=detail::TextDrag::held(c);
             if (field) {
                 auto box=field->bounds;
-                auto layout=detail::layoutField(*field,metrics(raw));
+                if (!layout) layout=&measured.emplace(detail::layoutField(*field,metrics(raw)));
                 SDL_Rect area{int(box.x),int(box.y),int(box.w),int(box.h)};
-                SDL_SetTextInputArea(win,&area,int(layout.x(layout.caret)-box.x));
+                SDL_SetTextInputArea(win,&area,int(layout->x(layout->caret)-box.x));
             }
             detail::beginFrame(raw,w,h);
-            paint(f,view);
+            paintFrame(f,view,layout);
 #ifdef TESSEL_TESTING
             bool stop = client.probe && client.probe(f,view,client.data);
 #endif
@@ -210,6 +213,7 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
         // Bound intake so a continuous motion stream cannot starve presentation.
         for (int i=0; i<256; ++i) {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                if (detail::TextDrag::held(c)) c.route({InputKind::Cancel});
                 if (c.pending()) c.update(f.width(),f.height(),ct_backend(raw));
                 return;
             }

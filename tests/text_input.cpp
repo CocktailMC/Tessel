@@ -168,6 +168,10 @@ void measuredViewport() {
     CHECK(line.first==1 && line.visible=="中🍵");
     CHECK(line.x(0)==10 && line.x(1)==10 && line.x(2)==22 && line.x(3)==32);
     CHECK(line.hit(15)==1 && line.hit(16)==2 && line.hit(27)==3);
+    row.editor=TextView{3,1};
+    CHECK(detail::layoutField(row,measure).visible=="中🍵");
+    row.editor=TextView{4,0};
+    CHECK(detail::layoutField(row,measure).visible=="A中");
     row.editor=TextView{3,1,"字🍵",2,0};
     line=detail::layoutField(row,measure);
     CHECK(line.visible=="字🍵" && line.begin==1 && line.end==3 && line.caret==3);
@@ -178,6 +182,133 @@ void measuredViewport() {
     row.focused=true;
     line=detail::layoutField(row,measure);
     CHECK(line.visible.empty() && line.first==4 && line.hit(0)==4);
+}
+
+void pointer(Column& ui,Input in) {
+    detail::TextDrag::route(ui,in,[](int,char32_t,char32_t){ return 10; });
+}
+
+void dragSelection() {
+    struct Panel {
+        Graph g;
+        Column ui{g,{0,0}};
+        TextField field=ui.textField("q","Query","A中🍵Z");
+        Counter clicks=g.counter("clicks");
+        int filters=0;
+        Panel() {
+            auto length=g.map<std::string,int>("size",[this](const std::string& value){
+                ++filters;
+                return int(value.size());
+            });
+            g.wire(field.value,length.in);
+            g.wire(ui.button("apply","Apply").activate,clicks.inc);
+        }
+        const RowSnapshot& update() { return ui.update(200,160).rows[0]; }
+    } app;
+    struct Clipboard final : TextClipboard {
+        std::string text;
+        std::string readText() override { return text; }
+        bool writeText(const std::string& s) override { text=s; return true; }
+    } clip;
+    auto& ui=app.ui;
+    ui.record(true);
+    app.update();
+    pointer(ui,{Down,20,15});
+    CHECK(ui.captured() && ui.focusedField());
+    pointer(ui,{Move,40,60});
+    CHECK((app.update().editor==TextView{1,3}));
+    CHECK(ui.captured() && ui.snapshot().rows[1].hovered);
+    pointer(ui,{Move,41,60});
+    CHECK(!app.g.pending());
+    pointer(ui,{Up,40,60});
+    CHECK(!ui.captured() && !app.g.pending());
+    CHECK(ui.clipboard(ClipboardAction::Copy,clip) && clip.text=="中🍵");
+    app.update();
+    CHECK(app.filters==1 && app.g.read(app.clicks.value)==0);
+    // Shift keeps the original anchor. A release can be the only motion.
+    pointer(ui,{Down,40,15,true});
+    ui.route({Leave});
+    pointer(ui,{Up,-120,60});
+    CHECK((app.update().editor==TextView{1,0}));
+    pointer(ui,{Down,40,15});
+    pointer(ui,{Move,250,15});
+    pointer(ui,{Up,20,15});
+    CHECK(ui.clipboard(ClipboardAction::Cut,clip) && clip.text=="中🍵");
+    CHECK(app.update().text=="AZ" && app.filters==2);
+    auto tape=app.g.stopRecording();
+    Panel replay;
+    replay.ui.replay(tape);
+    CHECK(replay.ui.inspect(true)==ui.inspect(true));
+    CHECK(svg(ui.snapshot())==svg(replay.ui.snapshot()) && !replay.ui.captured());
+}
+
+void dragViewportAndCancellation() {
+    Graph g;
+    Column ui(g,{0,0});
+    auto query=ui.textField("q","Query","ABCDEFGH");
+    auto list=ui.virtualList("results",2,[](auto){return "item";});
+    ui.bindSearch(query.value,list.activate);
+    g.wire(g.source<std::int64_t>("offset",0),list.first);
+    auto update=[&] { ui.update(62,160); }; // four visible glyphs
+    update();
+    ui.route({Tab});
+    update();
+    pointer(ui,{Down,20,15});
+    CHECK(!ui.focusSearch());
+    update();
+    auto held=detail::TextDrag::held(ui);
+    CHECK(held && held->visible=="EFGH" && held->caret==5 && held->anchor==5);
+    pointer(ui,{Move,36,60});
+    update();
+    held=detail::TextDrag::held(ui);
+    CHECK(held && held->visible=="EFGH" && held->caret==7 && held->anchor==5);
+    pointer(ui,{Up,500,60});
+    update();
+    CHECK(!ui.captured() && (ui.focusedField()->editor==TextView{5,8}));
+    for (auto kind:{Cancel,Tab,Blur}) {
+        pointer(ui,{Down,20,15});
+        CHECK(ui.captured());
+        ui.route({kind});
+        CHECK(!ui.captured());
+        pointer(ui,{Up,50,15});
+        update();
+        auto& editor=*ui.snapshot().rows[0].editor;
+        CHECK(editor.caret==editor.anchor);
+    }
+    pointer(ui,{Down,20,15});
+    CHECK(ui.captured() && ui.editText({Compose,"ni"}) && !ui.captured());
+    pointer(ui,{Down,40,15});
+    CHECK(!ui.captured());
+    update();
+    CHECK(ui.focusedField()->editor->preedit=="ni");
+    ui.route({Cancel});
+    update();
+    pointer(ui,{Down,20,15});
+    CHECK(ui.captured() && ui.editText({Home}) && !ui.captured());
+    update();
+    pointer(ui,{Down,20,15});
+    CHECK(ui.captured());
+    ui.update(100,160);
+    CHECK(!ui.captured());
+
+    Graph nested;
+    Column panel(nested,{0,0});
+    panel.textField("other","Other");
+    auto modal=panel.mount("modal",[](Graph& graph,Column& view){
+        return graph.expose(view.textField("item","Item").value);
+    });
+    panel.update(200,160);
+    pointer(panel,{Down,20,15});
+    CHECK(panel.captured());
+    panel.pushFocus(modal.scope);
+    CHECK(!panel.captured());
+    panel.update(200,160);
+    pointer(panel,{Down,20,60});
+    CHECK(panel.captured());
+    panel.edit([&]{nested.unmount(modal.scope);});
+    CHECK(!panel.captured());
+    pointer(panel,{Up,80,15});
+    CHECK(panel.update(200,160).rows.at(0).focused);
 }
 
 void invalidAndLifecycle() {
@@ -229,6 +360,8 @@ int main() try {
     editing();
     singleLine();
     measuredViewport();
+    dragSelection();
+    dragViewportAndCancellation();
     invalidAndLifecycle();
     privateMetadata();
 } catch (const std::exception& e) {

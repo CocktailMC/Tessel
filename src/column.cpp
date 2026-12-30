@@ -8,6 +8,7 @@
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace tessel {
 namespace {
@@ -321,6 +322,7 @@ struct Column::State {
     const Row& target(std::size_t i) const { return owner(view.rows[i].id); }
     using Target = std::optional<std::size_t>;
     Target focus, capture;
+    std::optional<detail::TextDrag> drag;
     TextView composition;
     void cancelNavigation() {
         navigation.reset();
@@ -328,6 +330,7 @@ struct Column::State {
         entry.reset();
     }
     void setFocus(Target next) {
+        drag.reset();
         cancelNavigation();
         if (focus!=next) { composition={}; edited=false; }
         focus=next;
@@ -405,6 +408,7 @@ struct Column::State {
         } else graph.internalSend(r.route->erase(), a);
     }
     void cancel() {
+        drag.reset();
         if (capture) send(*capture, Action::Cancel);
         capture.reset();
     }
@@ -649,6 +653,7 @@ void Column::synchronize() const {
     if (s.graph.editing()) throw std::logic_error("input during graph edit");
     if (s.revision == s.graph.revision()) return;
     s.revision = s.graph.revision();
+    s.drag.reset();
     s.cancelNavigation();
     s.interactionDirty = true;
     s.layoutDirty = true;
@@ -724,7 +729,7 @@ bool Column::focus(std::uint64_t id) {
 bool Column::focusSearch() {
     synchronize();
     auto& s=*state;
-    if (!s.initialized || s.capture || !s.composition.preedit.empty()) return false;
+    if (!s.initialized || s.capture || s.drag || !s.composition.preedit.empty()) return false;
     const auto* origin=s.focus ? &s.target(*s.focus) : nullptr;
     std::uint64_t id=0;
     // Search the declared lists, never their potentially large item models.
@@ -763,6 +768,7 @@ bool Column::editText(TextEdit e) {
               std::to_string(e.length)+" "+std::to_string(e.extend);
         detail::appendField(line,e.text);
     });
+    s.drag.reset();
     s.interactionDirty=true;
     s.entry.reset();
     if (e.kind==Compose) {
@@ -823,6 +829,36 @@ bool Column::clipboard(ClipboardAction action,TextClipboard& clipboard) {
     }
     }
     return false;
+}
+const detail::FieldLayout* detail::TextDrag::held(const Column& ui) {
+    ui.synchronize();
+    auto& drag=ui.state->drag;
+    return drag ? &drag->layout : nullptr;
+}
+void detail::TextDrag::route(Column& ui,Input in,const Advance& measure) {
+    using enum InputKind;
+    ui.route(in);
+    auto& s=*ui.state;
+    if (in.kind==Down) {
+        auto row=ui.focusedField();
+        if (!row || s.capture || !s.composition.preedit.empty() || !row->editor->preedit.empty()) return;
+        auto layout=layoutField(*row,measure);
+        int pos=layout.hit(in.x);
+        if (ui.editText({EditKind::Place,{},pos,0,in.shift}))
+            s.drag=TextDrag{row->id,std::move(layout),pos};
+    } else if (s.drag && (in.kind==Move || in.kind==Up)) {
+        // Freeze the visible range from the press. Remeasuring around each
+        // new caret would move the text under a stationary pointer.
+        int pos=s.drag->layout.hit(in.x);
+        if (pos!=s.drag->last) {
+            // External edits end capture. Keep it only for our own motion.
+            auto drag=std::exchange(s.drag,std::nullopt);
+            if (ui.editText({EditKind::Place,{},pos,0,true}) && in.kind==Move) {
+                drag->last=pos;
+                s.drag=std::move(drag);
+            }
+        } else if (in.kind==Up) s.drag.reset();
+    }
 }
 void Column::route(Input in) {
     synchronize();
@@ -917,7 +953,7 @@ bool Column::invoke(const std::string& key) {
     }
     return false;
 }
-bool Column::captured() const { synchronize(); return state->capture.has_value(); }
+bool Column::captured() const { synchronize(); return state->capture || state->drag; }
 bool Column::pending() const {
     synchronize();
     // The first layout, an IME update and an independently committed graph tick
@@ -948,7 +984,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
         ~Guard() { busy = false; }
     } guard(s.building);
     ViewStats stats{s.stats.layoutPasses};
-    if (s.needsLayout(width,height)) {
+    const bool relayout=s.needsLayout(width,height);
+    if (relayout) {
         s.layout(width,height);
         ++stats.layoutPasses;
     }
@@ -1076,6 +1113,16 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
         }
     }
     if (s.capture && !capture) s.cancel();
+    if (s.drag) {
+        const auto* field=focus ? &next.rows[*focus] : nullptr;
+        if (relayout || !field || field->id!=s.drag->id || field->editor->caret!=s.drag->last ||
+            field->text!=s.view.rows[*s.focus].text) {
+            s.drag.reset();
+        } else {
+            s.drag->layout.anchor=field->editor->anchor;
+            s.drag->layout.caret=field->editor->caret;
+        }
+    }
     if (!focus) s.composition={};
     s.focus = focus;
     s.capture = capture;

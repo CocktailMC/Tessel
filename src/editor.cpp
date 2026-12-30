@@ -94,9 +94,10 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
         if (measure) return float(std::max(0,measure(row.pixels,before,cp)));
         return row.pixels*(cp<128 ? 0.6f : 1.f);
     };
-    // Walk back from the caret instead of allocating two arrays for the
-    // entire pasted line. Only the first visible glyph loses its kerning pair.
-    int first=row.focused ? out.caret : 0;
+    // Keep both ends of a selection visible when they fit, even on a
+    // backwards drag. Composition always follows the IME caret.
+    int edge=edit.preedit.empty() ? std::max(out.caret,out.anchor) : out.caret;
+    int first=row.focused ? edge : 0;
     auto begin=first==count ? display.size() : byteAt(display,first);
     char32_t following=0;
     float tail=0;
@@ -104,11 +105,15 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
         auto bytes=lastScalarBytes(display.substr(0,begin));
         auto size=bytes.size();
         auto cp=nextScalar(bytes);
-        if (first<out.caret) tail+=advance(cp,following);
+        if (first<edge) tail+=advance(cp,following);
         if (tail+advance(0,cp)>out.line.w) break;
         --first;
         begin-=size;
         following=cp;
+    }
+    if (first>out.caret) {
+        first=out.caret;
+        begin=byteAt(display,first);
     }
     out.first=first;
     out.stops.push_back(0);
@@ -126,13 +131,12 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     out.visible=display.substr(begin,end-begin);
     return out;
 }
-void paintField(Painter& p,const RowSnapshot& row,const Advance& measure) {
+void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout) {
     auto r=row.bounds;
     p.rounded(r,row.focused ? 0x117c70 : 0xb9cecb,8);
     float edge=row.focused ? 2.f : 1.f;
     if (r.w<=edge*2 || r.h<=edge*2) return;
     p.rounded({r.x+edge,r.y+edge,r.w-edge*2,r.h-edge*2},row.enabled ? 0xffffff : 0xe8eeec,7);
-    auto layout=layoutField(row,measure);
     auto line=layout.line;
     if (line.w<1 || line.h<1) return;
     float h=std::min(line.h,row.pixels*1.35f);

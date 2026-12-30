@@ -51,6 +51,20 @@ void sendText(const char* bytes,bool composing=false) {
     } else e.text.text=bytes;
     require(SDL_PushEvent(&e),SDL_GetError());
 }
+void pointer(Uint32 type,float x,float y) {
+    SDL_Event e{};
+    e.type=type;
+    if (type==SDL_EVENT_MOUSE_MOTION) {
+        e.motion.x=x;
+        e.motion.y=y;
+        e.motion.state=SDL_BUTTON_LMASK;
+    } else {
+        e.button.button=SDL_BUTTON_LEFT;
+        e.button.x=x;
+        e.button.y=y;
+    }
+    require(SDL_PushEvent(&e),SDL_GetError());
+}
 bool textProbe(Frame,const Snapshot& view,void* ptr) {
 #ifdef __APPLE__
     constexpr auto shortcut=SDL_KMOD_LGUI;
@@ -173,6 +187,29 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 12:
         require(row.focused && row.text=="🍵" && row.editor->caret==1 && t.g.read(t.submit.value)==1,
                 "replacing the search query triggered submit or lost text");
+        sendText("中文");
+        break;
+    case 13:
+        require(row.text=="🍵中文","missing text before drag");
+        pointer(SDL_EVENT_MOUSE_BUTTON_DOWN,10,20);
+        pointer(SDL_EVENT_MOUSE_MOTION,280,80);
+        break;
+    case 14:
+        require(t.ui.captured() && row.focused && row.editor->anchor==0 && row.editor->caret==3,
+                "drag over the results lost the field selection");
+        pointer(SDL_EVENT_MOUSE_BUTTON_UP,280,80);
+        sendText("新");
+        break;
+    case 15:
+        require(!t.ui.captured() && row.focused && row.text=="新" && row.editor->caret==1,
+                "releasing over the list lost the replacement");
+        pointer(SDL_EVENT_MOUSE_BUTTON_DOWN,280,20);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_ESCAPE);
+        pointer(SDL_EVENT_MOUSE_BUTTON_UP,10,20);
+        break;
+    case 16:
+        require(!t.ui.captured() && row.editor->anchor==1 && row.editor->caret==1,
+                "release after Escape changed the caret");
         ++t.step;
         return true;
     }
@@ -367,7 +404,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==13 ? 0 : 1;
+    return text.step==17 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -137,7 +137,7 @@ struct KeyedListPorts {
     EventOut<std::int64_t> scroll, activate; // relative lines, stable item key
 };
 struct Painter;
-namespace detail { struct Drawing; }
+namespace detail { struct Drawing; struct TextDrag; }
 enum class Role { Text, Number, Button, TextField };
 struct ListPosition {
     std::int64_t index, count; // zero-based display position in the current result set
@@ -173,6 +173,7 @@ struct Snapshot {
 // Route against the last published snapshot, then commit once per input batch.
 class Column {
     friend class Graph;
+    friend struct detail::TextDrag;
     const Snapshot& display(int, int, std::string);
     struct State;
     std::unique_ptr<State> state;
