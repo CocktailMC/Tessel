@@ -189,6 +189,91 @@ void overflow(Graph& g,std::string_view message="recording field too large") {
     } catch (const std::invalid_argument& e) { CHECK(e.what()==message); }
     CHECK(!g.recording());
 }
+std::string recordLabel(std::string label) {
+    Graph g;
+    Column ui(g);
+    ui.text("label",std::move(label));
+    ui.record(true);
+    ui.update(320,120);
+    return g.stopRecording();
+}
+std::string_view viewBytes(std::string_view tape) {
+    auto begin=tape.find(",\"width\":");
+    auto end=tape.rfind("\nfinish\n");
+    CHECK(begin!=tape.npos && end!=tape.npos && end>begin);
+    return tape.substr(begin,end-begin);
+}
+void streamedJson() {
+    // Split a six-byte escape between chunks and end exactly on a boundary.
+    auto blank=recordLabel("");
+    auto field=viewBytes(blank);
+    CHECK(field.ends_with("\"\"}]}"));
+    constexpr std::size_t block=4096;
+    std::string label(block-1-(field.size()-4),'a');
+    auto escaped=label+R"(\u0026\u003c\u003e\"\\\u0000\u000d\u000a茶🍵)";
+    label+="&<>\"\\";
+    label+='\0';
+    label+="\r\n茶🍵";
+    auto padding=2*block-field.size()-escaped.size();
+    label.append(padding,'z');
+    escaped.append(padding,'z');
+    auto tape=recordLabel(label);
+    auto view=viewBytes(tape);
+    CHECK(view.size()==2*block && view.substr(field.size()-4,escaped.size())==escaped);
+
+    Graph g;
+    Column ui(g);
+    ui.text("label",label);
+    auto prefix=tape.substr(0,tape.find("8192:,\"width\":"));
+    CHECK(prefix.size()<tape.size());
+    auto checkBad=[&](std::string bytes) {
+        auto bad=prefix+std::to_string(bytes.size())+":"+bytes+"\nfinish\n";
+        reject([&]{ui.replayBytes(bad);});
+        CHECK(!g.frame() && ui.snapshot().rows.empty());
+    };
+    for (auto pos:{block-1,block,view.size()-1}) {
+        std::string bytes(view);
+        bytes[pos]='!';
+        checkBad(bytes);
+    }
+    checkBad(std::string(view.substr(0,view.size()-1)));
+    checkBad(std::string(view)+" ");
+    ui.replayBytes(tape);
+    CHECK(ui.inspect(true).ends_with(view) && ui.snapshot().rows.at(0).text==label);
+
+    Graph source,copy;
+    source.source("text",label);
+    copy.source("text",label);
+    source.record(true);
+    auto header=source.stopRecording();
+    CHECK(header.find(escaped)!=header.npos);
+    auto bad=header;
+    bad[bad.find(escaped)+escaped.size()-1]='!';
+    reject([&]{copy.replayBytes(bad);});
+    copy.replayBytes(header);
+    CHECK(copy.inspect(true)==source.inspect(true));
+}
+void viewLimit() {
+    auto room=fieldLimit-viewBytes(recordLabel("")).size();
+    std::string label(room/6,'&');
+    label.append(room%6,'x');
+    {
+        auto tape=recordLabel(label);
+        CHECK(viewBytes(tape).size()==fieldLimit);
+        Graph g;
+        Column ui(g);
+        ui.text("label",label);
+        ui.replayBytes(tape);
+        CHECK(ui.snapshot().rows.at(0).text==label);
+    }
+    // Only the closing punctuation exceeds the limit.
+    Graph g;
+    Column ui(g);
+    ui.text("label",label+"x");
+    ui.record(true);
+    ui.update(320,120);
+    overflow(g);
+}
 void oversizedInput() {
     Graph g;
     auto text=g.source("text",std::string{});
@@ -285,6 +370,8 @@ int main() try {
     inputs();
     models();
     borrowedBytes();
+    streamedJson();
+    viewLimit();
     oversizedInput();
     sessionLimit();
     invalidPayload();

@@ -21,6 +21,7 @@ enum class Policy { Immediate, Batched, Deferred };
 enum class Kind { Value, Event };
 enum class Direction { In, Out };
 
+namespace detail { class JsonOutput; }
 class Graph;
 class Column;
 class Scope {
@@ -112,7 +113,7 @@ class Graph {
     void exposeSlot(Slot);
     std::stop_source launch(Scope, Slot, std::function<Any(std::stop_token)>);
     void collect();
-    std::string graphJson(bool values, std::size_t limit) const;
+    void writeGraph(detail::JsonOutput&, bool values) const;
     void note(std::string, const std::function<void(std::string&)>& append = {});
     void noteSource(std::size_t, const Any&, std::uint64_t origin, std::size_t horizon);
     std::string modelChecks() const;

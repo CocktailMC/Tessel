@@ -1066,7 +1066,7 @@ void Column::noteView() const {
         auto& v=snapshot();
         line+=" "+std::to_string(v.width)+" "+std::to_string(v.height);
         detail::appendField(line,state->backendName);
-        detail::appendField(line,rowsJson(true,detail::maxFieldSize));
+        detail::appendJsonField(line,[&](auto& out){ writeRows(out,true); });
     });
 }
 void Column::record(bool payloads) {
@@ -1078,12 +1078,12 @@ void Column::record(bool payloads) {
 std::string Column::inspect(bool values) const {
     auto json = graph().inspect(values);
     json.pop_back();
-    return json + rowsJson(values,std::string::npos);
+    detail::JsonOutput::append(json,[&](auto& out){ writeRows(out,values); });
+    return json;
 }
-std::string Column::rowsJson(bool values,std::size_t limit) const {
+void Column::writeRows(detail::JsonOutput& out,bool values) const {
     auto& view = snapshot();
-    auto out = detail::output();
-    detail::JsonQuote quote{out,limit};
+    using quote = detail::JsonQuote;
     out << ",\"width\":" << view.width << ",\"height\":" << view.height << ",\"rows\":[";
     bool first=true;
     for (auto& row:view.rows) {
@@ -1102,6 +1102,5 @@ std::string Column::rowsJson(bool values,std::size_t limit) const {
         out << '}';
     }
     out << "]}";
-    return std::move(out).str();
 }
 }

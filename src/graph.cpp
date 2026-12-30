@@ -836,14 +836,15 @@ std::any decode(std::type_index t,std::string_view s) {
 }
 }
 std::string Graph::inspect(bool values) const {
-    return graphJson(values,std::string::npos);
+    std::string json;
+    detail::JsonOutput::append(json,[&](auto& out){ writeGraph(out,values); });
+    return json;
 }
-std::string Graph::graphJson(bool values,std::size_t limit) const {
+void Graph::writeGraph(detail::JsonOutput& out,bool values) const {
     auto& g = *impl;
     if (g.busy || g.editing) throw std::logic_error("inspection requires a safe point");
     constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes","resetFold"};
-    auto out = detail::output();
-    detail::JsonQuote quote{out,limit};
+    using quote = detail::JsonQuote;
     out << "{\"version\":1,\"frame\":" << g.frame << ",\"revision\":" << g.revision
         << ",\"queued\":" << g.external.size()+g.deferred.size() << ",\"nodes\":[";
     bool first=true;
@@ -894,7 +895,6 @@ std::string Graph::graphJson(bool values,std::size_t limit) const {
         out << d.wire;
     }
     out << "]}";
-    return std::move(out).str();
 }
 Id Graph::lookup(std::string_view path) const {
     for (auto& n:impl->nodes) if (n.live)
@@ -990,7 +990,7 @@ void Graph::record(bool payloads) {
     if (payloads) {
         auto checks=modelChecks();
         std::string tape=checks.empty() ? "TESSEL/1" : "TESSEL/2";
-        detail::appendField(tape,graphJson(true,detail::maxFieldSize));
+        detail::appendJsonField(tape,[&](auto& out){ writeGraph(out,true); });
         if (!checks.empty()) detail::appendField(tape,checks);
         tape+='\n';
         jobs->tape=std::move(tape);
@@ -1032,7 +1032,8 @@ void Graph::play(std::string_view tape,Column* ui) {
     RecordingReader reader(tape);
     auto& in=reader.in;
     auto version=reader.word();
-    if ((version!="TESSEL/1" && version!="TESSEL/2") || reader.field()!=graphJson(true,detail::maxFieldSize))
+    if ((version!="TESSEL/1" && version!="TESSEL/2") ||
+        !detail::JsonOutput::matches(reader.field(),[&](auto& out){ writeGraph(out,true); }))
         throw std::invalid_argument("recording version or initial graph mismatch");
     if (version=="TESSEL/2") {
         auto checks=reader.field();
@@ -1102,7 +1103,7 @@ void Graph::play(std::string_view tape,Column* ui) {
                 int width,height;
                 require(bool(in>>width>>height) && width>=0 && height>=0);
                 ui->display(width,height,std::string(reader.field()));
-                require(reader.field()==ui->rowsJson(true,detail::maxFieldSize));
+                require(detail::JsonOutput::matches(reader.field(),[&](auto& out){ ui->writeRows(out,true); }));
             } else if (op=="pop") ui->popFocus();
             else if (op=="push" || op=="invoke" || op=="focus") {
                 std::uint64_t id;
