@@ -171,6 +171,31 @@ with tempfile.TemporaryDirectory() as tmp:
 PY
 ```
 
+### 回放内存测量
+
+用 [replay_bench.py](../tools/replay_bench.py) 录制文件搜索，再分别启动三个程序回放。需要 Linux、Python 3 和 GNU time。只测试一种语言时可只传一个程序路径。
+
+```sh
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DTESSEL_BUILD_GUI=OFF -DTESSEL_BUILD_C23=ON
+cmake --build build-bench --target flow_cpp flow_c23 -j2
+TESSEL_LIB_DIR="$PWD/build-bench" cargo build --offline --manifest-path rust/Cargo.toml \
+    --target-dir build-bench/cargo --no-default-features --example flow
+python3 tools/replay_bench.py ./build-bench/flow_cpp ./build-bench/flow_c23 \
+    ./build-bench/cargo/debug/examples/flow
+```
+
+三组数据都要求选中第二条匹配行并输出 `蓝色二`。小录制用于观察启动开销。第二组在小录制末尾追加 56 MiB 空白，单独观察输入缓冲的开销。第三组让包含 240 万个 `&` 的标签出现在四个视图中，产生 57,611,661 字节的实际录制。长标签参与每帧校验，输出的选中行仍很短。
+
+下表是同机三次回放的峰值常驻内存中位数，单位为 KiB。表格左侧数值来自 `1bbd544`，右侧为优化后。动态库和 C、C++ 客户端使用 Release，Rust 使用上面命令生成的调试客户端。
+
+| 输入 | C++20 | C23 | Rust 2024 |
+|---|---:|---:|---:|
+| 小录制 | 5,252 → 5,160 | 5,188 → 5,164 | 5,752 → 5,608 |
+| 追加空白 | 234,416 → 62,304 | 176,964 → 62,340 | 234,872 → 62,840 |
+| 四个大视图 | 283,984 → 115,216 | 227,748 → 115,264 | 284,460 → 115,568 |
+
+回放解析器借用原始字节，按长度切出字段。需要在回放结束后保存的槽值、待处理输入和列表标签仍由图持有。录制文件会整体读入内存，真实峰值还包括模型、回滚所需的状态和视图校验生成的 JSON。多次回放可[复用一份独立录制](flow-v1.md#录制文件接口)，每次仍要准备一张新的同构图。
+
 ### 结果变化与滚动时序
 
 `Graph::resetFold<C, E, T>` 使用值输入 `reset` 的初值建立状态。该值变化时，初始化函数根据新值重建状态。事件输入 `in` 每收到一个事件，都用归约函数更新状态，输出到值槽 `value`。该节点遵守组合环路检查。初始化和归约应保持纯函数语义。

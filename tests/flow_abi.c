@@ -305,6 +305,14 @@ int main(void) {
     CHECK(ctg_create(CTG_ABI_V1,&other)==0);
     CHECK(ctg_tick(NULL)==CTG_ARGUMENT);
     ctg_bytes tape={0};
+    ctg_recording* owner=NULL;
+    CHECK(ctg_open_recording(NULL,&owner,&tape)==CTG_ARGUMENT);
+    CHECK(ctg_open_recording(".",NULL,&tape)==CTG_ARGUMENT);
+    CHECK(ctg_open_recording(".",&owner,NULL)==CTG_ARGUMENT);
+    CHECK(ctg_open_recording("\xff",&owner,&tape)==CTG_INVALID);
+    CHECK(ctg_open_recording(".",&owner,&tape)==CTG_RUNTIME);
+    CHECK(!owner && !tape.data && !tape.size);
+    ctg_close_recording(owner);
     CHECK(ctg_load_recording(NULL,".",&tape)==CTG_ARGUMENT);
     CHECK(ctg_load_recording(g,NULL,&tape)==CTG_ARGUMENT);
     CHECK(ctg_load_recording(g,".",NULL)==CTG_ARGUMENT);

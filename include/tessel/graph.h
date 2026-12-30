@@ -16,10 +16,11 @@ extern "C" {
 #endif
 
 // v1. Frozen C layouts, fixed-width discriminants. Single owner thread per graph.
-// Input strings are copied UTF-8. Keys and captions are NUL terminated.
-// A graph owns all its nodes, slots and returned bytes. No cross-allocator frees.
+// Keys and captions are copied, NUL-terminated UTF-8. A graph owns its nodes,
+// slots and returned bytes. Independent recordings have their own lifetime.
 #define CTG_ABI_V1 UINT32_C(0x00010000)
 typedef struct ctg_graph ctg_graph;
+typedef struct ctg_recording ctg_recording;
 typedef int32_t ctg_status;
 enum { CTG_OK=0, CTG_ARGUMENT=1, CTG_VERSION=2, CTG_HANDLE=3, CTG_INVALID=4,
        CTG_STATE=5, CTG_RUNTIME=6, CTG_UNAVAILABLE=7 };
@@ -189,6 +190,11 @@ CTG_API ctg_status ctg_stop(ctg_graph*,ctg_bytes*);
 // Loaded bytes belong to the graph. Saving never overwrites an existing path.
 CTG_API ctg_status ctg_load_recording(ctg_graph*,const char* path,ctg_bytes*);
 CTG_API ctg_status ctg_save_new_recording(const char* path,ctg_bytes tape);
+// Independent immutable storage, valid across graph calls until closed.
+// On success close *owner exactly once. Do not free the borrowed bytes.
+CTG_API ctg_status ctg_open_recording(const char* path,ctg_recording** owner,ctg_bytes*);
+CTG_API void ctg_close_recording(ctg_recording*);
+// Synchronously borrows data[0..size). Keep it stable until return.
 CTG_API ctg_status ctg_replay(ctg_graph*,const char*,size_t);
 CTG_API ctg_status ctg_run(ctg_graph*,const char* title,int32_t width,int32_t height,const char* font);
 #ifdef __cplusplus

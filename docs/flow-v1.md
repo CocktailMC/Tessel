@@ -6,7 +6,7 @@ C++ 直接使用模板节点、自定义模块、异步和效果时继续链接 
 
 - 传入 `CTG_ABI_V1` 创建，版本不匹配时得到 `CTG_VERSION` 和空指针。v1 固定已有函数签名、字段顺序、标识和错误码，未来不兼容布局需新版本。值槽支持有符号 64 位整数、UTF-8 文本和列表模型。事件槽支持 Unit、64 位整数和 UTF-8 文本。每种方向、槽种类和载荷类型使用独立句柄。异步任务、任意函数节点及自定义模块工厂仍通过原 C++ API 使用。
 - C 调用方在单个线程拥有图，窗口在主线程运行。图拥有节点、行、作用域和槽。仅对成功创建的图调用一次 `ctg_destroy`，销毁后不可再传入该指针。C++ 由 RAII 释放，Rust 由 Drop 释放且图不跨线程。槽句柄可按值复制，跨图、错误种类、方向和失效代次在使用时重新检查。线序号只在所属图中有意义。
-- 键、标题、字体路径是以零结尾的 UTF-8。库复制输入，回放记录通过指针和长度传入。返回的 `ctg_bytes` 由图持有，有效期到下一次返回字节的调用或销毁为止。需要长期保存时按 size 复制。Rust 和 C++ 封装已复制。不要跨库释放内存。
+- 键、标题、字体路径是以零结尾的 UTF-8。图返回的 `ctg_bytes` 有效期到下一次返回字节的调用或销毁为止。需要长期保存时按 size 复制。独立打开的[录制文件](#录制文件接口)由录制句柄持有，可跨图使用。不要跨库释放内存。
 - 状态码 0 代表成功。失败后立即读取当前线程的 `ctg_error()`，下一次状态调用会覆盖它。所有 C++ 异常在 ABI 边界转换为错误码。关闭 GUI 构建时 `ctg_run` 仍可链接并返回 `CTG_UNAVAILABLE`。
 - 语言共有的节点包括整数值源、Unit 事件源、计数器、整数加法、延时值、事件合流、标签、数字显示、按钮、虚拟列表、单行输入框和 CounterPanel 模块。支持三种传播策略、作用域卸载、焦点域、原始输入、语义操作、帧推进、快照、SVG、录制和改线。C++ 模板图和 ABI 图各自拥有独立实例，不要混用句柄。
 
@@ -324,9 +324,36 @@ Linux 上可运行 `/usr/bin/python3 tests/atspi.py ./build/flow_cpp --search-fi
 | 操作 | C23 | C++20 Flow | Rust 2024 |
 |---|---|---|---|
 | 读取文件 | `ctg_load_recording(g, path, &bytes)` | `g.loadRecording(path)` | `g.load_recording(path)?` |
+| 独立打开并复用 | `ctg_open_recording(path, &owner, &bytes)` | `Recording file(path)` | `Recording::open(path)?` |
+| 在已建好的图中回放文件 | `ctg_replay(g, bytes.data, bytes.size)` | `g.replayFile(path)` | `g.replay_file(path)?` |
 | 保存到新文件 | `ctg_save_new_recording(path, bytes)` | `Graph::saveNewRecording(path, tape)` | `Graph::save_new_recording(path, &tape)?` |
 
-原生 C++ 程序可包含 [recording.hpp](../include/tessel/recording.hpp)，链接 `Tessel::graph` 后调用 `tessel::loadRecording(path)` 和 `tessel::saveNewRecording(path, tape)`。Flow 接口使用 UTF-8 路径。C 读取的字节由图持有，下一次返回字节的调用可能覆盖它。C++ Flow 和 Rust 返回独立副本。
+原生 C++ 程序可包含 [recording.hpp](../include/tessel/recording.hpp)，链接 `Tessel::graph` 后调用 `tessel::loadRecording(path)` 和 `tessel::saveNewRecording(path, tape)`。Flow 接口使用 UTF-8 路径。
+
+一次回放时，C 可直接把 `ctg_load_recording` 得到的字节传给 `ctg_replay`，两次调用之间避免用同一张图返回其他字节。C++ Flow 和 Rust 可用表中的文件回放方法。需要可修改的独立副本时，`loadRecording` 和 `load_recording` 仍返回字符串和字节向量。
+
+需要先查看录制头再决定如何建图，或在多张图上回放时，可单独持有录制。下面的 C++20 代码演示在同一份文件上回放两次，每次都创建新的同构图。
+
+```cpp
+#include <tessel/flow.hpp>
+
+void check(const char* path) {
+    tessel::flow::Recording file(path);
+    for (int i = 0; i < 2; ++i) {
+        tessel::flow::Graph g;
+        auto left = g.panel("left", "计数器 A");
+        auto right = g.panel("right", "计数器 B", 10);
+        auto reset = g.button("reset", "全部重置");
+        g.wire(reset, left.reset);
+        g.wire(reset, right.reset);
+        g.replayBytes(file.bytes());
+    }
+}
+```
+
+传入 `flow_cpp --record` 生成的双面板录制即可。C 的 `ctg_recording* owner` 需要在最后一次使用后调用一次 `ctg_close_recording(owner)`。C++ 的 `Recording` 只能移动，Rust 的 `Recording` 可通过 `file.as_bytes()` 借出只读切片。两者在对象销毁时自动释放录制。文件只在打开时读取，之后文件的移动或删除不会影响已打开的录制。
+
+回放只在调用期间借用字节，请保持输入有效且内容不变。原生 C++ 的 `Graph::replayBytes` 和 `Column::replayBytes` 也可接收没有结尾零字节的 `std::string_view`。输入结束后仍待传播的文本和列表由图持有。见[回放内存测量](scale.md#回放内存测量)。
 
 - 文件接口只读写字节。读取要求普通文件，长度必须在 1 字节至 64 MiB 之间。超限在分配文件缓冲前被拒绝。读取成功后仍需调用 `replay` 核对格式和初始图。
 - 保存时先在目标目录写入临时文件，成功关闭后才创建最终文件名。已有文件、硬链接、符号链接和并发写入者占用的路径都会导致保存失败。Windows 用拒绝覆盖的重命名，Linux 优先用 `RENAME_NOREPLACE`，其余 POSIX 环境需要同目录硬链接支持。

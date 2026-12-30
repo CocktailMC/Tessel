@@ -90,6 +90,7 @@ template<class F> ctg_status call(F f) noexcept {
     catch (...) { return fail(CTG_RUNTIME,"unknown runtime error"); }
 }
 }
+struct ctg_recording { std::string data; };
 struct ctg_graph {
     Graph graph;
     Column ui{graph,{24,10}};
@@ -441,6 +442,17 @@ ctg_status ctg_stop(ctg_graph* g,ctg_bytes* out) {
 ctg_status ctg_load_recording(ctg_graph* g,const char* path,ctg_bytes* out) {
     return result(g,out,[&](auto& c){ return c.bytes(loadRecording(pathArg(path))); });
 }
+ctg_status ctg_open_recording(const char* path,ctg_recording** owner,ctg_bytes* out) {
+    return call([&]{
+        require(owner)=nullptr;
+        require(out)={};
+        auto file=std::make_unique<ctg_recording>();
+        file->data=loadRecording(pathArg(path));
+        *out={file->data.data(),file->data.size()};
+        *owner=file.release();
+    });
+}
+void ctg_close_recording(ctg_recording* owner) { delete owner; }
 ctg_status ctg_save_new_recording(const char* path,ctg_bytes tape) {
     return call([&]{
         if (!tape.data && tape.size) throw Failure{CTG_ARGUMENT,"null recording buffer"};
@@ -451,7 +463,7 @@ ctg_status ctg_save_new_recording(const char* path,ctg_bytes tape) {
 ctg_status ctg_replay(ctg_graph* g,const char* data,size_t n) {
     return with(g,[&](auto& c){
         if (!data || n>detail::maxTapeSize) throw Failure{CTG_ARGUMENT,"invalid recording"};
-        c.ui.replay(std::string(data,n));
+        c.ui.replayBytes({data,n});
     });
 }
 ctg_status ctg_run(ctg_graph* g,const char* title,int32_t w,int32_t h,const char* font) {

@@ -43,6 +43,11 @@ void interactive() {
     auto tape=a.g.stopRecording();
     Scene b;
     reject([&]{ b.ui.replay(tape.substr(0,tape.size()-4)); });
+    auto damaged=tape;
+    auto offset=damaged.rfind("bounds");
+    CHECK(offset!=damaged.npos);
+    damaged[offset]='x';
+    reject([&]{ b.ui.replayBytes(damaged); });
     CHECK(b.g.frame()==0 && b.g.revision()==0 && b.ui.snapshot().rows.empty());
     b.ui.replay(tape);
     CHECK(b.ui.inspect(true)==a.ui.inspect(true));
@@ -140,6 +145,40 @@ void models() {
     equivalent.source("left",ListModel({{UINT32_MAX,"蓝🍵"}}));
     equivalent.source("right",ListModel({{9,"B"}}));
     equivalent.replay(slices);
+}
+void borrowedBytes() {
+    struct State {
+        Graph g;
+        ValueOut<std::string> text=g.source("text",std::string{});
+        ValueOut<ListModel> rows=g.source("rows",ListModel{});
+    } source,copy;
+    std::string value="line\none";
+    value+='\0';
+    value+="end";
+    ListModel rows({{2,""},{7,"茶"},{42,"last"}});
+    source.g.record(true);
+    source.g.set(source.text,value);
+    source.g.set(source.rows,rows);
+    // Leave pending inputs in the graph past the lifetime of the tape.
+    auto tape=source.g.stopRecording();
+    auto pos=tape.rfind("42 4:last");
+    CHECK(pos!=tape.npos);
+    auto bad=tape;
+    bad[pos+3]='8'; // must not read the next command as part of this label
+    reject([&]{copy.g.replayBytes(bad);});
+    reject([&]{copy.g.replayBytes(tape+"junk");});
+    reject([&]{copy.g.replayBytes("TESSEL/1 16777216:short");});
+    reject([&]{copy.g.replayBytes("TESSEL/1 16777217:");});
+    CHECK(!copy.g.frame() && !copy.g.pending());
+    {
+        // A subrange, no NUL terminator, with classic whitespace around it.
+        auto storage="junk\t\v"+tape+"\f\rjunk";
+        copy.g.replayBytes(std::string_view(storage).substr(4,tape.size()+4));
+        storage.assign(storage.size(),'x');
+    }
+    CHECK(copy.g.pending());
+    copy.g.tick();
+    CHECK(copy.g.read(copy.text)==value && copy.g.read(copy.rows)==rows);
 }
 constexpr std::size_t fieldLimit=16*1024*1024;
 void overflow(Graph& g,std::string_view message="recording field too large") {
@@ -245,6 +284,7 @@ int main() try {
     interactive();
     inputs();
     models();
+    borrowedBytes();
     oversizedInput();
     sessionLimit();
     invalidPayload();

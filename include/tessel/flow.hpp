@@ -24,6 +24,22 @@ enum class Edit : uint32_t {
     SelectAll=CTG_EDIT_SELECT_ALL, Place=CTG_EDIT_PLACE, Compose=CTG_EDIT_COMPOSE
 };
 
+// File bytes stay valid across graph calls. Moving transfers ownership.
+class Recording {
+    std::unique_ptr<ctg_recording,decltype(&ctg_close_recording)> owner{nullptr,ctg_close_recording};
+    ctg_bytes data{};
+public:
+    explicit Recording(const char* path) {
+        ctg_recording* raw=nullptr;
+        if (auto rc=ctg_open_recording(path,&raw,&data)) throw Error(rc);
+        owner.reset(raw);
+    }
+    std::string_view bytes() const & {
+        return owner ? std::string_view(data.data,data.size) : std::string_view{};
+    }
+    std::string_view bytes() const && = delete;
+};
+
 // RAII facade over the versioned C ABI. No C++ runtime objects cross the DLL.
 class Graph {
     std::unique_ptr<ctg_graph,decltype(&ctg_destroy)> g{nullptr,ctg_destroy};
@@ -150,7 +166,12 @@ public:
     static void saveNewRecording(const char* path,std::string_view tape) {
         check(ctg_save_new_recording(path,{tape.data(),tape.size()}));
     }
-    void replay(const std::string& tape) { check(ctg_replay(g.get(),tape.data(),tape.size())); }
+    void replayBytes(std::string_view tape) { check(ctg_replay(g.get(),tape.data(),tape.size())); }
+    void replay(const std::string& tape) { replayBytes(tape); }
+    void replayFile(const char* path) {
+        Recording file(path);
+        replayBytes(file.bytes());
+    }
     void run(const char* title,int w,int h,const char* font) { check(ctg_run(g.get(),title,w,h,font)); }
 };
 }

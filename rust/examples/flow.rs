@@ -1,4 +1,4 @@
-use cocktail_tessel::graph::{Graph, Input, Policy, TextEdit};
+use cocktail_tessel::graph::{Graph, Input, Policy, Recording, TextEdit};
 
 fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let field = g.text_field("query", "输入文字，按回车提交", "")?;
@@ -81,8 +81,7 @@ fn text_demo(mut g: Graph, op: &str, path: &str) -> Result<(), Box<dyn std::erro
         frame(&mut g)?;
         Graph::save_new_recording(path, &g.stop()?)?;
     } else {
-        let tape = g.load_recording(path)?;
-        g.replay(&tape)?;
+        g.replay_file(path)?;
         println!("{}", g.read_text(field.value)?);
         println!("{}", g.read_text(last.value)?);
         println!(
@@ -109,6 +108,11 @@ fn search_demo(
     source: Option<&str>,
     recording: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let tape = if let Search::Replay(path) = action {
+        Some(Recording::open(path)?)
+    } else {
+        None
+    };
     let model = if let Some(file) = source {
         g.model_file("file", file)?
     } else {
@@ -125,13 +129,9 @@ fn search_demo(
             .collect();
         g.model_source("data", &rows)?
     };
-    let tape = if let Search::Replay(path) = action {
-        Some(g.load_recording(path)?)
-    } else {
-        None
-    };
     // Old recordings need the previous numeric rows and wire order.
-    let legacy = tape.as_ref().is_some_and(|bytes| {
+    let legacy = tape.as_ref().is_some_and(|file| {
+        let bytes = file.as_bytes();
         let header = bytes.split(|&b| b == b'\n').next().unwrap_or_default();
         let marker = br#"{"key":"matches","op":"map""#;
         header.windows(marker.len()).any(|w| w == marker)
@@ -163,7 +163,7 @@ fn search_demo(
     g.wire_i64_event(items.activate, selected.input, Policy::Batched)?;
     g.wire_value(selected.value, chosen, Policy::Batched)?;
     if let Some(tape) = tape {
-        g.replay(&tape)?;
+        g.replay(tape.as_bytes())?;
         if source.is_none() {
             println!(
                 "{} {} {}",
@@ -287,8 +287,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [font] => g.run("Tessel Panels", 420, 440, font)?,
         [op, font] if op == "--list" => g.run("Tessel List", 420, 540, font)?,
         [op, file] if op == "--replay" || op == "--list-replay" => {
-            let tape = g.load_recording(file)?;
-            g.replay(&tape)?;
+            g.replay_file(file)?;
             println!("{} {}", g.read(left)?, g.read(right)?);
             println!("{}", g.inspect(true)?);
             print!("{}", g.svg()?);

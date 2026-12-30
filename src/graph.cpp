@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <streambuf>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -767,30 +768,67 @@ std::string encode(const std::any& a) {
     else throw std::invalid_argument("unsupported recording payload");
     return s.str();
 }
-template<class T> T numeric(const std::string& s) {
+// Keep classic-locale formatted extraction for numbers and flags. Commands
+// and length-prefixed fields can be sliced directly from the same cursor.
+class RecordingReader final : private std::streambuf {
+    std::string_view rest;
+    int_type underflow() override {
+        return rest.empty() ? traits_type::eof() : traits_type::to_int_type(rest.front());
+    }
+    int_type uflow() override {
+        auto c=underflow();
+        if (!rest.empty()) rest.remove_prefix(1);
+        return c;
+    }
+public:
+    std::istream in;
+    explicit RecordingReader(std::string_view bytes):rest(bytes),in(this) {
+        in.imbue(std::locale::classic());
+    }
+    std::string_view word() {
+        constexpr std::string_view spaces=" \t\n\r\f\v";
+        auto start=rest.find_first_not_of(spaces);
+        if (start==rest.npos) return {};
+        rest.remove_prefix(start);
+        auto token=rest.substr(0,rest.find_first_of(spaces));
+        rest.remove_prefix(token.size());
+        return token;
+    }
+    std::string_view field() {
+        std::size_t n;
+        if (!(in>>n) || n>detail::maxFieldSize || in.get()!=':')
+            throw std::invalid_argument("invalid recording field");
+        if (n>rest.size()) throw std::invalid_argument("truncated recording");
+        auto value=rest.substr(0,n);
+        rest.remove_prefix(n);
+        return value;
+    }
+};
+
+template<class T> T numeric(std::string_view s) {
     T v{};
     auto [end,ec] = std::from_chars(s.data(),s.data()+s.size(),v);
     if (ec != std::errc() || end!=s.data()+s.size() || !std::isfinite(v))
         throw std::invalid_argument("bad recording number");
     return v;
 }
-std::any decode(std::type_index t,const std::string& s) {
+std::any decode(std::type_index t,std::string_view s) {
     if (t==typeid(Unit) && s.empty()) return Unit{};
     if (t==typeid(std::int64_t)) return numeric<std::int64_t>(s);
     if (t==typeid(int)) return numeric<int>(s);
     if (t==typeid(bool) && (s=="1" || s=="0")) return s=="1";
     if (t==typeid(float)) return numeric<float>(s);
     if (t==typeid(double)) return numeric<double>(s);
-    if (t==typeid(std::string)) return s;
+    if (t==typeid(std::string)) return std::string(s);
     if (t==typeid(ListModel)) {
-        std::istringstream in(s);
-        in.imbue(std::locale::classic());
+        RecordingReader reader(s);
+        auto& in=reader.in;
         std::vector<ListItem> items;
         while (in.peek()!=std::char_traits<char>::eof()) {
             std::int64_t key;
             if (!(in>>key) || !std::in_range<std::uint32_t>(key) || in.get()!=' ')
                 throw std::invalid_argument("bad recorded list key");
-            items.push_back({std::uint32_t(key),detail::readField(in)});
+            items.push_back({std::uint32_t(key),std::string(reader.field())});
         }
         return ListModel(std::move(items));
     }
@@ -858,11 +896,11 @@ std::string Graph::graphJson(bool values,std::size_t limit) const {
     out << "]}";
     return std::move(out).str();
 }
-Id Graph::lookup(const std::string& path) const {
+Id Graph::lookup(std::string_view path) const {
     for (auto& n:impl->nodes) if (n.live)
         for (Id i=n.first; i<=n.out; ++i)
             if (impl->path(i)==path && !(n.op==Op::Effect && i==n.out)) return i;
-    throw std::invalid_argument("unknown endpoint: "+path);
+    throw std::invalid_argument("unknown endpoint: "+std::string(path));
 }
 Id Graph::rewire(std::uint64_t revision,Id serial,const std::string& path,Policy policy,bool preview) {
     if (revision!=impl->revision) throw std::invalid_argument("stale graph revision");
@@ -970,6 +1008,9 @@ std::string Graph::stopRecording() {
 }
 
 void Graph::replay(const std::string& tape,Column* ui) {
+    replayBytes(tape,ui);
+}
+void Graph::replayBytes(std::string_view tape,Column* ui) {
     validate();
     if (impl->busy || jobs->dispatching || replaying || recording() || impl->frame || impl->revision ||
         !impl->external.empty() || runningTasks() || (ui && &ui->graph()!=this))
@@ -987,24 +1028,23 @@ void Graph::replay(const std::string& tape,Column* ui) {
         throw;
     }
 }
-void Graph::play(const std::string& tape,Column* ui) {
-    using detail::readField;
-    std::istringstream in(tape);
-    in.imbue(std::locale::classic());
-    std::string op;
-    if (!(in>>op) || (op!="TESSEL/1" && op!="TESSEL/2") || readField(in)!=graphJson(true,detail::maxFieldSize))
+void Graph::play(std::string_view tape,Column* ui) {
+    RecordingReader reader(tape);
+    auto& in=reader.in;
+    auto version=reader.word();
+    if ((version!="TESSEL/1" && version!="TESSEL/2") || reader.field()!=graphJson(true,detail::maxFieldSize))
         throw std::invalid_argument("recording version or initial graph mismatch");
-    if (op=="TESSEL/2") {
-        auto checks=readField(in);
+    if (version=="TESSEL/2") {
+        auto checks=reader.field();
         if (checks.empty() || checks!=modelChecks())
             throw std::invalid_argument("initial list contents or order mismatch");
     }
     struct Guard { bool& value; ~Guard(){value=false;} } guard{replaying};
     replaying=true;
     auto require=[](bool ok){ if (!ok) throw std::invalid_argument("bad recording command"); };
-    while (in>>op) {
+    for (auto op=reader.word(); !op.empty(); op=reader.word()) {
         if (op=="finish") {
-            require(!(in>>op));
+            require(reader.word().empty());
             return;
         }
         if (op=="tick") tick();
@@ -1013,28 +1053,28 @@ void Graph::play(const std::string& tape,Column* ui) {
             std::uint64_t origin;
             Id cutoff;
             require(bool(in>>origin>>cutoff) && impl->domains.contains(origin));
-            auto id=lookup(readField(in));
+            auto id=lookup(reader.field());
             auto& s=impl->slots[id];
             require(!s.visible && impl->nodes[s.node].op==Op::Source);
-            impl->external.push_back({id,decode(s.spec.type,readField(in)),{},std::min(cutoff,jobs->nextWire),origin});
+            impl->external.push_back({id,decode(s.spec.type,reader.field()),{},std::min(cutoff,jobs->nextWire),origin});
         } else if (op=="edit") {
             edit([&]{
-                while (in>>op) {
-                    if (op=="end") return;
-                    if (op=="remove") {
+                for (auto editOp=reader.word(); !editOp.empty(); editOp=reader.word()) {
+                    if (editOp=="end") return;
+                    if (editOp=="remove") {
                         std::uint64_t id;
                         require(bool(in>>id));
                         unmount(Scope(identity,id));
-                    } else if (op=="cut") {
-                        auto w=impl->slots[lookup(readField(in))].incoming;
+                    } else if (editOp=="cut") {
+                        auto w=impl->slots[lookup(reader.field())].incoming;
                         require(w.has_value());
                         disconnect(impl->wires[*w].serial);
-                    } else if (op=="link") {
+                    } else if (editOp=="link") {
                         Id serial;
                         require(bool(in>>serial) && serial>=jobs->nextWire && serial<std::numeric_limits<Id>::max());
                         jobs->nextWire=serial;
-                        auto src=handle(lookup(readField(in)));
-                        auto dst=handle(lookup(readField(in)));
+                        auto src=handle(lookup(reader.field()));
+                        auto dst=handle(lookup(reader.field()));
                         int policy;
                         require(bool(in>>policy) && policy>=0 && policy<=2);
                         wireDynamic(src,dst,Policy(policy));
@@ -1056,13 +1096,13 @@ void Graph::play(const std::string& tape,Column* ui) {
                 TextEdit e{};
                 require(bool(in>>k>>e.start>>e.length>>e.extend) && k>=0 && k<=int(EditKind::Compose));
                 e.kind=EditKind(k);
-                e.text=readField(in);
+                e.text=reader.field();
                 require(ui->editText(std::move(e)));
             } else if (op=="view") {
                 int width,height;
                 require(bool(in>>width>>height) && width>=0 && height>=0);
-                ui->display(width,height,readField(in));
-                require(readField(in)==ui->rowsJson(true,detail::maxFieldSize));
+                ui->display(width,height,std::string(reader.field()));
+                require(reader.field()==ui->rowsJson(true,detail::maxFieldSize));
             } else if (op=="pop") ui->popFocus();
             else if (op=="push" || op=="invoke" || op=="focus") {
                 std::uint64_t id;

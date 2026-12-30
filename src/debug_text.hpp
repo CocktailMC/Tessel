@@ -59,13 +59,6 @@ inline void appendField(std::string& out,std::string_view v,std::size_t limit=ma
     out+=':';
     out+=v;
 }
-inline std::string readField(std::istream& stream) {
-    std::size_t n;
-    if (!(stream>>n) || n>maxFieldSize || stream.get()!=':') throw std::invalid_argument("invalid recording field");
-    std::string data(n,' ');
-    if (!stream.read(data.data(),n)) throw std::invalid_argument("truncated recording");
-    return data;
-}
 inline std::ostringstream output() {
     std::ostringstream s;
     s.imbue(std::locale::classic());

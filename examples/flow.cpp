@@ -1,6 +1,7 @@
 #include <tessel/flow.hpp>
 #include <charconv>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <iomanip>
 
@@ -91,7 +92,7 @@ static void textDemo(Graph& g,const std::string& action,const char* path) {
         frame();
         Graph::saveNewRecording(path,g.stop());
     } else {
-        g.replay(g.loadRecording(path));
+        g.replayFile(path);
         std::cout<<g.read(field.value)<<'\n'<<g.read(last.value)<<'\n'
                  <<g.read(length.out)<<' '<<g.read(inserts.value)<<' '<<g.read(submits.value)<<'\n'
                  <<g.inspect(true)<<'\n'<<g.svg();
@@ -108,6 +109,8 @@ static int32_t resultRank(std::string_view text) {
 
 static void searchDemo(Graph& g,const std::string& action,const char* argument,
                        const char* source,const char* recording,int32_t rank=1) {
+    std::optional<Recording> tape;
+    if (action=="--search-replay") tape.emplace(argument);
     auto data=[&] {
         if (source) return g.modelFile("file",source);
         std::vector<ListItem> rows;
@@ -116,10 +119,10 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
             rows.push_back({key,(key%2 ? "蓝色 #" : "绿色 #")+std::to_string(key)});
         return g.modelSource("data",rows);
     }();
-    auto tape=action=="--search-replay" ? g.loadRecording(argument) : std::string{};
     // Recognize the previous example's numeric rows in the initial graph.
     // replay() still verifies the entire graph, model and every view.
-    auto header=std::string_view(tape).substr(0,tape.find('\n'));
+    auto bytes=tape ? tape->bytes() : std::string_view{};
+    auto header=bytes.substr(0,bytes.find('\n'));
     bool legacy=header.find(R"({"key":"matches","op":"map")")!=header.npos;
     auto query=g.textField("query","输入关键词筛选");
     ctg_value_in matches{},chosen{};
@@ -218,7 +221,7 @@ static void searchDemo(Graph& g,const std::string& action,const char* argument,
         frame();
         Graph::saveNewRecording(argument,g.stop());
     } else {
-        g.replay(tape);
+        g.replayBytes(bytes);
         if (!source)
             std::cout<<g.modelSize(filter.out)<<' '<<g.read(position.first)<<' '<<g.read(selected.value)<<'\n'
                      <<g.inspect(true)<<'\n'<<g.svg();
@@ -281,7 +284,7 @@ static void listDemo(Graph& g,const std::string& action,const char* path) {
         frame();
         Graph::saveNewRecording(path,g.stop());
     } else {
-        g.replay(g.loadRecording(path));
+        g.replayFile(path);
         std::cout<<g.read(first.value)<<' '<<g.read(selected.value)<<'\n'<<g.inspect(true)<<'\n'<<g.svg();
     }
 }
@@ -325,7 +328,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     if (arg=="--replay" && argc==3) {
-        g.replay(g.loadRecording(argv[2]));
+        g.replayFile(argv[2]);
     } else if (arg=="--record" && argc==3) {
         g.record(true);
         auto frame=[&] { g.update(420,440); std::cout<<g.inspect(true)<<'\n'; };

@@ -363,6 +363,19 @@ def verify_file_recordings(exes):
                 assert p.returncode > 0 and not p.stdout and b"recording too large" in p.stderr, (exe, mode, p)
         assert not list(root.glob(".tessel-*.tmp"))
 
+        # Four large views, a short selected result and a late mismatch.
+        path.unlink()
+        source.write_bytes("蓝色一\n蓝色二\n蓝色三".encode() + b"&" * (128 * 1024))
+        expected = "2\t蓝色二\n".encode()
+        assert output(exes[0], "--search-pick", source, "蓝", "2", "--record", path) == expected
+        large = path.read_bytes()
+        assert large.count(b"\nview ") == 4 and len(large) > 3 * 1024 * 1024
+        for exe in exes:
+            assert output(exe, "--search-replay", path, source) == expected
+        at = large.rindex(b"\\u0026")
+        path.write_bytes(large[:at] + b"\\u0027" + large[at+6:])
+        reject("--search-replay", path, source)
+
         # The first visible row expands past 16 MiB in JSON. The same
         # file remains searchable, and no client saves a partial recording.
         path.unlink()

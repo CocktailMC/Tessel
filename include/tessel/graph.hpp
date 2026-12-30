@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <typeindex>
 #include <type_traits>
 #include <utility>
@@ -115,8 +116,8 @@ class Graph {
     void note(std::string, const std::function<void(std::string&)>& append = {});
     void noteSource(std::size_t, const Any&, std::uint64_t origin, std::size_t horizon);
     std::string modelChecks() const;
-    void play(const std::string&,Column*);
-    std::size_t lookup(const std::string&) const;
+    void play(std::string_view,Column*);
+    std::size_t lookup(std::string_view) const;
     void transaction(const std::function<void()>&, bool preview);
     bool replaying = false;
     void buildModule(std::string, const std::function<void(Scope)>&);
@@ -265,7 +266,9 @@ public:
     void record(bool payloads = false);
     bool recording() const;
     std::string stopRecording();
+    // Replay is synchronous. Keep the input alive and unchanged until return.
     void replay(const std::string&, Column* view = nullptr);
+    void replayBytes(std::string_view, Column* view = nullptr);
     std::size_t rewire(std::uint64_t expectedRevision, std::size_t wire,
                        const std::string& sourcePath, Policy, bool preview = false);
 };

@@ -230,5 +230,6 @@ public:
     std::string inspect(bool values = false) const;
     void record(bool payloads = false);
     void replay(const std::string& tape) { graph().replay(tape,this); }
+    void replayBytes(std::string_view tape) { graph().replayBytes(tape,this); }
 };
 }

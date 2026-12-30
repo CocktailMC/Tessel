@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <type_traits>
 
 using namespace tessel::flow;
 #define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(#__VA_ARGS__); } while(false)
@@ -196,11 +197,23 @@ void lineSource() {
     CHECK(fs::remove(path));
     Graph::saveNewRecording(name.c_str(),tape);
     auto saved=file.loadRecording(name.c_str());
+    static_assert(!std::is_copy_constructible_v<Recording>);
+    Recording opened(name.c_str());
+    auto view=opened.bytes();
+    Recording moved(std::move(opened));
+    CHECK(opened.bytes().empty() && moved.bytes().data()==view.data());
     CHECK(saved==tape && fs::remove(path) && fs::remove(dir));
     file.validate();
+    // Graph scratch storage can change without invalidating an open file.
+    CHECK(!file.inspect().empty() && view==saved);
+    rejects(CTG_RUNTIME,[&]{file.replayFile(name.c_str());});
     CHECK(file.modelItem(loaded,2)==ListItem{3,"🍵"});
-    file.replay(saved);
+    file.replayBytes(view);
     CHECK(file.modelSize(loaded)==4 && file.modelItem(loaded,0)==rows[0]);
+    Graph another;
+    auto again=another.modelLines("data","🍵\n\n🍵");
+    another.replayBytes(moved.bytes());
+    CHECK(another.modelItem(again,0)==rows[0]);
 }
 
 void oversizedView() {

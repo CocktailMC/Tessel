@@ -1,4 +1,5 @@
-//! Ownership and typed ports for the v1 graph ABI. All returned buffers are copied.
+//! Ownership and typed ports for the v1 graph ABI. Graph results are copied.
+//! Recording owns a separate immutable buffer for replay without a second copy.
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
@@ -391,6 +392,8 @@ unsafe extern "C" {
     fn ctg_record(g: Raw, payloads: u32) -> i32;
     fn ctg_stop(g: Raw, out: *mut Bytes) -> i32;
     fn ctg_load_recording(g: Raw, path: *const c_char, out: *mut Bytes) -> i32;
+    fn ctg_open_recording(path: *const c_char, owner: *mut Raw, out: *mut Bytes) -> i32;
+    fn ctg_close_recording(owner: Raw);
     fn ctg_save_new_recording(path: *const c_char, tape: InputBytes<'_>) -> i32;
     fn ctg_replay(g: Raw, tape: *const c_char, n: usize) -> i32;
     fn ctg_run(g: Raw, title: *const c_char, w: i32, h: i32, font: *const c_char) -> i32;
@@ -406,6 +409,32 @@ macro_rules! get {
         }
     }}
 }
+/// An immutable recording. Its bytes remain valid across graph calls.
+pub struct Recording {
+    owner: NonNull<c_void>,
+    bytes: Bytes,
+}
+impl Recording {
+    pub fn open(path: &str) -> Result<Self> {
+        let mut owner = std::ptr::null_mut();
+        let bytes: Result<Bytes> = get!(ctg_open_recording, string(path)?.as_ptr(), &mut owner);
+        Ok(Self {
+            bytes: bytes?,
+            owner: NonNull::new(owner).expect("ctg_open_recording returned null"),
+        })
+    }
+    pub fn as_bytes(&self) -> &[u8] {
+        // A successful open provides a nonempty immutable allocation.
+        // Only this owner can close it, after the last borrow ends.
+        unsafe { std::slice::from_raw_parts(self.bytes.data.cast(), self.bytes.size) }
+    }
+}
+impl Drop for Recording {
+    fn drop(&mut self) {
+        unsafe { ctg_close_recording(self.owner.as_ptr()) }
+    }
+}
+
 pub struct Graph(NonNull<c_void>);
 impl Drop for Graph {
     fn drop(&mut self) {
@@ -752,6 +781,9 @@ impl Graph {
     pub fn replay(&mut self, tape: &[u8]) -> Result<()> {
         check(unsafe { ctg_replay(self.ptr(), tape.as_ptr().cast(), tape.len()) })
     }
+    pub fn replay_file(&mut self, path: &str) -> Result<()> {
+        self.replay(Recording::open(path)?.as_bytes())
+    }
     pub fn run(&mut self, title: &str, w: i32, h: i32, font: &str) -> Result<()> {
         check(unsafe {
             ctg_run(
@@ -910,6 +942,9 @@ fn recording_paths_and_bounds() -> Result<()> {
     assert_eq!(g.load_recording(".").unwrap_err().code, 6);
     assert_eq!(Graph::save_new_recording("a\0b", b"x").unwrap_err().code, 1);
     assert_eq!(Graph::save_new_recording(".", b"").unwrap_err().code, 4);
+    assert!(Recording::open("a\0b").is_err());
+    assert!(Recording::open(".").is_err());
+    assert_eq!(g.replay_file(".").unwrap_err().code, 6);
     Ok(())
 }
 
