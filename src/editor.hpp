@@ -1,5 +1,6 @@
 #pragma once
 #include <tessel/paint.hpp>
+#include <memory>
 #include <string_view>
 
 namespace tessel::detail {
@@ -7,10 +8,13 @@ struct Editor {
     explicit Editor(std::string initial);
     std::string value;
     int length, anchor, caret; // Unicode scalar offsets
+    struct History;
+    std::shared_ptr<const History> history;
     bool operator==(const Editor&) const = default;
 };
 int validateText(std::string_view);
 std::size_t byteAt(std::string_view, int scalarOffset);
+bool validEdit(EditKind, bool hasText, int start, int length, bool extend);
 Editor reduceEdit(Editor, const TextEdit&);
 
 using Advance = std::function<int(int pixels, char32_t previous, char32_t current)>;

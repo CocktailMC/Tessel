@@ -144,6 +144,20 @@ def verify_text(exes):
                 visible, "字符数", str(len(value)), "插入次数", str(inserts), "提交次数", str(submits)
             ]
 
+        # Append history commands to the existing replacement frame. The
+        # unchanged recorder fixture must remain readable by earlier clients.
+        batch = b"".join(tape[:ends[6]])
+        for command, value in [(16, "蓝蓝🍵A"), (17, "蓝绿A")]:
+            batch += f"text {command} -1 0 0 0:\ntick\n".encode()
+            if command == 17:
+                batch += tape[ends[6]-1]  # redo restores the entire view
+            prefix.write_bytes(batch + b"finish\n")
+            runs = [output(exe, "--text-replay", prefix) for exe in exes]
+            assert all(run == runs[0] for run in runs)
+            actual, last, counts, *_ = runs[0].split(b"\n", 4)
+            assert (actual.decode(), last.decode()) == (value, "绿")
+            assert tuple(map(int, counts.split())) == (len(value), 4, 1)
+
 
 def verify_search(exes):
     # (matches, first display index, selected key, visible keys, focus)

@@ -27,7 +27,10 @@ struct RowStyle {
 };
 struct Button { EventOut<Unit> activate; };
 struct Number { ValueIn<std::int64_t> value; };
-enum class EditKind { Insert, Backspace, DeleteForward, Left, Right, Home, End, SelectAll, Place, Compose };
+enum class EditKind {
+    Insert, Backspace, DeleteForward, Left, Right, Home, End, SelectAll, Place, Compose,
+    Undo=16, Redo
+};
 struct TextEdit {
     EditKind kind;
     std::string text{};

@@ -21,7 +21,9 @@
 
 在 [百万行列表](examples/virtual_list.cpp) 中，事件槽传递滚动与激活操作，值槽控制首个可见索引。完成 GUI 构建后运行 `./build/virtual_list "$FONT"`。无窗口构建可运行 `./build-graph/scale_test`，检查局部重连、可见行生成、命令复用和模块资源回收。
 
-运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。输入关键词后按 ↓ 进入结果，Ctrl+C 复制焦点行全文，回车选中原始行号。按 Ctrl+F 可从任意结果返回搜索框并全选查询。只想改几个字时，用鼠标拖选后直接输入。查询太长时，拖到输入框左侧或右侧稍作停留即可滚动扩选。结果中的长路径会保留首尾。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
+运行 `./build/search_list "$FONT"` 可以搜索十万条示例记录。也可传入自己的 UTF-8 文件，每行一个条目。输入关键词后按 ↓ 进入结果，Ctrl+C 复制焦点行全文，回车选中原始行号。结果中的长路径会保留首尾。
+
+按 Ctrl+F 可从任意结果返回搜索框并全选查询。只想改几个字时，用鼠标拖选后直接输入。查询太长时，拖到输入框左侧或右侧稍作停留即可滚动扩选。按 Ctrl+Z [撤销](docs/text-input.md#撤销和重做)最近一次编辑，按 Ctrl+Shift+Z 重做。详见[搜索应用运行指南](docs/text-input.md#搜索应用)。
 
 没有桌面时，可用 `./build-graph/search_list --verify --record check.tape` 保存内置测试操作，再用 `./build-graph/search_list --replay check.tape > check.svg` 查看最终画面。所有录制命令都使用新文件名，已有录制不会被覆盖。
 

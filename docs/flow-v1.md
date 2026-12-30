@@ -122,6 +122,7 @@ int main() {
 |---|---|---|---|
 | 创建输入框 | `ctg_text_field` | `textField` | `text_field` |
 | 投递编辑操作 | `ctg_edit_text` | `editText` 和 `Edit` | `edit_text` 和 `TextEdit` |
+| 撤销和重做 | `CTG_EDIT_UNDO`、`CTG_EDIT_REDO` | `editText(Edit::Undo)`、`editText(Edit::Redo)` | `undo_text()?`、`redo_text()?` |
 | 接线 | `ctg_wire_text_value`、`ctg_wire_text_event` | `wire` | `wire_text_value`、`wire_text_event` |
 | 读取已确认文本 | `ctg_read_text` | `read` | `read_text` |
 | 文本值转字符数 | `ctg_text_length` | `textLength` | `text_length` |
@@ -135,6 +136,7 @@ int main() {
 - 光标、选区、预编辑起点、选中长度及字符统计均按 Unicode 标量计算。`CTG_EDIT_COMPOSE` 设置预编辑，起点 -1 表示末尾，空串取消。`CTG_EDIT_INSERT` 提交片段并替换当前选区。`CTG_EDIT_PLACE` 按起点移动，方向键、Home、End 和 Place 可通过 `CTG_SHIFT` 扩选。完整行为见[单行输入框](text-input.md#路由与绘制)。
 - 三种语言的原生窗口都支持[鼠标拖选](text-input.md#鼠标拖选)。录制中用已有的 Place 编辑保存实际位置。直接调用 `ctg_route` 时，指针坐标只用于行命中和交互路由。自定义后端需按字体测量结果调用 `ctg_edit_text`，拖动时附加 `CTG_SHIFT`。
 - 先调用一次 `update` 建立视图，再通过 Tab、指针或焦点域聚焦。编辑返回成功时还要检查 `accepted`，C++ 和 Rust 对应布尔返回值。没有焦点、空插入或预编辑期间被抑制的操作返回假。
+- [撤销和重做](text-input.md#撤销和重做)通过 `ctg_edit_text` 的编辑编号 16 和 17 发送。C 调用示例为 `ctg_edit_text(g, CTG_EDIT_UNDO, (ctg_bytes){0}, -1, 0, 0, &accepted)`。历史为空时仍可接收命令。旧编号和函数签名不变。使用这两个编号或回放包含它们的录制时需要新版库。
 - C++20、C23 和 Rust 2024 的原生窗口共用[剪贴板快捷键](text-input.md#剪贴板与长文本)。剪切和粘贴沿用 `CTG_EDIT_BACKSPACE` 与 `CTG_EDIT_INSERT`，不增加录制指令。无窗口回放无需系统剪贴板。
 - 首次布局、预编辑变化和单独调用 `tick` 提交新图状态后，`ctg_needs_update` 都会报告需要刷新。此时图的 `pending` 可以为零。用 `update` 发布视图，`inspect(true)` 可读取选区和预编辑内容。
 - 文本功能增加 v1 符号，使用时需部署配套动态库。旧客户端可继续运行。

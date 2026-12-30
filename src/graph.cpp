@@ -1104,7 +1104,7 @@ void Graph::play(std::string_view tape,Column* ui) {
             } else if (op=="text") {
                 int k;
                 TextEdit e{};
-                require(bool(in>>k>>e.start>>e.length>>e.extend) && k>=0 && k<=int(EditKind::Compose));
+                require(bool(in>>k>>e.start>>e.length>>e.extend) && k>=0 && k<=int(EditKind::Redo));
                 e.kind=EditKind(k);
                 e.text=reader.field();
                 require(ui->editText(std::move(e)));

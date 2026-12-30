@@ -115,7 +115,8 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             if (c.focusedField()) return c.editText({EditKind::End,{},-1,0,key.shift});
             key.kind=ListEnd;
             break;
-        case SDLK_A: case SDLK_C: case SDLK_X: case SDLK_V: case SDLK_F: {
+        case SDLK_A: case SDLK_C: case SDLK_X: case SDLK_V: case SDLK_F:
+        case SDLK_Z: case SDLK_Y: {
             // AltGr can arrive as Ctrl+Alt. Selecting all here would cause
             // the following text input to overwrite the entire field.
 #ifdef __APPLE__
@@ -124,7 +125,16 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             constexpr auto shortcut=SDL_KMOD_CTRL;
 #endif
             auto mods=e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT|SDL_KMOD_SHIFT|SDL_KMOD_MODE);
+            if (e.key.key==SDLK_Z) mods&=~SDL_KMOD_SHIFT;
             if (key.repeat || !(mods & shortcut) || (mods & ~shortcut)) return false;
+            if (e.key.key==SDLK_Z) return c.editText({key.shift ? EditKind::Redo : EditKind::Undo});
+            if (e.key.key==SDLK_Y) {
+#ifdef __APPLE__
+                return false;
+#else
+                return c.editText({EditKind::Redo});
+#endif
+            }
             if (e.key.key==SDLK_F) return c.focusSearch();
             if (e.key.key==SDLK_A) return c.editText({EditKind::SelectAll});
             NativeClipboard clipboard;

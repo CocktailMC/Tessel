@@ -24,17 +24,90 @@ std::size_t byteAt(std::string_view bytes,int offset) {
 }
 Editor::Editor(std::string initial)
     :value(std::move(initial)),length(validateText(value)),anchor(length),caret(length) {}
+bool validEdit(EditKind kind,bool hasText,int start,int length,bool extend) {
+    using enum EditKind;
+    if (kind==Undo || kind==Redo)
+        return !hasText && (start==-1 || start==0) && length==0 && !extend;
+    return kind>=Insert && kind<=Compose && (!hasText || kind==Insert || kind==Compose);
+}
+
+// A graph tick and a clipboard preview must never mutate committed history.
+// Copy only a bounded index on writes. Moving the caret shares the entire log.
+struct Editor::History {
+    struct Change {
+        std::size_t byte;
+        std::string removed, inserted;
+        int beforeLength, anchor, caret, afterLength, afterCaret;
+        std::size_t bytes() const { return removed.size()+inserted.size(); }
+    };
+    static constexpr std::size_t maxChanges=128, maxBytes=2*1024*1024;
+    std::vector<std::shared_ptr<const Change>> entries;
+    std::size_t cursor=0; // first entry available for redo
+};
+
+static void remember(Editor& state,std::size_t byte,std::string_view removed,std::string_view inserted,
+                     int afterLength,int afterCaret) {
+    using History=Editor::History;
+    if (removed==inserted) return;
+    // An untracked change invalidates every earlier byte position. It must
+    // still edit the field even when the replacement alone exceeds the cap.
+    if (removed.size()>History::maxBytes || inserted.size()>History::maxBytes-removed.size()) {
+        state.history.reset();
+        return;
+    }
+    auto next=std::make_shared<History>();
+    if (state.history) {
+        const auto& prior=*state.history;
+        auto budget=History::maxBytes-removed.size()-inserted.size();
+        auto first=prior.cursor;
+        while (first && prior.cursor-first<History::maxChanges-1) {
+            auto bytes=prior.entries[first-1]->bytes();
+            if (bytes>budget) break;
+            budget-=bytes;
+            --first;
+        }
+        next->entries.reserve(prior.cursor-first+1);
+        next->entries.insert(next->entries.end(),prior.entries.begin()+first,prior.entries.begin()+prior.cursor);
+    }
+    next->entries.push_back(std::make_shared<const History::Change>(
+        byte,std::string(removed),std::string(inserted),state.length,state.anchor,state.caret,afterLength,afterCaret));
+    next->cursor=next->entries.size();
+    state.history=std::move(next);
+}
+
+static void restore(Editor& state,bool redo) {
+    const auto& prior=state.history;
+    if (!prior || (redo ? prior->cursor==prior->entries.size() : !prior->cursor)) return;
+    auto next=std::make_shared<Editor::History>(*prior);
+    const auto& change=*next->entries[redo ? next->cursor++ : --next->cursor];
+    if (redo) {
+        state.value.replace(change.byte,change.removed.size(),change.inserted);
+        state.length=change.afterLength;
+        state.anchor=state.caret=change.afterCaret;
+    } else {
+        state.value.replace(change.byte,change.inserted.size(),change.removed);
+        state.length=change.beforeLength;
+        state.anchor=change.anchor;
+        state.caret=change.caret;
+    }
+    state.history=std::move(next);
+}
+
 Editor reduceEdit(Editor state,const TextEdit& e) {
     using enum EditKind;
     // A captured pointer can send many Place events on a long pasted line.
     // Only replacements change the validated length.
-    auto& [text,n,anchor,caret] = state;
+    auto& text=state.value;
+    auto& n=state.length;
+    auto& anchor=state.anchor;
+    auto& caret=state.caret;
     int lo=std::min(anchor,caret), hi=std::max(anchor,caret);
     auto move=[&](int i) {
         caret=i;
         if (!e.extend) anchor=i;
     };
     switch (e.kind) {
+    case Undo: case Redo: restore(state,e.kind==Redo); break;
     case Home: move(0); break;
     case End: move(n); break;
     case Place: move(std::clamp(e.start,0,n)); break;
@@ -47,7 +120,10 @@ Editor reduceEdit(Editor state,const TextEdit& e) {
         auto inserted=validateText(e.text);
         if (inserted>std::numeric_limits<int>::max()-(n-(hi-lo))) throw std::length_error("text too long");
         auto start=byteAt(text,lo);
-        text.replace(start,byteAt(text,hi)-start,e.text);
+        auto tail=std::string_view(text).substr(start);
+        auto removed=tail.substr(0,byteAt(tail,hi-lo));
+        remember(state,start,removed,e.text,n-(hi-lo)+inserted,lo+inserted);
+        text.replace(start,removed.size(),e.text);
         n=n-(hi-lo)+inserted;
         anchor=caret=lo+inserted;
         break;

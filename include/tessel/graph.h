@@ -57,7 +57,8 @@ typedef struct { ctg_i64_event_in in; ctg_value_out value; } ctg_index_ports;
 // distinct handles. Edit kinds are used only with ctg_edit_text.
 enum { CTG_EDIT_INSERT=0, CTG_EDIT_BACKSPACE, CTG_EDIT_DELETE_FORWARD,
        CTG_EDIT_LEFT, CTG_EDIT_RIGHT, CTG_EDIT_HOME, CTG_EDIT_END,
-       CTG_EDIT_SELECT_ALL, CTG_EDIT_PLACE, CTG_EDIT_COMPOSE };
+       CTG_EDIT_SELECT_ALL, CTG_EDIT_PLACE, CTG_EDIT_COMPOSE,
+       CTG_EDIT_UNDO=16, CTG_EDIT_REDO };
 typedef struct { uint64_t id; } ctg_text_value_in;
 typedef struct { uint64_t id; } ctg_text_value_out;
 typedef struct { uint64_t id; } ctg_text_event_in;
@@ -169,6 +170,8 @@ CTG_API ctg_status ctg_needs_update(ctg_graph*,uint32_t*);
 CTG_API ctg_status ctg_route(ctg_graph*,uint32_t kind,float x,float y,uint32_t flags);
 // Targets keyboard focus. start/length are scalar offsets for composition
 // (-1 start means end), Place uses start, CTG_SHIFT extends a selection.
+// Undo/Redo use empty text, start -1 or 0, length 0 and flags 0. A focused
+// field consumes the command even when there is no change to restore.
 // On success *accepted is 0 if the focused editor did not consume this edit.
 CTG_API ctg_status ctg_edit_text(ctg_graph*,uint32_t kind,ctg_bytes text,int32_t start,
                                  int32_t length,uint32_t flags,uint32_t* accepted);

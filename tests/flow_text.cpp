@@ -77,6 +77,12 @@ void test() {
     CHECK(g.read(f.last.value).empty() && g.needsUpdate());
     f.draw();
     CHECK(g.read(f.last.value)=="蓝🍵" && !g.needsUpdate());
+    CHECK(g.editText(Edit::Undo));
+    f.draw();
+    CHECK(g.read(f.a.value)=="初" && g.read(f.length.out)==1);
+    CHECK(g.editText(Edit::Redo));
+    f.draw();
+    CHECK(g.read(f.a.value)==committed && g.read(f.count.value)==1 && !g.needsUpdate());
     auto tape=g.stop();
     CHECK(committed=="蓝🍵");
     Form copy;

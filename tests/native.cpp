@@ -121,6 +121,7 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 4:
         if (row.editor->preedit.empty()) return false;
         require(row.editor->preedit=="ni" && row.text=="浅蓝色","unexpected second composition");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_BACKSPACE);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_ESCAPE);
         break;
@@ -233,6 +234,29 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 20:
         require(!t.ui.captured() && row.editor->anchor==t.dragEnd &&
                 row.editor->caret==t.dragFirst-1,"release changed the scrolled selection");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut|SDL_KMOD_RALT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut|SDL_KMOD_MODE);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,other);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,true,shortcut);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut);
+        break;
+    case 21:
+        require(row.text=="新" && row.editor->anchor==1 && row.editor->caret==1,
+                "Undo failed or a modified shortcut consumed history");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut|SDL_KMOD_LSHIFT);
+        break;
+    case 22:
+        require(row.editor->anchor==t.dragEnd && row.editor->caret==t.dragEnd,
+                "Shift+Z shortcut did not restore the insertion");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_Y,false,shortcut);
+        break;
+    case 23:
+#ifdef __APPLE__
+        require(row.text=="新","Command+Y unexpectedly redid the insertion");
+#else
+        require(row.editor->caret==t.dragEnd,"Ctrl+Y failed to redo in the same batch");
+#endif
         ++t.step;
         return true;
     }
@@ -427,7 +451,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==21 ? 0 : 1;
+    return text.step==24 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

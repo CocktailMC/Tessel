@@ -107,6 +107,12 @@ static int text_inputs(void) {
     CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"a",1},-1,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,empty,-1,0,0,NULL)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && !ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_REDO+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,(ctg_bytes){"x",1},-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,CTG_SHIFT,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_REDO,empty,-1,1,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_REDO,empty,1,0,0,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_LEFT,empty,-1,0,CTG_REPEAT,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_HOME,(ctg_bytes){"x",1},-1,0,0,&ok)==CTG_ARGUMENT);
     CHECK(ctg_push_focus(g,field.scope)==CTG_OK && ctg_update(g,420,240)==CTG_OK);
@@ -114,6 +120,7 @@ static int text_inputs(void) {
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,(ctg_bytes){"x\ny",3},0,1,0,&ok)==CTG_INVALID);
     CHECK(ctg_needs_update(g,&dirty)==CTG_OK && !dirty);
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,(ctg_bytes){"private",7},2,3,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_edit_text(g,CTG_EDIT_LEFT,empty,-1,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_needs_update(g,&dirty)==CTG_OK && dirty);
     CHECK(ctg_get_state(g,&state)==CTG_OK && !state.pending);
@@ -132,6 +139,14 @@ static int text_inputs(void) {
     CHECK(ctg_read_text(g,last.value,&bytes)==CTG_OK && !bytes.size);
     CHECK(ctg_needs_update(g,&dirty)==CTG_OK && dirty && ctg_update(g,420,240)==CTG_OK);
     CHECK(ctg_read_text(g,last.value,&bytes)==CTG_OK && bytes.size==4 && !memcmp(bytes.data,"🍵",4));
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_update(g,420,240)==CTG_OK);
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==1 && bytes.data[0]=='A');
+    CHECK(ctg_edit_text(g,CTG_EDIT_REDO,empty,0,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_REDO,empty,0,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_update(g,420,240)==CTG_OK && ctg_read(g,inserts.value,&n)==CTG_OK && n==2);
+    CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==9 && !memcmp(bytes.data,"A🍵🍵",9));
     CHECK(ctg_stop(g,&bytes)==CTG_OK && !strstr(bytes.data,"private") && !strstr(bytes.data,"🍵"));
     CHECK(ctg_rewire(g,0,wire,"query/field/insert.out",CTG_BATCHED,0,&rewired)==CTG_INVALID);
     CHECK(ctg_rewire(g,0,wire,"backup/field/value.out",CTG_BATCHED,0,&rewired)==CTG_OK);

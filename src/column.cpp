@@ -758,7 +758,7 @@ bool Column::editText(TextEdit e) {
     using enum EditKind;
     if (!focusedField()) return false;
     auto& s=*state;
-    if (e.kind<Insert || e.kind>Compose || (e.kind!=Insert && e.kind!=Compose && !e.text.empty()))
+    if (!detail::validEdit(e.kind,!e.text.empty(),e.start,e.length,e.extend))
         throw std::invalid_argument("invalid edit");
     if (e.kind!=Compose && e.kind!=Insert && !s.composition.preedit.empty()) return false;
     if (e.kind==Insert && e.text.empty()) return false;
@@ -776,7 +776,8 @@ bool Column::editText(TextEdit e) {
         s.composition={0,0,std::move(e.text),start,std::clamp(e.length,0,count-start)};
     } else {
         s.composition={};
-        if (e.kind==Insert || e.kind==Backspace || e.kind==DeleteForward) s.edited=true;
+        if (e.kind==Insert || e.kind==Backspace || e.kind==DeleteForward || e.kind==Undo || e.kind==Redo)
+            s.edited=true;
         graph().internalSend(s.target(*s.focus).field->input.erase(),std::move(e));
     }
     return true;

@@ -724,6 +724,24 @@ impl Graph {
                 length,
             } => (9, text, start, length, false),
         };
+        self.send_edit(kind, text, start, length, extend)
+    }
+    /// Undo a committed replacement in the focused field. An empty history is a no-op.
+    pub fn undo_text(&mut self) -> Result<bool> {
+        self.send_edit(16, "", -1, 0, false)
+    }
+    /// Redo a replacement without generating another insertion event.
+    pub fn redo_text(&mut self) -> Result<bool> {
+        self.send_edit(17, "", -1, 0, false)
+    }
+    fn send_edit(
+        &mut self,
+        kind: u32,
+        text: &str,
+        start: i32,
+        length: i32,
+        extend: bool,
+    ) -> Result<bool> {
         let accepted: Result<u32> = get!(
             ctg_edit_text,
             self.ptr(),
@@ -952,6 +970,15 @@ fn committed_text_and_transient_composition() -> Result<()> {
     assert!(g.read_text(last.value)?.is_empty() && g.needs_update()?);
     g.update(420, 180)?;
     assert_eq!(g.read_text(last.value)?, "蓝🍵");
+    assert!(!g.needs_update()?);
+    assert!(g.undo_text()?);
+    assert!(g.undo_text()?);
+    g.update(420, 180)?;
+    assert_eq!(g.read_text(q.value)?, initial);
+    assert!(g.redo_text()?);
+    g.update(420, 180)?;
+    assert_eq!(g.read_text(q.value)?, "蓝🍵");
+    assert_eq!(g.read(count.value)?, 2);
     assert!(!g.needs_update()?);
     assert_eq!(initial, "红");
     Ok(())
