@@ -83,7 +83,7 @@ class Keyboard:
                                     c.byref(rx), c.byref(ry), c.byref(child))
         self.test.XTestFakeMotionEvent(self.display, -1, rx, ry, c.c_ulong(0))
 
-    def click(self, window, x, y, drag_to=None):
+    def click(self, window, x, y, drag_to=None, hold=0.15):
         self.move(window, x, y)
         self.test.XTestFakeButtonEvent(self.display, 1, 1, c.c_ulong(0))
         if drag_to:
@@ -91,7 +91,7 @@ class Keyboard:
             time.sleep(0.15)
             self.move(window, *drag_to)
             self.x.XSync(self.display, 0)
-            time.sleep(0.15)
+            time.sleep(hold)
         self.test.XTestFakeButtonEvent(self.display, 1, 0, c.c_ulong(0))
         self.x.XSync(self.display, 0)
         time.sleep(0.35)
@@ -151,12 +151,19 @@ class Keyboard:
         for char in "ni":
             self.key(ord(char))
         self.key(0xff1b)
+        # Hold still beyond the left text edge after the long paste. Verify
+        # the clipboard against the actual final offset, independent of FPS.
+        self.click(window, 445, 46, drag_to=(30, 176), hold=0.65)
+        self.key(ord("c"), ctrl)
+        wait_for(lambda: clipboard.wait_for_text() != LONG_ROW, process, "scrolled selection")
+        suffix = clipboard.wait_for_text()
         self.key(0xff54)
         self.key(0xff0d)  # Return
         time.sleep(0.35)
+        return suffix
 
 
-def verify(tape):
+def verify(tape, suffix):
     lines = tape.read_text(encoding="utf-8").splitlines()
     find = next(i for i, line in enumerate(lines) if line.startswith("focus "))
     assert lines[find + 1].startswith("text 7 "), "Find must record a select-all edit"
@@ -177,6 +184,7 @@ def verify(tape):
     last = None
     selected = False
     dragged = False
+    scrolled = []
     for line in lines:
         if not line.startswith("view "):
             continue
@@ -190,7 +198,12 @@ def verify(tape):
             assert len(rows) == 4 and rows[3]["key"] == "items/rows/100000"
             assert rows[3]["text"] == LONG_ROW
             if focused:
-                assert rows[2]["text"] == "尚未选择" and field["anchor"] == field["caret"] == len(query)
+                assert rows[2]["text"] == "尚未选择" and field["anchor"] == len(query)
+                caret = field["caret"]
+                if caret != len(query):
+                    assert not preedit and expected == [(LONG_ROW, False, False)], field
+                    if not scrolled or caret != scrolled[-1]:
+                        scrolled.append(caret)
         elif query:
             if query == "中国" and focused and (field["anchor"], field["caret"]) == (2, 0):
                 assert rows[2]["text"] == "尚未选择"
@@ -210,6 +223,8 @@ def verify(tape):
     assert dragged, "Missing backward pointer selection"
     assert selected, "No selection after Find from the last result"
     assert not expected, f"Missing IME states starting at {expected[0]}"
+    assert len(scrolled) >= 2 and all(a - b == 1 for a, b in zip(scrolled, scrolled[1:])), scrolled
+    assert suffix == LONG_ROW[scrolled[-1]:], "Copy did not use the final scrolled selection"
     assert last[2]["text"] == "已选第 100000 行    " + LONG_ROW and last[3]["focus"], last
 
 
@@ -226,7 +241,7 @@ def exercise(args, root, daemon):
             cmd = [writer, "--search", args.font, source, "--record", tape]
             with subprocess.Popen(cmd, stdout=subprocess.PIPE) as app:
                 try:
-                    keyboard.search(app)
+                    suffix = keyboard.search(app)
                 finally:
                     app.terminate()  # SDL_QUIT flushes the recording
                     try:
@@ -234,12 +249,12 @@ def exercise(args, root, daemon):
                     except subprocess.TimeoutExpired:
                         app.kill()
                         raise
-            verify(tape)
+            verify(tape, suffix)
             assert app.returncode == 0 and output == f"100000\t{LONG_ROW}\n".encode(), (app.returncode, output)
             for reader in args.replay or args.programs:
                 result = subprocess.check_output([reader, "--search-replay", tape, source], timeout=8)
                 assert result == output, (reader, result)
-            print(f"{writer} passed IBus composition, list copy, refocus and row 100000 replay", flush=True)
+            print(f"{writer} passed IBus composition, list copy, refocus, drag scroll and row 100000 replay", flush=True)
     finally:
         keyboard.x.XCloseDisplay(keyboard.display)
 

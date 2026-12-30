@@ -2,6 +2,7 @@
 #include "utf8.hpp"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace tessel::detail {
 int validateText(std::string_view bytes) {
@@ -21,10 +22,13 @@ std::size_t byteAt(std::string_view bytes,int offset) {
     for (int i=0; i<offset && !bytes.empty(); ++i) nextScalar(bytes);
     return total-bytes.size();
 }
+Editor::Editor(std::string initial)
+    :value(std::move(initial)),length(validateText(value)),anchor(length),caret(length) {}
 Editor reduceEdit(Editor state,const TextEdit& e) {
     using enum EditKind;
-    auto& [text,anchor,caret] = state;
-    int n=validateText(text);
+    // A captured pointer can send many Place events on a long pasted line.
+    // Only replacements change the validated length.
+    auto& [text,n,anchor,caret] = state;
     int lo=std::min(anchor,caret), hi=std::max(anchor,caret);
     auto move=[&](int i) {
         caret=i;
@@ -44,6 +48,7 @@ Editor reduceEdit(Editor state,const TextEdit& e) {
         if (inserted>std::numeric_limits<int>::max()-(n-(hi-lo))) throw std::length_error("text too long");
         auto start=byteAt(text,lo);
         text.replace(start,byteAt(text,hi)-start,e.text);
+        n=n-(hi-lo)+inserted;
         anchor=caret=lo+inserted;
         break;
     }
@@ -59,6 +64,76 @@ int FieldLayout::hit(float x) const {
     for (std::size_t i=1;i<stops.size();++i)
         if (x<line.x+(stops[i-1]+stops[i])/2) return first+int(i)-1;
     return first+int(stops.size())-1;
+}
+// The caller supplies a scalar offset and its corresponding UTF-8 boundary.
+// Fit backwards from the right edge or start exactly at the left edge.
+static void fitField(FieldLayout& out,std::string_view display,int pixels,const Advance& measure,bool alignRight) {
+    auto advance=[&](char32_t before,char32_t cp) {
+        // SVG uses an estimate. Native measurements use the same font as ct_text.
+        if (measure) return float(std::max(0,measure(pixels,before,cp)));
+        return pixels*(cp<128 ? 0.6f : 1.f);
+    };
+    int edge=out.first, first=edge;
+    auto begin=out.firstByte;
+    char32_t following=0;
+    float tail=0;
+    while (alignRight && first>0) {
+        auto bytes=lastScalarBytes(display.substr(0,begin));
+        auto size=bytes.size();
+        auto cp=nextScalar(bytes);
+        if (first<edge) tail+=advance(cp,following);
+        if (tail+advance(0,cp)>out.line.w) break;
+        --first;
+        begin-=size;
+        following=cp;
+    }
+    if (first>out.caret) {
+        first=out.caret;
+        begin=byteAt(display,first);
+    }
+    out.first=first;
+    out.firstByte=begin;
+    out.stops.push_back(0);
+    char32_t previous=0;
+    auto end=begin;
+    auto rest=display.substr(begin);
+    while (!rest.empty()) {
+        auto cp=nextScalar(rest);
+        float next=out.stops.back()+advance(previous,cp);
+        if (next>out.line.w) break;
+        out.stops.push_back(next);
+        end=display.size()-rest.size();
+        previous=cp;
+    }
+    out.visible=display.substr(begin,end-begin);
+    out.hasSuffix=end<display.size();
+}
+bool FieldLayout::canScroll(int direction) const {
+    return line.w>0 && (direction<0 ? first>0 : direction>0 && hasSuffix);
+}
+FieldLayout FieldLayout::scroll(const RowSnapshot& row,int direction,const Advance& measure) const {
+    if (!canScroll(direction)) throw std::logic_error("no hidden text in scroll direction");
+    // The drag is cancelled on text changes and composition. Step from the
+    // cached boundary without decoding a potentially large offscreen prefix.
+    std::string_view text=row.text;
+    FieldLayout next{};
+    next.line=line;
+    next.anchor=anchor;
+    if (direction<0) {
+        next.first=first-1;
+        next.firstByte=firstByte-lastScalarBytes(text.substr(0,firstByte)).size();
+    } else {
+        next.first=first+int(stops.size());
+        auto rest=text.substr(firstByte+visible.size());
+        nextScalar(rest);
+        next.firstByte=text.size()-rest.size();
+    }
+    next.caret=next.first;
+    fitField(next,text,row.pixels,measure,direction>0);
+    // Proportional glyphs can reveal more than one stop. Keep the active
+    // edge consistent with the hit on release at the same pointer position.
+    if (direction>0) next.caret=next.first+int(next.stops.size()-1);
+    return next;
 }
 FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     auto& edit=row.editor.value();
@@ -89,46 +164,12 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
         out.caret=out.begin+edit.start;
         out.anchor=out.caret+edit.length;
     }
-    auto advance=[&](char32_t before,char32_t cp) {
-        // SVG uses an estimate. Native measurements use the same font as ct_text.
-        if (measure) return float(std::max(0,measure(row.pixels,before,cp)));
-        return row.pixels*(cp<128 ? 0.6f : 1.f);
-    };
     // Keep both ends of a selection visible when they fit, even on a
     // backwards drag. Composition always follows the IME caret.
     int edge=edit.preedit.empty() ? std::max(out.caret,out.anchor) : out.caret;
-    int first=row.focused ? edge : 0;
-    auto begin=first==count ? display.size() : byteAt(display,first);
-    char32_t following=0;
-    float tail=0;
-    while (first>0) {
-        auto bytes=lastScalarBytes(display.substr(0,begin));
-        auto size=bytes.size();
-        auto cp=nextScalar(bytes);
-        if (first<edge) tail+=advance(cp,following);
-        if (tail+advance(0,cp)>out.line.w) break;
-        --first;
-        begin-=size;
-        following=cp;
-    }
-    if (first>out.caret) {
-        first=out.caret;
-        begin=byteAt(display,first);
-    }
-    out.first=first;
-    out.stops.push_back(0);
-    char32_t previous=0;
-    auto end=begin;
-    auto rest=display.substr(begin);
-    while (!rest.empty()) {
-        auto cp=nextScalar(rest);
-        float next=out.stops.back()+advance(previous,cp);
-        if (next>out.line.w) break;
-        out.stops.push_back(next);
-        end=display.size()-rest.size();
-        previous=cp;
-    }
-    out.visible=display.substr(begin,end-begin);
+    out.first=row.focused ? edge : 0;
+    out.firstByte=out.first==count ? display.size() : byteAt(display,out.first);
+    fitField(out,display,row.pixels,measure,true);
     return out;
 }
 void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout) {

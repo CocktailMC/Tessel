@@ -34,6 +34,7 @@ struct TextTest {
     TextField query=ui.textField("search","搜索");
     Counter submit=g.counter("submit");
     int step=0;
+    int dragEnd=0, dragFirst=0;
     TextTest() {
         g.wire(query.submit,submit.inc);
         auto list=ui.virtualList("results",2,[](std::int64_t i){return std::to_string(i);});
@@ -210,6 +211,28 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 16:
         require(!t.ui.captured() && row.editor->anchor==1 && row.editor->caret==1,
                 "release after Escape changed the caret");
+        sendText("中文滚动选择测试/1234567890/abcdefghijklmnopqrstuvwxyz/1234567890/中文滚动选择测试");
+        break;
+    case 17:
+        t.dragEnd=row.editor->caret;
+        pointer(SDL_EVENT_MOUSE_BUTTON_DOWN,315,20);
+        pointer(SDL_EVENT_MOUSE_MOTION,1,80);
+        break;
+    case 18:
+        t.dragFirst=row.editor->caret;
+        require(t.ui.captured() && row.editor->anchor==t.dragEnd &&
+                t.dragFirst>0 && t.dragFirst<t.dragEnd,"missing clipped selection");
+        // No more motion. The native wait must wake at the edge deadline.
+        break;
+    case 19:
+        require(t.ui.captured() && row.editor->anchor==t.dragEnd,"lost stationary drag");
+        if (row.editor->caret==t.dragFirst) return false;
+        require(row.editor->caret==t.dragFirst-1,"skipped the adjacent scalar");
+        pointer(SDL_EVENT_MOUSE_BUTTON_UP,1,80);
+        break;
+    case 20:
+        require(!t.ui.captured() && row.editor->anchor==t.dragEnd &&
+                row.editor->caret==t.dragFirst-1,"release changed the scrolled selection");
         ++t.step;
         return true;
     }
@@ -404,7 +427,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==17 ? 0 : 1;
+    return text.step==21 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

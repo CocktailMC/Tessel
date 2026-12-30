@@ -529,10 +529,10 @@ Button Column::button(std::string key, std::string label, RowStyle style) {
 }
 TextField Column::textField(std::string key,std::string label,std::string initial,RowStyle style) {
     state->check(key,style);
-    int end=detail::validateText(initial);
+    detail::Editor initialState(std::move(initial));
     auto& g=graph();
     auto input=g.events<TextEdit>(key+"/edit");
-    auto editor=g.fold<TextEdit>(key+"/state",detail::Editor{std::move(initial),end,end},detail::reduceEdit);
+    auto editor=g.fold<TextEdit>(key+"/state",std::move(initialState),detail::reduceEdit);
     auto text=g.map<detail::Editor,std::string>(key+"/value",[](const auto& s){return s.value;});
     auto inserted=g.filterMap<TextEdit,std::string>(key+"/insert",[](const TextEdit& e)->std::optional<std::string>{
         if (e.kind==EditKind::Insert) return e.text;
@@ -835,7 +835,17 @@ const detail::FieldLayout* detail::TextDrag::held(const Column& ui) {
     auto& drag=ui.state->drag;
     return drag ? &drag->layout : nullptr;
 }
-void detail::TextDrag::route(Column& ui,Input in,const Advance& measure) {
+bool detail::TextDrag::extend(Column& ui,int pos) {
+    auto& active=ui.state->drag;
+    if (active->last==pos) return true;
+    // External edits end capture. Preserve it only for this gesture.
+    auto drag=std::exchange(active,std::nullopt);
+    if (!ui.editText({EditKind::Place,{},pos,0,true})) return false;
+    drag->last=pos;
+    active=std::move(drag);
+    return true;
+}
+void detail::TextDrag::route(Column& ui,Input in,const Advance& measure,std::uint64_t now) {
     using enum InputKind;
     ui.route(in);
     auto& s=*ui.state;
@@ -847,18 +857,36 @@ void detail::TextDrag::route(Column& ui,Input in,const Advance& measure) {
         if (ui.editText({EditKind::Place,{},pos,0,in.shift}))
             s.drag=TextDrag{row->id,std::move(layout),pos};
     } else if (s.drag && (in.kind==Move || in.kind==Up)) {
-        // Freeze the visible range from the press. Remeasuring around each
-        // new caret would move the text under a stationary pointer.
-        int pos=s.drag->layout.hit(in.x);
-        if (pos!=s.drag->last) {
-            // External edits end capture. Keep it only for our own motion.
-            auto drag=std::exchange(s.drag,std::nullopt);
-            if (ui.editText({EditKind::Place,{},pos,0,true}) && in.kind==Move) {
-                drag->last=pos;
-                s.drag=std::move(drag);
-            }
-        } else if (in.kind==Up) s.drag.reset();
+        if (!extend(ui,s.drag->layout.hit(in.x))) return;
+        if (in.kind==Up) { s.drag.reset(); return; }
+        // Only actual motion into a margin arms the timer. Further motion
+        // on that side must not postpone it indefinitely.
+        auto& drag=*s.drag;
+        auto line=drag.layout.line;
+        int direction=in.x<line.x ? -1 : in.x>line.x+line.w ? 1 : 0;
+        if (!drag.layout.canScroll(direction)) direction=0;
+        if (direction!=drag.direction) {
+            drag.direction=direction;
+            drag.due=now+dwellMs;
+        }
     }
+}
+int detail::TextDrag::wait(const Column& ui,std::uint64_t now) {
+    ui.synchronize();
+    const auto& drag=ui.state->drag;
+    if (!drag || !drag->direction) return -1;
+    return now>=drag->due ? 0 : int(drag->due-now);
+}
+bool detail::TextDrag::scroll(Column& ui,const Advance& measure,std::uint64_t now) {
+    if (wait(ui,now)!=0) return false;
+    auto& drag=ui.state->drag;
+    auto next=drag->layout.scroll(*ui.focusedField(),drag->direction,measure);
+    if (!extend(ui,next.caret)) return false;
+    drag->layout=std::move(next);
+    if (!drag->layout.canScroll(drag->direction)) drag->direction=0;
+    // Do not catch up missed intervals in a burst after a long frame.
+    drag->due=now+repeatMs;
+    return true;
 }
 void Column::route(Input in) {
     synchronize();

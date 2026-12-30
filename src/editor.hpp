@@ -4,8 +4,9 @@
 
 namespace tessel::detail {
 struct Editor {
+    explicit Editor(std::string initial);
     std::string value;
-    int anchor, caret;
+    int length, anchor, caret; // Unicode scalar offsets
     bool operator==(const Editor&) const = default;
 };
 int validateText(std::string_view);
@@ -19,8 +20,12 @@ struct FieldLayout {
     std::string visible;
     std::vector<float> stops;
     int first, caret, anchor, begin, end;
+    std::size_t firstByte;
+    bool hasSuffix;
     float x(int offset) const;
     int hit(float x) const;
+    bool canScroll(int direction) const;
+    FieldLayout scroll(const RowSnapshot&, int direction, const Advance&) const;
 };
 FieldLayout layoutField(const RowSnapshot&, const Advance&);
 // Only the window adapter knows the font. Record the resolved Place edits so
@@ -29,8 +34,16 @@ struct TextDrag {
     std::uint64_t id;
     FieldLayout layout;
     int last;
-    static void route(Column&, Input, const Advance&);
+    int direction=0;
+    std::uint64_t due=0;
+    static void route(Column&, Input, const Advance&, std::uint64_t now);
     static const FieldLayout* held(const Column&);
+    // Monotonic milliseconds. A negative wait means no timer is needed.
+    static int wait(const Column&, std::uint64_t now);
+    static bool scroll(Column&, const Advance&, std::uint64_t now);
+private:
+    static constexpr std::uint64_t dwellMs=180, repeatMs=45;
+    static bool extend(Column&, int pos);
 };
 void paintField(Painter&, const RowSnapshot&, const FieldLayout&);
 void paintMeasured(Painter&, const Snapshot&, const Advance&, const FieldLayout* focused=nullptr);

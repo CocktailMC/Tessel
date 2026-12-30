@@ -184,8 +184,132 @@ void measuredViewport() {
     CHECK(line.visible.empty() && line.first==4 && line.hit(0)==4);
 }
 
-void pointer(Column& ui,Input in) {
-    detail::TextDrag::route(ui,in,[](int,char32_t,char32_t){ return 10; });
+int fixedAdvance(int,char32_t,char32_t) { return 10; }
+void pointer(Column& ui,Input in,std::uint64_t now=0) {
+    detail::TextDrag::route(ui,in,fixedAdvance,now);
+}
+
+void dragScroll() {
+    using Drag=detail::TextDrag;
+    struct Panel {
+        Graph g;
+        Column ui{g,{0,0}};
+        TextField field=ui.textField("q","Query","A中🍵BCD字Z");
+        const RowSnapshot& update() { return ui.update(52,100).rows.at(0); }
+    } app;
+    auto& ui=app.ui;
+    auto step=[&](std::uint64_t now) { return Drag::scroll(ui,fixedAdvance,now); };
+    ui.record(true);
+    app.update();
+    pointer(ui,{Down,20,15},100);
+    pointer(ui,{Move,51,80},200);
+    CHECK((app.update().editor==TextView{1,3}));
+    CHECK(Drag::held(ui)->visible=="A中🍵" && Drag::wait(ui,200)==180);
+    pointer(ui,{Move,85,80},270);
+    CHECK(Drag::wait(ui,270)==110 && !step(379) && !ui.pending());
+    CHECK(step(380) && ui.pending() && Drag::wait(ui,380)==45);
+    CHECK((app.update().editor==TextView{1,4}));
+    CHECK(Drag::held(ui)->visible=="中🍵B" && !step(424));
+    CHECK(step(2000) && !step(2000)); // one step despite a stalled frame
+    CHECK((app.update().editor==TextView{1,5}));
+    CHECK(Drag::held(ui)->visible=="🍵BC");
+
+    // Reversing switches to the other edge and starts a fresh dwell.
+    pointer(ui,{Move,0,15},2001);
+    CHECK((app.update().editor==TextView{1,2}));
+    CHECK(!step(2045) && step(2181));
+    CHECK((app.update().editor==TextView{1,1}));
+    CHECK(step(2226) && Drag::wait(ui,2226)<0);
+    CHECK((app.update().editor==TextView{1,0}));
+    CHECK(Drag::held(ui)->visible=="A中🍵" && !step(3000) && !ui.pending());
+    pointer(ui,{Move,60,15},3100);
+    pointer(ui,{Move,25,15},3200);
+    app.update();
+    CHECK(Drag::wait(ui,3200)<0 && !step(3500) && !ui.pending());
+    pointer(ui,{Move,60,15},3600);
+    app.update();
+    for (int i=0;i<5;++i) {
+        CHECK(step(3780+i*45));
+        CHECK((app.update().editor==TextView{1,4+i}));
+    }
+    CHECK(Drag::held(ui)->visible=="D字Z" && Drag::wait(ui,4000)<0);
+    pointer(ui,{Up,60,15},4010);
+    CHECK(!app.g.pending() && !ui.captured());
+    CHECK(ui.editText({Insert,"茶"}) && app.update().text=="A茶");
+    Panel replay;
+    replay.ui.replay(app.g.stopRecording());
+    CHECK(replay.ui.inspect(true)==ui.inspect(true) && svg(replay.ui.snapshot())==svg(ui.snapshot()));
+
+    for (auto kind:{Up,Cancel,Blur}) {
+        Panel other;
+        other.update();
+        pointer(other.ui,{Down,48,15});
+        CHECK(Drag::wait(other.ui,0)<0); // a click in the padding stays still
+        pointer(other.ui,{Move,60,15});
+        other.update();
+        CHECK(Drag::wait(other.ui,180)==0);
+        pointer(other.ui,{kind,60,15},180);
+        CHECK(!other.ui.captured() && Drag::wait(other.ui,180)<0);
+        CHECK(!Drag::scroll(other.ui,fixedAdvance,180) && !other.g.pending());
+    }
+}
+
+void scrollMetrics() {
+    RowSnapshot row{};
+    row.editor=TextView{};
+    row.text="中a🍵iX";
+    row.bounds={0,0,44,42}; // 22px of text
+    auto kern=[](int,char32_t prev,char32_t cp) {
+        if (cp==U'中') return 17;
+        if (cp==U'🍵') return prev ? 10 : 14;
+        return cp=='a' ? 5 : cp=='i' ? 4 : 7;
+    };
+    auto line=detail::layoutField(row,kern);
+    CHECK(line.visible=="中a" && line.canScroll(1) && !line.canScroll(-1));
+    line=line.scroll(row,1,kern);
+    CHECK(line.visible=="a🍵i" && line.firstByte==3 && line.caret==4 && line.hit(50)==4);
+    line=line.scroll(row,1,kern);
+    CHECK(line.visible=="iX" && line.caret==5 && !line.canScroll(1));
+    line=line.scroll(row,-1,kern);
+    CHECK(line.visible=="🍵i" && line.firstByte==4 && line.caret==2);
+    row.bounds.w=20;
+    CHECK(!detail::layoutField(row,kern).canScroll(1));
+
+    row.bounds.w=62;
+    row.text=std::string(1024*1024,'x')+"字🍵abcd";
+    row.focused=true;
+    row.editor=TextView{1024*1024+6,1024*1024+6};
+    line=detail::layoutField(row,fixedAdvance);
+    int calls=0;
+    auto counted=[&](int,char32_t,char32_t) { ++calls; return 10; };
+    line=line.scroll(row,-1,counted);
+    CHECK(line.visible=="🍵abc" && calls<=6);
+    line=line.scroll(row,1,counted);
+    CHECK(line.visible=="abcd" && calls<=22);
+}
+
+void scalarCountAfterReplacement() {
+    detail::Editor state("A中🍵Z");
+    auto apply=[&](TextEdit edit) {
+        state=detail::reduceEdit(std::move(state),edit);
+        CHECK(state.length==detail::validateText(state.value));
+        CHECK(state.caret>=0 && state.caret<=state.length);
+        CHECK(state.anchor>=0 && state.anchor<=state.length);
+    };
+    apply({Place,{},3});
+    apply({Place,{},1,0,true});
+    apply({Insert,"茶"});
+    apply({Place,{},999});
+    CHECK(state.value=="A茶Z" && state.caret==3);
+    apply({Backspace});
+    apply({Home});
+    apply({DeleteForward});
+    apply({End});
+    CHECK(state.value=="茶" && state.caret==1);
+    apply({SelectAll});
+    apply({Backspace});
+    apply({Insert,"新🍵"});
+    CHECK(state.value=="新🍵" && state.caret==2);
 }
 
 void dragSelection() {
@@ -362,6 +486,9 @@ int main() try {
     measuredViewport();
     dragSelection();
     dragViewportAndCancellation();
+    dragScroll();
+    scrollMetrics();
+    scalarCountAfterReplacement();
     invalidAndLifecycle();
     privateMetadata();
 } catch (const std::exception& e) {

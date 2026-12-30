@@ -57,7 +57,7 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
     using enum InputKind;
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        detail::TextDrag::route(c,{Move,e.motion.x,e.motion.y},metrics(raw));
+        detail::TextDrag::route(c,{Move,e.motion.x,e.motion.y},metrics(raw),SDL_GetTicks());
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? e.wheel.y : -e.wheel.y;
@@ -70,7 +70,7 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         detail::TextDrag::route(c,{e.type==SDL_EVENT_MOUSE_BUTTON_DOWN ? Down : Up,
-            e.button.x,e.button.y,bool(SDL_GetModState()&SDL_KMOD_SHIFT)},metrics(raw));
+            e.button.x,e.button.y,bool(SDL_GetModState()&SDL_KMOD_SHIFT)},metrics(raw),SDL_GetTicks());
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: c.route({Leave}); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -205,13 +205,15 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
         }
         if (bridge) bridge->process();
         SDL_Event e{};
-        if (c.pending()) {
-            if (!SDL_PollEvent(&e)) continue;
-        } else if (bridge || c.graph().runningTasks()) {
-            if (!SDL_WaitEventTimeout(&e,16)) continue;
-        } else if (!SDL_WaitEvent(&e)) throw std::runtime_error(SDL_GetError());
+        int dragWait=detail::TextDrag::wait(c,SDL_GetTicks());
+        int timeout=dragWait;
+        if (c.pending()) timeout=0;
+        else if (bridge || c.graph().runningTasks()) timeout=timeout<0 ? 16 : std::min(timeout,16);
+        bool ready=timeout<0 ? SDL_WaitEvent(&e) :
+                   timeout==0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e,timeout);
+        if (!ready && timeout<0) throw std::runtime_error(SDL_GetError());
         // Bound intake so a continuous motion stream cannot starve presentation.
-        for (int i=0; i<256; ++i) {
+        for (int i=0; ready && i<256; ++i) {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (detail::TextDrag::held(c)) c.route({InputKind::Cancel});
                 if (c.pending()) c.update(f.width(),f.height(),ct_backend(raw));
@@ -224,6 +226,9 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             }
             if (i == 255 || !SDL_PollEvent(&e)) break;
         }
+        // Give queued releases, focus changes and cancellation priority over
+        // an expired timer. A scroll emits a Place edit and wakes update().
+        if (dragWait>=0) detail::TextDrag::scroll(c,metrics(raw),SDL_GetTicks());
     }
 }
 void launch(const char* title,int w,int h,const char* font,Client client) {
