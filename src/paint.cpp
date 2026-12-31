@@ -7,6 +7,9 @@
 #include <sstream>
 
 namespace tessel {
+static double estimatedAdvance(int px,char32_t cp) {
+    return px*(cp<128 ? 0.6 : 1.);
+}
 static std::string fit(std::string_view label,float width,int px,const detail::Advance& measure,
                        const LineCaption* caption) {
     using namespace detail;
@@ -16,7 +19,7 @@ static std::string fit(std::string_view label,float width,int px,const detail::A
     const double limit=std::floor(width);
     auto advance=[&](char32_t before,char32_t cp)->double {
         if (measure) return std::max(1,measure(px,before,cp));
-        return px*(cp<128 ? 0.6 : 1.);
+        return estimatedAdvance(px,cp);
     };
     auto rest=label;
     double used=0;
@@ -39,16 +42,28 @@ static std::string fit(std::string_view label,float width,int px,const detail::A
     constexpr char32_t dots=U'…';
     auto title=caption ? std::string_view(caption->title) : std::string_view{};
     if (caption && !titleEnd) {
-        if (caption->compact.empty()) return fitLine(title,width,px,measure);
-        title=caption->compact;
-        auto part=title;
-        while (!part.empty()) {
-            bool valid=true;
-            auto cp=nextScalar(part,&valid);
-            if (!valid || !singleLineScalar(cp)) return fitLine(title,width,px,measure);
-            titleWidth+=advance(titleEnd,cp);
-            if (titleWidth>limit) return fitLine(title,width,px,measure);
-            titleEnd=cp;
+        auto fits=[&](std::string_view candidate) {
+            if (candidate.empty()) return false;
+            double size=0;
+            char32_t last=0;
+            auto part=candidate;
+            while (!part.empty()) {
+                bool valid=true;
+                auto cp=nextScalar(part,&valid);
+                if (!valid || !singleLineScalar(cp)) return false;
+                size+=advance(last,cp);
+                if (size>limit) return false;
+                last=cp;
+            }
+            title=candidate;
+            titleWidth=size;
+            titleEnd=last;
+            return true;
+        };
+        if (!fits(caption->compact) && !std::ranges::any_of(caption->alternatives,fits)) {
+            if (caption->alternatives.empty())
+                return fitLine(caption->compact.empty() ? title : caption->compact,width,px,measure);
+            return advance(0,dots)<=limit ? "…" : "";
         }
         if (label.size()==caption->title.size()) return std::string(title);
     }
@@ -227,17 +242,27 @@ struct Svg final : Painter {
         out << " rx=\"" << radius << "\"/>\n";
     }
     void text(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center) override {
-        label(r,s,px,color,center,false);
+        label(r,s,px,color,center,0);
     }
     void singleLine(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center) override {
         auto visible=detail::fitLine(s,r.w,px,{});
-        label(r,visible,px,color,center,visible!=s);
+        label(r,visible,px,color,center,visible!=s ? std::floor(r.w) : 0);
     }
     void captionLine(ct_rect r,const std::string& s,const LineCaption& caption,int px,std::uint32_t color) override {
         auto visible=detail::fitCaption(s,caption,r.w,px,{});
-        label(r,visible,px,color,false,visible!=s && visible!=caption.title && visible!=caption.compact);
+        double length=0;
+        if (visible!=s) {
+            if (visible==caption.title || visible==caption.compact || visible=="…" ||
+                std::ranges::find(caption.alternatives,visible)!=caption.alternatives.end()) {
+                // Keep a complete count within its measured width even with
+                // a different viewer font. Do not stretch it to fill the box.
+                std::string_view rest=visible;
+                while (!rest.empty()) length+=estimatedAdvance(px,detail::nextScalar(rest));
+            } else length=std::floor(r.w);
+        }
+        label(r,visible,px,color,false,length);
     }
-    void label(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center,bool shortened) {
+    void label(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center,double length) {
         out << "<svg overflow=\"hidden\"";
         box(r);
         out << "><text x=\"" << (center ? "50%" : "0") << "\" y=\"" << px
@@ -245,8 +270,8 @@ struct Svg final : Painter {
             << "\" font-size=\"" << px << "\" font-family=\"sans-serif\"";
         // SVG viewers choose their own font. Fit the elided line to its
         // viewport so a wider fallback font cannot clip the retained suffix.
-        if (shortened && !s.empty())
-            out << " textLength=\"" << std::floor(r.w) << "\" lengthAdjust=\"spacingAndGlyphs\"";
+        if (length>0 && !s.empty())
+            out << " textLength=\"" << length << "\" lengthAdjust=\"spacingAndGlyphs\"";
         fill(color);
         out << ">";
         for (unsigned char c : s) {

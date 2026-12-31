@@ -41,12 +41,12 @@ struct SearchPanel {
         });
         auto caption=[](const Choice& item,const ListModel& hits)->LineCaption {
             if (item.key<0) return {"尚未选择","未选"};
-            if (!item.index) return {"已选条目已移除","已移除"};
+            if (!item.index) return {"已选条目已移除","已移除",{"…"}};
             auto number=std::to_string(*item.index+1);
             auto title="已选第 "+number+" 行";
             if (!hits.indexOf(std::uint32_t(item.key),item.index))
-                return {title+"（不在结果中）","不在结果中"};
-            return {title,"#"+number};
+                return {title+"（不在结果中）","不在结果中",{"已隐藏"}};
+            return {title,"#"+number,{"已选"}};
         };
         auto selection=g.combine<Choice,ListModel,std::string>("selection",
             [caption](const Choice& item,const ListModel& hits)->std::string {
@@ -70,13 +70,24 @@ struct SearchPanel {
         g.wire(selection.out,chosen);
         g.wire(results.out,list.items);
 
-        ui.setPaint("matches",[](Painter& p,const RowSnapshot& r){
-            auto b=r.bounds;
-            if (b.w>=420 && b.h>3 && r.text!=empty && r.text!=noMatches) {
-                b.w-=166;
-                p.text({b.x+b.w,b.y+3,166,b.h-3},"↑ ↓ 浏览   Enter 选中",14,0x446e68,true);
-            }
-            p.singleLine(b,r.text,r.pixels,r.color);
+        ui.setLabelPaint("matches",summary.left,summary.right,[](const ListModel& all,const ListModel& hits){
+            return [total=all.size(),count=hits.size()](Painter& p,const RowSnapshot& r){
+                auto b=r.bounds;
+                if (b.w>=420 && b.h>3 && total && count) {
+                    b.w-=166;
+                    p.text({b.x+b.w,b.y+3,166,b.h-3},"↑ ↓ 浏览   Enter 选中",14,0x446e68,true);
+                }
+                // Shorten the wording, never the digits. The slot retains
+                // the full description for inspection, replay and speech.
+                auto number=std::to_string(count);
+                LineCaption status;
+                if (!total) status={r.text,"空列表",{"空"}};
+                else if (!count) status={r.text,"没有匹配项",{"无匹配","0 行","0"}};
+                else if (count==total) status={r.text,number+" 行",{number}};
+                else status={r.text,number+"/"+std::to_string(total),
+                             {"匹配 "+number+" 行",number+" 行",number}};
+                p.captionLine(b,r.text,status,r.pixels,r.color);
+            };
         });
         ui.setLabelPaint("chosen",selection.left,selection.right,[caption](const Choice& item,const ListModel& hits){
             return [heading=caption(item,hits)](Painter& p,const RowSnapshot& r){

@@ -159,6 +159,20 @@ void singleLine() {
     CHECK(detail::fitCaption("abcdef",caption,40,16,fixed)==detail::fitLine("abcdef",40,16,fixed));
     CHECK(detail::fitCaption("选中第2行    XYZ",{"选中第2行","#2"},40,16,fixed)=="#2…Z");
     CHECK(detail::fitCaption("已选条目已移除",{"已选条目已移除","已移除"},50,16,fixed)=="已移除");
+    LineCaption counts{"匹配 123 行，共 456 行","123/456",{"123 行","123"}};
+    CHECK(detail::fitCaption(counts.title,counts,70,16,fixed)=="123/456");
+    CHECK(detail::fitCaption(counts.title,counts,69.9f,16,fixed)=="123 行");
+    CHECK(detail::fitCaption(counts.title,counts,30,16,fixed)=="123");
+    CHECK(detail::fitCaption(counts.title,counts,29.9f,16,fixed)=="…");
+    CHECK(detail::fitCaption(counts.title,counts,9,16,fixed).empty());
+    CHECK(detail::fitCaption(counts.title,{counts.title,"1234"},30,16,fixed)=="1…4");
+    // A rejected candidate cannot leak its width or last scalar to the
+    // next one. The accepted heading still kerns with the ellipsis.
+    LineCaption state{"一二三四五","ABCDE",{"","A\n","AB","C"}};
+    CHECK(detail::fitCaption(state.title+"xyz",state,47,16,kern)=="AB…z");
+    CHECK(detail::fitCaption(state.title+"xyz",state,46,16,kern)=="AB…");
+    CHECK(detail::fitCaption(state.title+"xyz",state,19,16,fixed)=="C");
+    CHECK(detail::fitCaption(state.title,state,10,16,fixed)=="C");
     int calls=0;
     auto tiny=[&](int,char32_t,char32_t) {++calls; return 0;};
     auto line=detail::fitLine("根"+std::string(1024*1024,'x')+"尾",64,16,tiny);

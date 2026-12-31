@@ -199,6 +199,69 @@ void longLabels() {
     CHECK(svg(ui.snapshot()).find("Ctrl+C")==std::string::npos);
 }
 
+// A painter implementing only the original two primitives gets a fitted
+// line without SVG escaping or any dependency on a live module.
+std::string paintedLabel(const Snapshot& view,std::size_t index) {
+    struct Capture : Painter {
+        std::string visible;
+        void rounded(ct_rect,std::uint32_t,float) override {}
+        void text(ct_rect,const std::string& text,int,std::uint32_t,bool) override { visible=text; }
+    } capture;
+    paint(capture,{view.width,view.height,view.frame,{view.rows.at(index)}});
+    return capture.visible;
+}
+
+void summaryCaption() {
+    Graph g;
+    Column ui(g,{0,0});
+    std::string text;
+    for (int i=0;i<10000;++i) text+="项目\n";
+    auto all=ListModel::fromLines(text);
+    auto subset=all.filter([](const ListItem& row){return row.key<=4567;});
+    auto source=g.source("source",all);
+    auto hits=g.source("hits",subset);
+    auto p=ui.mount("panel",SearchPanel{}).ports;
+    g.wire(source,p.source);
+    g.wire(hits,p.list.items);
+    g.wire(g.source<Index>("selected",10000),p.selected);
+    g.wire(g.source<Index>("first",0),p.list.first);
+    auto check=[&](int width,std::string expected,std::string full) {
+        auto& view=ui.update(width,180);
+        CHECK(paintedLabel(view,0)==expected);
+        CHECK(view.rows[0].name==full && view.rows[0].text==full && g.read(p.summary)==full);
+        CHECK(svg(view).find(">"+expected+"</text>")!=std::string::npos);
+    };
+    std::string full="匹配 4567 行，共 10000 行";
+    check(480,full,full);
+    check(125,"4567/10000",full);
+    auto old=ui.snapshot();
+    check(70,"4567 行",full);
+    check(40,"4567",full);
+    check(32,"…",full);
+    check(15,"",full);
+    check(88,"4567 行",full);
+    CHECK(paintedLabel(ui.snapshot(),1)=="已隐藏…");
+    CHECK(ui.snapshot().rows[1].name=="已选第 10000 行（不在结果中）    项目");
+    g.set(hits,all);
+    check(80,"10000 行","共 10000 行");
+    CHECK(paintedLabel(ui.snapshot(),1).starts_with("已选"));
+    check(88,"10000 行","共 10000 行");
+    CHECK(paintedLabel(ui.snapshot(),1)=="#10000");
+    check(50,"10000","共 10000 行");
+    check(40,"…","共 10000 行");
+    g.set(hits,ListModel{});
+    check(82,"没有匹配项","没有匹配项，请尝试其他关键词");
+    check(48,"无匹配","没有匹配项，请尝试其他关键词");
+    check(36,"0 行","没有匹配项，请尝试其他关键词");
+    check(23,"0","没有匹配项，请尝试其他关键词");
+    g.set(source,ListModel{});
+    check(64,"列表为空","列表为空");
+    CHECK(paintedLabel(ui.snapshot(),1)=="…");
+    check(48,"空列表","列表为空");
+    check(24,"空","列表为空");
+    CHECK(paintedLabel(old,0)=="4567/10000");
+}
+
 void selectionCaption() {
     struct Scene {
         Graph g;
@@ -239,16 +302,9 @@ void selectionCaption() {
     CHECK(s.ui.update(480,200).rows.empty());
     CHECK(svg(hidden)==picture); // no graph reads or references during paint
 
-    // An existing painter implementing only the original two primitives
-    // gets the fitted line, without escaping or requiring a live module.
-    struct Capture : Painter {
-        std::string visible;
-        void rounded(ct_rect,std::uint32_t,float) override {}
-        void text(ct_rect,const std::string& text,int,std::uint32_t,bool) override { visible=text; }
-    } capture;
-    paint(capture,{hidden.width,hidden.height,hidden.frame,{hidden.rows[1]}});
-    CHECK(capture.visible.starts_with("已选第 1 行（不在结果中）…"));
-    CHECK(capture.visible.ends_with("末尾&茶.cpp"));
+    auto visible=paintedLabel(hidden,1);
+    CHECK(visible.starts_with("已选第 1 行（不在结果中）…"));
+    CHECK(visible.ends_with("末尾&茶.cpp"));
 }
 
 void searchPanel() {
@@ -287,6 +343,7 @@ void searchPanel() {
 
 int main() try {
     longLabels();
+    summaryCaption();
     selectionCaption();
     searchPanel();
     lineNumbers();

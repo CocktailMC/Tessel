@@ -1,11 +1,16 @@
 #pragma once
 #include "column.hpp"
+#include <vector>
 
 namespace tessel {
 // A structured heading for a single-line label. Only the drawing may
 // abbreviate it. The text slot and accessible name keep the complete text.
 struct LineCaption {
     std::string title, compact;
+    // When supplied, try compact and then these alternatives in order.
+    // Keep each heading whole (e.g. a count or a negative status). If none
+    // fits, show only an ellipsis, or nothing below the ellipsis width.
+    std::vector<std::string> alternatives{};
 };
 // Both native and offscreen rendering consume the same immutable display list.
 struct Painter {

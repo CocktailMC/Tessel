@@ -92,6 +92,11 @@ void verify(const char* latin,const char* cjk,const char* emoji,int px) {
     auto captionWidth=first+second+metrics(px,U'你',U'…')+metrics(px,U'…',U'🍵');
     CHECK(detail::fitCaption(label,{"A你","A"},float(captionWidth),px,metrics)=="A你…🍵");
     CHECK(detail::fitCaption(label,{"A你","A"},float(captionWidth-1),px,metrics)=="A你…");
+    LineCaption count{"匹配 1234 行，共 5678 行","1234/5678",{"1234 行","1234"}};
+    auto digits=metrics(px,0,U'1')+metrics(px,U'1',U'2')+metrics(px,U'2',U'3')+metrics(px,U'3',U'4');
+    CHECK(detail::fitCaption(count.title,count,float(digits),px,metrics)=="1234");
+    auto smaller=detail::fitCaption(count.title,count,float(digits-1),px,metrics);
+    CHECK(smaller=="…" || smaller.empty());
     Graph g;
     Column ui(g,{0,0});
     ui.textField("query","搜索","A你🍵",{80,px});
