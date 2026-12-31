@@ -199,6 +199,58 @@ void longLabels() {
     CHECK(svg(ui.snapshot()).find("Ctrl+C")==std::string::npos);
 }
 
+void selectionCaption() {
+    struct Scene {
+        Graph g;
+        Column ui{g,{0,0}};
+        std::string path="    目录（不在结果中）/"+std::string(256,'p')+"/末尾&茶.cpp";
+        ListModel rows=ListModel({{42,path},{3,"副本"}});
+        ValueOut<ListModel> hits=g.source("hits",rows);
+        Instance<SearchPanel::Ports> panel=ui.mount("panel",SearchPanel{});
+        Scene() {
+            auto& p=panel.ports;
+            g.wire(g.source("source",rows),p.source);
+            g.wire(hits,p.list.items);
+            g.wire(g.source<Index>("selected",42),p.selected);
+            g.wire(g.source<Index>("first",0),p.list.first);
+        }
+    } s;
+    s.ui.record(true);
+    auto initial=s.ui.update(480,200);
+    CHECK(svg(initial).find("已选第 1 行…")!=std::string::npos);
+    s.g.set(s.hits,s.rows.matching("副本"));
+    auto hidden=s.ui.update(480,200);
+    auto full="已选第 1 行（不在结果中）    "+s.path;
+    CHECK(hidden.rows[1].name==full && hidden.rows[1].text==full);
+    CHECK(s.g.read(s.panel.ports.selection)==full);
+    auto picture=svg(hidden);
+    CHECK(picture.find("已选第 1 行（不在结果中）…")!=picture.npos);
+    CHECK(picture.find("末尾&amp;茶.cpp")!=picture.npos);
+    auto narrow=svg(s.ui.update(144,200));
+    CHECK(narrow.find(">不在结果中…")!=narrow.npos);
+    CHECK(s.ui.snapshot().rows[1].name==full);
+    auto tape=s.g.stopRecording();
+    Scene replay;
+    replay.ui.replay(tape);
+    CHECK(replay.ui.inspect(true)==s.ui.inspect(true) && svg(replay.ui.snapshot())==narrow);
+    s.g.set(s.hits,s.rows);
+    CHECK(svg(s.ui.update(480,200))==svg(initial));
+    s.ui.edit([&]{s.g.unmount(s.panel.scope);});
+    CHECK(s.ui.update(480,200).rows.empty());
+    CHECK(svg(hidden)==picture); // no graph reads or references during paint
+
+    // An existing painter implementing only the original two primitives
+    // gets the fitted line, without escaping or requiring a live module.
+    struct Capture : Painter {
+        std::string visible;
+        void rounded(ct_rect,std::uint32_t,float) override {}
+        void text(ct_rect,const std::string& text,int,std::uint32_t,bool) override { visible=text; }
+    } capture;
+    paint(capture,{hidden.width,hidden.height,hidden.frame,{hidden.rows[1]}});
+    CHECK(capture.visible.starts_with("已选第 1 行（不在结果中）…"));
+    CHECK(capture.visible.ends_with("末尾&茶.cpp"));
+}
+
 void searchPanel() {
     Graph g;
     Column ui(g);
@@ -235,6 +287,7 @@ void searchPanel() {
 
 int main() try {
     longLabels();
+    selectionCaption();
     searchPanel();
     lineNumbers();
     identity();

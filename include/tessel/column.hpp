@@ -196,6 +196,17 @@ struct Snapshot {
 class Column {
     friend class Graph;
     friend struct detail::TextDrag;
+    friend struct SearchPanel;
+    // Recover the structure of a formatted label from its existing inputs.
+    // This may only decorate the row's text: equal text reuses its drawing.
+    void setLabelPaint(const std::string&,std::function<RowPaint()>);
+    template<class A,class B,class F>
+    void setLabelPaint(const std::string& key,ValueIn<A> a,ValueIn<B> b,F prepare) {
+        setLabelPaint(key,[this,a,b,prepare] {
+            return prepare(std::any_cast<const A&>(graph().internalRead(a.erase())),
+                           std::any_cast<const B&>(graph().internalRead(b.erase())));
+        });
+    }
     const Snapshot& display(int, int, std::string);
     struct State;
     std::unique_ptr<State> state;

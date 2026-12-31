@@ -39,13 +39,24 @@ struct SearchPanel {
             if (item.index) item.label=all.at(*item.index).label;
             return item;
         });
+        auto caption=[](const Choice& item,const ListModel& hits)->LineCaption {
+            if (item.key<0) return {"尚未选择","未选"};
+            if (!item.index) return {"已选条目已移除","已移除"};
+            auto number=std::to_string(*item.index+1);
+            auto title="已选第 "+number+" 行";
+            if (!hits.indexOf(std::uint32_t(item.key),item.index))
+                return {title+"（不在结果中）","不在结果中"};
+            return {title,"#"+number};
+        };
         auto selection=g.combine<Choice,ListModel,std::string>("selection",
-            [](const Choice& item,const ListModel& hits)->std::string {
-                if (item.key<0) return "尚未选择";
-                if (!item.index) return "已选条目已移除";
-                auto line="已选第 "+std::to_string(*item.index+1)+" 行";
-                if (!hits.indexOf(std::uint32_t(item.key),item.index)) line+="（不在结果中）";
-                return line+"    "+(item.label.empty() ? "（空行）" : item.label);
+            [caption](const Choice& item,const ListModel& hits)->std::string {
+                auto line=caption(item,hits).title;
+                if (item.index) {
+                    line+="    ";
+                    if (item.label.empty()) line+="（空行）";
+                    else line+=item.label;
+                }
+                return line;
             });
         auto matches=ui.textLabel("matches",{26,16});
         auto chosen=ui.textLabel("chosen",{38,16});
@@ -67,11 +78,13 @@ struct SearchPanel {
             }
             p.singleLine(b,r.text,r.pixels,r.color);
         });
-        ui.setPaint("chosen",[](Painter& p,const RowSnapshot& r){
-            auto b=r.bounds;
-            p.rounded(b,0xdceee9,7);
-            if (b.w>24 && b.h>7)
-                p.singleLine({b.x+12,b.y+7,b.w-24,b.h-7},r.text,r.pixels,0x10544e);
+        ui.setLabelPaint("chosen",selection.left,selection.right,[caption](const Choice& item,const ListModel& hits){
+            return [heading=caption(item,hits)](Painter& p,const RowSnapshot& r){
+                auto b=r.bounds;
+                p.rounded(b,0xdceee9,7);
+                if (b.w>24 && b.h>7)
+                    p.captionLine({b.x+12,b.y+7,b.w-24,b.h-7},r.text,heading,r.pixels,0x10544e);
+            };
         });
         ui.setPaint("rows",[](Painter& p,const RowSnapshot& r){
             auto b=r.bounds;

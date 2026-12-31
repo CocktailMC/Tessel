@@ -2,6 +2,11 @@
 #include "column.hpp"
 
 namespace tessel {
+// A structured heading for a single-line label. Only the drawing may
+// abbreviate it. The text slot and accessible name keep the complete text.
+struct LineCaption {
+    std::string title, compact;
+};
 // Both native and offscreen rendering consume the same immutable display list.
 struct Painter {
     virtual ~Painter() = default;
@@ -10,6 +15,9 @@ struct Painter {
     // Keep both ends of a long label with a middle ellipsis. The default
     // uses estimated glyph advances and forwards the result to text().
     virtual void singleLine(ct_rect, const std::string&, int pixels, std::uint32_t color, bool centered=false);
+    // When title prefixes the label, keep it intact before fitting the tail.
+    // If the title alone is too wide, show compact instead.
+    virtual void captionLine(ct_rect, const std::string&, const LineCaption&, int pixels, std::uint32_t color);
 };
 void paint(Painter&, const Snapshot&);
 std::string svg(const Snapshot&);

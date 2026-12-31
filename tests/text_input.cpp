@@ -146,10 +146,27 @@ void singleLine() {
         return 10;
     };
     CHECK(detail::fitLine("ABCxyz",43,16,kern)=="A…z");
+    LineCaption caption{"AB","C"};
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,70,16,fixed)=="ABcd🍵xy");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,60,16,fixed)=="AB…🍵xy");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,50,16,fixed)=="AB…xy");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,30,16,fixed)=="AB…");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,29.9f,16,fixed)=="AB");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,19,16,fixed)=="C");
+    CHECK(detail::fitCaption("ABcd🍵xy",caption,9,16,fixed).empty());
+    CHECK(detail::fitCaption("ABxyz",caption,47,16,kern)=="AB…z");
+    CHECK(detail::fitCaption("ABxyz",caption,46,16,kern)=="AB…");
+    CHECK(detail::fitCaption("abcdef",caption,40,16,fixed)==detail::fitLine("abcdef",40,16,fixed));
+    CHECK(detail::fitCaption("选中第2行    XYZ",{"选中第2行","#2"},40,16,fixed)=="#2…Z");
+    CHECK(detail::fitCaption("已选条目已移除",{"已选条目已移除","已移除"},50,16,fixed)=="已移除");
     int calls=0;
     auto tiny=[&](int,char32_t,char32_t) {++calls; return 0;};
     auto line=detail::fitLine("根"+std::string(1024*1024,'x')+"尾",64,16,tiny);
     CHECK(calls<256 && line.starts_with("根") && line.ends_with("尾") && line.find("…")!=line.npos);
+    calls=0;
+    auto fitted=detail::fitCaption("AB"+std::string(1024*1024,'x')+"尾",caption,64,16,tiny);
+    // One forward scan, then two pairs per possible suffix scalar.
+    CHECK(calls<=3*64+2 && fitted.starts_with("AB…") && fitted.ends_with("尾"));
 }
 
 void measuredViewport() {

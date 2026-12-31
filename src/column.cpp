@@ -324,6 +324,7 @@ struct Column::State {
         std::optional<List> list{};
         RowPaint custom{};
         std::optional<Field> field{};
+        std::function<RowPaint()> labelPaint{};
     };
     Graph& graph;
     ColumnStyle style;
@@ -694,6 +695,10 @@ void Column::setLayout(Arrange layout) {
         throw std::logic_error("layout requires initial root scope");
     state->arrange = std::move(layout);
 }
+void Column::setLabelPaint(const std::string& key,std::function<RowPaint()> prepare) {
+    setPaint(key,{});
+    state->rows.at(state->keys.at(graph().qualify(key))).labelPaint=std::move(prepare);
+}
 void Column::setPaint(const std::string& key, RowPaint paint) {
     auto& s = *state;
     if (s.building || s.graph.editing()!=s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
@@ -701,6 +706,7 @@ void Column::setPaint(const std::string& key, RowPaint paint) {
     if (it == s.keys.end() || !s.graph.alive(s.rows[it->second].scope))
         throw std::invalid_argument("unknown row: "+key);
     s.rows[it->second].custom = std::move(paint);
+    s.rows[it->second].labelPaint = {};
     s.paintDirty = true;
 }
 ViewStats Column::stats() const { return state->stats; }
@@ -1179,7 +1185,10 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                     row.drawing = old->drawing;
                     ++stats.reused;
                 } else {
-                    if (r.custom) s.graph.project([&]{ row.drawing = detail::draw(row,r.custom); });
+                    if (r.labelPaint) {
+                        auto custom=r.labelPaint();
+                        s.graph.project([&]{ row.drawing=detail::draw(row,custom); });
+                    } else if (r.custom) s.graph.project([&]{ row.drawing = detail::draw(row,r.custom); });
                     else row.drawing = detail::draw(row,{});
                     ++stats.painted;
                 }

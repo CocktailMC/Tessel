@@ -7,7 +7,9 @@
 #include <sstream>
 
 namespace tessel {
-std::string detail::fitLine(std::string_view label,float width,int px,const Advance& measure) {
+static std::string fit(std::string_view label,float width,int px,const detail::Advance& measure,
+                       const LineCaption* caption) {
+    using namespace detail;
     if (label.empty() || width<1) return {};
     // Match the integer width passed to native layout. Reserve at least a
     // pixel per scalar so zero-advance input cannot defeat the scan bound.
@@ -18,6 +20,8 @@ std::string detail::fitLine(std::string_view label,float width,int px,const Adva
     };
     auto rest=label;
     double used=0;
+    double titleWidth=0;
+    char32_t titleEnd=0;
     char32_t previous=0;
     while (!rest.empty()) {
         bool valid=true;
@@ -26,15 +30,35 @@ std::string detail::fitLine(std::string_view label,float width,int px,const Adva
         used+=advance(previous,cp);
         if (used>limit) break;
         if (rest.empty()) return std::string(label);
+        if (caption && label.size()-rest.size()==caption->title.size()) {
+            titleWidth=used;
+            titleEnd=cp;
+        }
         previous=cp;
     }
     constexpr char32_t dots=U'…';
-    auto marker=advance(0,dots);
-    if (marker>limit) return {};
+    auto title=caption ? std::string_view(caption->title) : std::string_view{};
+    if (caption && !titleEnd) {
+        if (caption->compact.empty()) return fitLine(title,width,px,measure);
+        title=caption->compact;
+        auto part=title;
+        while (!part.empty()) {
+            bool valid=true;
+            auto cp=nextScalar(part,&valid);
+            if (!valid || !singleLineScalar(cp)) return fitLine(title,width,px,measure);
+            titleWidth+=advance(titleEnd,cp);
+            if (titleWidth>limit) return fitLine(title,width,px,measure);
+            titleEnd=cp;
+        }
+        if (label.size()==caption->title.size()) return std::string(title);
+    }
+    auto marker=advance(titleEnd,dots);
+    if (titleWidth+marker>limit) return std::string(title);
 
     // Grow the suffix backwards, accounting for the pair crossing the
     // ellipsis. Only inspect the two visible ends, even for a very long path.
-    auto head=label;
+    auto head=caption ? label.substr(caption->title.size()) : label;
+    auto available=caption ? limit-titleWidth-marker : (limit-marker)/2;
     double suffix=0,pairs=0;
     char32_t following=0;
     while (!head.empty()) {
@@ -45,10 +69,16 @@ std::string detail::fitLine(std::string_view label,float width,int px,const Adva
         if (!valid || !bytes.empty() || !singleLineScalar(cp)) break;
         if (following) pairs+=advance(cp,following);
         auto candidate=advance(dots,cp)+pairs;
-        if (candidate>(limit-marker)/2) break;
+        if (candidate>available) break;
         suffix=candidate;
         following=cp;
         head.remove_suffix(size);
+    }
+    if (caption) {
+        std::string result(title);
+        result+="…";
+        result.append(label.substr(caption->title.size()+head.size()));
+        return result;
     }
     rest=head;
     previous=0;
@@ -69,8 +99,18 @@ std::string detail::fitLine(std::string_view label,float width,int px,const Adva
     return result;
 }
 
+std::string detail::fitLine(std::string_view label,float width,int px,const Advance& measure) {
+    return fit(label,width,px,measure,nullptr);
+}
+std::string detail::fitCaption(std::string_view label,const LineCaption& caption,float width,int px,const Advance& measure) {
+    bool valid=!caption.title.empty() && label.starts_with(caption.title);
+    return fit(label,width,px,measure,valid ? &caption : nullptr);
+}
 void Painter::singleLine(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center) {
     text(r,detail::fitLine(s,r.w,px,{}),px,color,center);
+}
+void Painter::captionLine(ct_rect r,const std::string& s,const LineCaption& caption,int px,std::uint32_t color) {
+    text(r,detail::fitCaption(s,caption,r.w,px,{}),px,color,false);
 }
 
 static void standard(Painter& f, const RowSnapshot& row) {
@@ -98,6 +138,7 @@ struct Drawing {
         bool centered;
         std::string label;
         bool line=false, useRowText=false;
+        std::unique_ptr<LineCaption> caption{};
     };
     std::vector<Command> commands;
     bool field = false;
@@ -129,6 +170,10 @@ struct Recorder final : Painter {
         bool same=&s==&row.text;
         drawing.commands.push_back({r,color,0,px,center,same ? std::string{} : s,true,same});
     }
+    void captionLine(ct_rect r,const std::string& s,const LineCaption& caption,int px,std::uint32_t color) override {
+        singleLine(r,s,px,color,false);
+        drawing.commands.back().caption=std::make_unique<LineCaption>(caption);
+    }
 };
 std::shared_ptr<const Drawing> draw(const RowSnapshot& row, const RowPaint& custom) {
     auto drawing = std::make_shared<Drawing>();
@@ -153,7 +198,9 @@ void detail::paintMeasured(Painter& f, const Snapshot& view,const Advance& measu
         }
         if (!row.drawing) { standard(f,row); continue; }
         for (auto& cmd : row.drawing->commands) {
-            if (cmd.line) f.singleLine(cmd.bounds,cmd.useRowText ? row.text : cmd.label,
+            if (cmd.caption) f.captionLine(cmd.bounds,cmd.useRowText ? row.text : cmd.label,
+                                           *cmd.caption,cmd.pixels,cmd.color);
+            else if (cmd.line) f.singleLine(cmd.bounds,cmd.useRowText ? row.text : cmd.label,
                                      cmd.pixels,cmd.color,cmd.centered);
             else if (cmd.pixels) f.text(cmd.bounds,cmd.label,cmd.pixels,cmd.color,cmd.centered);
             else f.rounded(cmd.bounds,cmd.color,cmd.radius);
@@ -185,6 +232,10 @@ struct Svg final : Painter {
     void singleLine(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center) override {
         auto visible=detail::fitLine(s,r.w,px,{});
         label(r,visible,px,color,center,visible!=s);
+    }
+    void captionLine(ct_rect r,const std::string& s,const LineCaption& caption,int px,std::uint32_t color) override {
+        auto visible=detail::fitCaption(s,caption,r.w,px,{});
+        label(r,visible,px,color,false,visible!=s && visible!=caption.title && visible!=caption.compact);
     }
     void label(ct_rect r,const std::string& s,int px,std::uint32_t color,bool center,bool shortened) {
         out << "<svg overflow=\"hidden\"";

@@ -30,6 +30,9 @@ static void paintFrame(Frame f,const Snapshot& view,const detail::FieldLayout* f
         void singleLine(ct_rect r,const std::string& label,int pixels,std::uint32_t color,bool center) override {
             text(r,detail::fitLine(label,r.w,pixels,metrics(frame.raw)),pixels,color,center);
         }
+        void captionLine(ct_rect r,const std::string& label,const LineCaption& caption,int pixels,std::uint32_t color) override {
+            text(r,detail::fitCaption(label,caption,r.w,pixels,metrics(frame.raw)),pixels,color,false);
+        }
     } target(f);
     detail::paintMeasured(target,view,metrics(f.raw),focused);
 }

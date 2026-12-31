@@ -88,6 +88,10 @@ void verify(const char* latin,const char* cjk,const char* emoji,int px) {
     CHECK(lines.size()==2 && lines[0].width==first+second && lines[1].width==third);
     CHECK(detail::fitLine("A你🍵",float(width),px,metrics)=="A你🍵");
     CHECK(detail::fitLine("A你🍵",float(width-1),px,metrics)!="A你🍵");
+    auto label="A你"+std::string(256,'x')+"🍵";
+    auto captionWidth=first+second+metrics(px,U'你',U'…')+metrics(px,U'…',U'🍵');
+    CHECK(detail::fitCaption(label,{"A你","A"},float(captionWidth),px,metrics)=="A你…🍵");
+    CHECK(detail::fitCaption(label,{"A你","A"},float(captionWidth-1),px,metrics)=="A你…");
     Graph g;
     Column ui(g,{0,0});
     ui.textField("query","搜索","A你🍵",{80,px});
