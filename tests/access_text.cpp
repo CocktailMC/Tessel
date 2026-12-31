@@ -27,6 +27,11 @@ void offsets() {
     CHECK(t.rangeAt(10,3)==std::pair{0,10});
     CHECK(t.rangeAt(-1,0)==std::pair{-1,-1});
     CHECK(text("").rangeAt(0,4)==std::pair{0,0});
+    auto longLine=text("开"+std::string(65536,'x')+"é茶🍵尾");
+    int n=longLine.count;
+    CHECK(longLine.slice(n-4,n-1)=="é茶🍵" && longLine.character(n-2)==0x1f375);
+    CHECK(longLine.slice(n-1,-1)=="尾" && longLine.slice(n,n+1).empty());
+    CHECK(longLine.slice(1,n-4)==std::string(65536,'x'));
 
     for (auto before : {"","a","中文","前🍵后","前🍶后","前丵后","前あ后","多字节结尾"}) {
         for (auto after : {"","a","中文","前🍵后","前🍶后","前丵后","前あ后","字节结尾"}) {

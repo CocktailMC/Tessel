@@ -210,6 +210,15 @@ void longText() {
     CHECK(!a.ui.clipboard(Paste,clip));
     CHECK(a.update().text.size()==TextClipboard::pasteLimit);
     CHECK(svg(a.ui.snapshot()).find("中🍵</text>")!=std::string::npos);
+    CHECK(a.ui.editText({Left,{},-1,0,true}) && a.ui.clipboard(Copy,clip));
+    CHECK(clip.value=="🍵");
+    clip.value="界é"; // five bytes cannot replace four at the limit
+    CHECK(!a.ui.clipboard(Paste,clip));
+    CHECK(a.ui.clipboard(Cut,clip) && clip.value=="🍵");
+    CHECK(a.update().text.ends_with("x中"));
+    CHECK(a.ui.editText({Undo}) && a.ui.clipboard(Copy,clip) && clip.value=="🍵");
+    CHECK(a.ui.editText({Redo}) && a.ui.clipboard(Paste,clip));
+    CHECK(a.update().text.ends_with("x中🍵") && a.g.read(a.field.value).size()==TextClipboard::pasteLimit);
     CHECK(a.ui.editText({SelectAll}));
     clip.value=std::string(TextClipboard::pasteLimit+1,'x');
     CHECK(!a.ui.clipboard(Paste,clip));

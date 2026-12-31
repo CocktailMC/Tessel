@@ -14,7 +14,16 @@ struct Editor {
     bool operator==(const Editor&) const = default;
 };
 int validateText(std::string_view);
+// External strings without a known scalar count still need a forward decoder.
 std::size_t byteAt(std::string_view, int scalarOffset);
+// Borrowed validated UTF-8 and its exact scalar count. Offsets are in [0,count].
+struct ValidatedText {
+    std::string_view bytes;
+    int count;
+    struct Range { std::size_t start, length; };
+    std::size_t byteAt(int offset) const;
+    Range range(int first,int last) const;
+};
 bool validEdit(EditKind, bool hasText, int start, int length, bool extend);
 Editor reduceEdit(Editor, const TextEdit&);
 

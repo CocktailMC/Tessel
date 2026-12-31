@@ -10,13 +10,13 @@ AccessibleText::AccessibleText(const RowSnapshot& row)
 std::string AccessibleText::slice(int start,int end) const {
     if (end==-1) end=count;
     if (start<0 || end<start || start>count) return {};
-    auto first=byteAt(value,start);
-    return value.substr(first,byteAt(value,std::min(end,count))-first);
+    auto [first,length]=ValidatedText{value,count}.range(start,std::min(end,count));
+    return value.substr(first,length);
 }
 
 int AccessibleText::character(int offset) const {
     if (offset<0 || offset>=count) return -1;
-    auto rest=std::string_view(value).substr(byteAt(value,offset));
+    auto rest=std::string_view(value).substr(ValidatedText{value,count}.byteAt(offset));
     return int(nextScalar(rest));
 }
 

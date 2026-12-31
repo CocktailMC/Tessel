@@ -929,8 +929,8 @@ bool Column::clipboard(ClipboardAction action,TextClipboard& clipboard) {
     if (!preview.has_value()) return false;
     const auto& editor=std::any_cast<const detail::Editor&>(preview);
     auto [lo,hi]=std::minmax(editor.anchor,editor.caret);
-    auto first=lo==hi ? 0 : detail::byteAt(editor.value,lo);
-    auto length=detail::byteAt(std::string_view(editor.value).substr(first),hi-lo);
+    auto [first,length]=lo==hi ? detail::ValidatedText::Range{}
+                              : detail::ValidatedText{editor.value,editor.length}.range(lo,hi);
     switch (action) {
     case Copy: case Cut:
         if (!length || !clipboard.writeText(editor.value.substr(first,length))) return false;

@@ -1,6 +1,8 @@
 #include "editor.hpp"
 #include "utf8.hpp"
 #include <algorithm>
+#include <bit>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -47,6 +49,45 @@ std::size_t byteAt(std::string_view bytes,int offset) {
     auto total=bytes.size();
     for (int i=0; i<offset && !bytes.empty(); ++i) nextScalar(bytes);
     return total-bytes.size();
+}
+std::size_t ValidatedText::byteAt(int offset) const {
+    assert(offset>=0 && offset<=count);
+    if (bytes.size()==std::size_t(count)) return std::size_t(offset); // ASCII
+    auto rest=bytes;
+    bool backward=offset>count-offset;
+    int skip=backward ? count-offset : offset;
+    // Count scalar starts in whole words. A continuation has top bits
+    // 10, independently of byte order. Eight starts need at least eight
+    // bytes, so the load never crosses the remaining span.
+    while (skip>=8) {
+        std::uint64_t word;
+        std::memcpy(&word,rest.data()+(backward ? rest.size()-8 : 0),8);
+        auto continuations=word & ~(word<<1) & 0x8080808080808080ULL;
+        skip-=8-std::popcount(continuations);
+        if (backward) rest.remove_suffix(8);
+        else rest.remove_prefix(8);
+    }
+    if (backward) {
+        while (skip--) rest.remove_suffix(lastScalarBytes(rest).size());
+        return rest.size();
+    }
+    // A word can split a scalar whose start we already counted.
+    while (!rest.empty() && (static_cast<unsigned char>(rest.front())&0xc0)==0x80)
+        rest.remove_prefix(1);
+    return bytes.size()-rest.size()+detail::byteAt(rest,skip);
+}
+ValidatedText::Range ValidatedText::range(int first,int last) const {
+    assert(first>=0 && first<=last && last<=count);
+    // Resolve the endpoint nearest an edge, then use that boundary when
+    // locating the other endpoint. A full selection needs no scan.
+    if (first<=count-last) {
+        auto start=byteAt(first);
+        auto tail=ValidatedText{bytes.substr(start),count-first};
+        return {start,tail.byteAt(last-first)};
+    }
+    auto end=byteAt(last);
+    auto start=ValidatedText{bytes.substr(0,end),last}.byteAt(first);
+    return {start,end-start};
 }
 Editor::Editor(std::string initial)
     :value(std::move(initial)),length(validateText(value)),anchor(length),caret(length) {}
@@ -145,9 +186,8 @@ Editor reduceEdit(Editor state,const TextEdit& e) {
         if (lo==hi && e.kind==DeleteForward && hi<n) ++hi;
         auto inserted=validateText(e.text);
         if (inserted>std::numeric_limits<int>::max()-(n-(hi-lo))) throw std::length_error("text too long");
-        auto start=byteAt(text,lo);
-        auto tail=std::string_view(text).substr(start);
-        auto removed=tail.substr(0,byteAt(tail,hi-lo));
+        auto [start,length]=ValidatedText{text,n}.range(lo,hi);
+        auto removed=std::string_view(text).substr(start,length);
         remember(state,start,removed,e.text,n-(hi-lo)+inserted,lo+inserted);
         text.replace(start,removed.size(),e.text);
         n=n-(hi-lo)+inserted;
@@ -196,8 +236,8 @@ static void fitField(FieldLayout& out,std::string_view display,int pixels,const 
         following=cp;
     }
     if (first>out.caret) {
+        begin=ValidatedText{display.substr(0,begin),first}.byteAt(out.caret);
         first=out.caret;
-        begin=byteAt(display,first);
     }
     out.first=first;
     out.firstByte=begin;
@@ -278,9 +318,9 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     if (!edit.preedit.empty()) {
         out.begin=std::min(edit.anchor,edit.caret);
         int end=std::max(edit.anchor,edit.caret);
-        auto start=byteAt(display,out.begin);
+        auto [start,length]=ValidatedText{display,count}.range(out.begin,end);
         composed.assign(display);
-        composed.replace(start,byteAt(display,end)-start,edit.preedit);
+        composed.replace(start,length,edit.preedit);
         display=composed;
         count=count-(end-out.begin)+composing;
         out.end=out.begin+composing;
@@ -305,7 +345,7 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
         }
     }
     out.first=row.focused ? edge : 0;
-    out.firstByte=out.first==count ? display.size() : byteAt(display,out.first);
+    out.firstByte=ValidatedText{display,count}.byteAt(out.first);
     fitField(out,display,row.pixels,measure,true);
     if (!row.focused && !composing && out.hasSuffix) {
         LineEnds ends;

@@ -470,6 +470,54 @@ void validateRuns() {
     }
 }
 
+void scalarRanges() {
+    // Build an independent table of known UTF-8 boundaries. Vary the
+    // alignment, scalar widths and the lengths of the ASCII runs.
+    auto verify=[](std::string_view text,const std::vector<std::size_t>& boundaries) {
+        detail::ValidatedText line{text,detail::validateText(text)};
+        CHECK(std::size_t(line.count)+1==boundaries.size());
+        for (int i=0;i<=line.count;++i) {
+            CHECK(line.byteAt(i)==boundaries[i]);
+            for (int j=i;j<=line.count;++j) {
+                auto [start,length]=line.range(i,j);
+                CHECK(start==boundaries[i] && start+length==boundaries[j]);
+            }
+        }
+    };
+    verify("",{0});
+    for (int padding=0;padding<8;++padding) {
+        std::string storage(padding,' ');
+        std::vector<std::size_t> boundaries{0};
+        auto add=[&](std::string_view scalar) {
+            storage+=scalar;
+            boundaries.push_back(storage.size()-padding);
+        };
+        for (int i=0;i<37;++i) add("a");
+        verify(std::string_view(storage).substr(padding),boundaries);
+        for (int i=0;i<13;++i) {
+            for (auto scalar:{"🍵","é","x","中","\u0301"}) add(scalar);
+        }
+        for (int i=0;i<padding;++i) add("Z");
+        verify(std::string_view(storage).substr(padding),boundaries);
+    }
+}
+
+void longComposition() {
+    RowSnapshot row{};
+    row.bounds={0,0,62,42};
+    row.pixels=16;
+    row.focused=true;
+    constexpr int prefix=32768;
+    row.text=std::string(prefix,'x')+"甲🍵é中B字Z";
+    row.editor=TextView{prefix+6,prefix+1};
+    auto line=detail::layoutField(row,fixedAdvance);
+    CHECK(line.first==prefix+1 && line.firstByte==prefix+3 && line.visible=="🍵é中B");
+    row.editor=TextView{prefix+6,prefix+1,"新🍵",2,0};
+    line=detail::layoutField(row,fixedAdvance);
+    CHECK(line.visible=="x甲新🍵" && line.caret==prefix+3);
+    CHECK(line.begin==prefix+1 && line.end==prefix+3 && row.text.ends_with("甲🍵é中B字Z"));
+}
+
 void scalarCountAfterReplacement() {
     detail::Editor state("A中🍵Z");
     auto apply=[&](TextEdit edit) {
@@ -674,6 +722,8 @@ int main() try {
     scrollMetrics();
     decodeScalars();
     validateRuns();
+    scalarRanges();
+    longComposition();
     scalarCountAfterReplacement();
     invalidAndLifecycle();
     privateMetadata();
