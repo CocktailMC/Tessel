@@ -43,6 +43,40 @@ void benchLoad(const char* path) {
     std::cout<<"rows\tfirst_us\trepeat_p50_us\n"<<rows<<'\t'<<times[0]<<'\t'<<times[3]<<'\n';
 }
 
+void benchLong() {
+    // Time only the initial filter tick. A fresh graph on each pass
+    // prevents the result history from serving the previous query.
+    std::cout<<"unit\tlabel_bytes\tquery_bytes\tmatches\tp50_us\n";
+    for (std::string_view unit:{"a","日志"}) {
+        std::string line;
+        while (line.size()+unit.size()<=1024*1024) line+=unit;
+        line+='Z';
+        for (size_t length:{64,1024,4096,16384}) {
+            std::string query;
+            while (query.size()+unit.size()<=length) query+=unit;
+            for (char last:{'B','Z'}) {
+                auto term=query+last;
+                size_t expected=last=='Z';
+                std::array<int64_t,5> times{};
+                for (auto& time:times) {
+                    Graph g;
+                    auto data=g.modelLines("data",line);
+                    auto field=g.textField("query","搜索",term);
+                    auto filter=g.modelFilter("filter");
+                    g.wire(data,filter.items);
+                    g.wire(field.value,filter.query);
+                    auto start=Clock::now();
+                    g.tick();
+                    time=elapsed(start);
+                    if (g.modelSize(filter.out)!=expected) throw std::runtime_error("long search mismatch");
+                }
+                std::sort(times.begin(),times.end());
+                std::cout<<unit<<'\t'<<line.size()<<'\t'<<term.size()<<'\t'<<expected<<'\t'<<times[2]<<'\n';
+            }
+        }
+    }
+}
+
 void bench(int count,Mode mode) {
     Graph g;
     bool withPanel=mode!=Mode::List;
@@ -150,6 +184,10 @@ void bench(int count,Mode mode) {
 }
 
 int main(int argc,char** argv) try {
+    if (argc==2 && std::string_view(argv[1])=="--long") {
+        benchLong();
+        return 0;
+    }
     if (argc==3 && std::string_view(argv[1])=="--load") {
         benchLoad(argv[2]);
         return 0;
@@ -158,7 +196,7 @@ int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="--panel") mode=Mode::Panel;
     else if (argc==2 && std::string_view(argv[1])=="--history") mode=Mode::History;
     else if (argc==2 && std::string_view(argv[1])=="--paths") mode=Mode::Paths;
-    else if (argc!=1) throw std::invalid_argument("search_bench [--panel|--history|--paths|--load FILE]");
+    else if (argc!=1) throw std::invalid_argument("search_bench [--panel|--history|--paths|--long|--load FILE]");
     bench(100000,mode);
     bench(1000000,mode);
 } catch (const std::exception& e) {

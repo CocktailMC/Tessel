@@ -4,6 +4,7 @@
 #include "debug_text.hpp"
 #include "drawing.hpp"
 #include "editor.hpp"
+#include "two_way.hpp"
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -62,15 +63,27 @@ std::size_t searchOffset(const ListModel& rows,std::string_view query) {
     return best;
 }
 
-// Keep the length constant for short comparisons, including a single
-// UTF-8 scalar. The caller checks that the whole query fits at this start.
+// Keep the length constant for short comparisons. For 5–16 bytes, the
+// first and last fixed-size blocks cover the whole query and can overlap.
+// The caller checks that the whole query fits at this start.
 bool matchesAt(const char* start,std::string_view query) {
     using Traits=std::char_traits<char>;
     switch (query.size()) {
         case 2: return Traits::compare(start,query.data(),2)==0;
         case 3: return Traits::compare(start,query.data(),3)==0;
         case 4: return Traits::compare(start,query.data(),4)==0;
-        default: return Traits::compare(start,query.data(),query.size())==0;
+        default:
+            if (query.size()>=5 && query.size()<=8) {
+                auto end=query.size()-4;
+                return Traits::compare(start,query.data(),4)==0 &&
+                       Traits::compare(start+end,query.data()+end,4)==0;
+            }
+            if (query.size()>=9 && query.size()<=16) {
+                auto end=query.size()-8;
+                return Traits::compare(start,query.data(),8)==0 &&
+                       Traits::compare(start+end,query.data()+end,8)==0;
+            }
+            return Traits::compare(start,query.data(),query.size())==0;
     }
 }
 
@@ -199,9 +212,11 @@ ListModel ListModel::matching(std::string_view query) const {
     if (query.size()==1)
         return filter([c=query.front()](const ListItem& item){return item.label.find(c)!=std::string::npos;});
     auto offset=searchOffset(*this,query);
-    if (!offset && query.size()>4)
+    constexpr std::size_t shortLimit=32;
+    if (!offset && query.size()>4 && query.size()<=shortLimit)
         return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
-    return filter([query,offset](const ListItem& item) {
+    std::optional<detail::TwoWaySearch> prepared;
+    return filter([query,offset,&prepared](const ListItem& item) {
         std::string_view text=item.label;
         if (text.size()<query.size()) return false;
         // Position i in this window corresponds to a possible start i
@@ -213,7 +228,14 @@ ListModel ListModel::matching(std::string_view query) const {
             if (matchesAt(text.data()+i,query)) return true;
             // This row may have a very different byte distribution from
             // the sample. Bound the cost of a poor choice and resume at i+1.
-            if (++misses==4) return text.find(query,i+1)!=text.npos;
+            if (++misses==4) [[unlikely]] {
+                if (query.size()<=shortLimit) return text.find(query,i+1)!=text.npos;
+                text.remove_prefix(i+1);
+                if (text.size()<query.size()) return false;
+                // Factor a long pattern once, only if a row needs it.
+                if (!prepared) prepared.emplace(query);
+                return prepared->contains(text);
+            }
         }
         return false;
     });

@@ -297,6 +297,13 @@ def verify_files(exes):
         for control in (b"\x1f", b"\x7f", b"\xc2\x9f", b"\xe2\x80\xa9"):
             source.write_bytes(prefix + b"x" * 63 + control + b" " * 32)
             reject(source, "header", message=b"line 3")
+        # Repeated prefixes force the long-pattern fallback. Preserve the
+        # original line number when duplicate labels match at their end.
+        line = "日志" * 12000 + "尾"
+        query = "日志" * 512
+        source.write_bytes((line + "\r\n短行\n" + line).encode())
+        pick("", query + "未")
+        pick("3\t" + line + "\n", query + "尾", "2")
         fixture = "\ufeff 前后空格 \r\n蓝🍵\r\n\n蓝🍵\n<&>ABC\n尾行".encode()
         source.write_bytes(fixture)
         pick("1\t 前后空格 \n", "")

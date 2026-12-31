@@ -1,5 +1,7 @@
 #include <tessel/column.hpp>
+#include "two_way.hpp"
 #include <iostream>
+#include <random>
 
 using namespace tessel;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(#x); } while(false)
@@ -76,6 +78,95 @@ void substringSearch() {
     verify(odd,"/src/");
     verify(odd,"文档");
     verify(odd,"文明");
+}
+
+void shortComparisons() {
+    // Force a nonzero probe offset. A difference anywhere in a candidate
+    // must fail, including bytes where the fixed-size comparisons overlap.
+    for (std::size_t n=2;n<=17;++n) {
+        std::string query(n,'a');
+        query[n/2]='b';
+        std::vector<ListItem> items;
+        for (std::uint32_t i=0;i<512;++i) items.push_back({i,std::string(n,'a')});
+        for (std::size_t j=0;j<n;++j) {
+            auto& label=items[j+1].label;
+            label=query;
+            label[j]='x';
+        }
+        items[100].label=query;
+        items[200].label="prefix"+query;
+        auto hits=ListModel(std::move(items)).matching(query);
+        CHECK(hits.size()==2 && hits.at(0).key==100 && hits.at(1).key==200);
+    }
+}
+
+void twoWaySearch() {
+    // Exhaust all short binary strings, including NULs, empty patterns,
+    // overlaps and cuts at either end. Reuse each plan on different rows.
+    auto binary=[](unsigned code) {
+        std::string result;
+        while (code>1) {
+            result+=code&1 ? '\xff' : '\0';
+            code>>=1;
+        }
+        return result;
+    };
+    std::vector<std::string> labels;
+    for (unsigned code=1;code<2048;++code) labels.push_back(binary(code));
+    for (unsigned code=1;code<256;++code) {
+        const auto& query=labels[code-1];
+        detail::TwoWaySearch search(query);
+        for (auto& label:labels)
+            CHECK(search.contains(label)==(label.find(query)!=label.npos));
+    }
+
+    // Long patterns with periods that do and do not divide their length.
+    std::mt19937 random(813);
+    for (int trial=0;trial<1000;++trial) {
+        std::string period(1+random()%37,'a');
+        for (auto& c:period) c=char('a'+random()%3);
+        std::string text;
+        while (text.size()<1024) text+=period;
+        auto query=text.substr(random()%37,33+random()%300);
+        if (trial%2) query[random()%query.size()]='d';
+        for (int i=0;i<8;++i) text[random()%text.size()]='d';
+        detail::TwoWaySearch search(query);
+        CHECK(search.contains(text)==(text.find(query)!=text.npos));
+        text.replace(text.size()-query.size(),query.size(),query);
+        CHECK(search.contains(text));
+    }
+}
+
+void longFilter() {
+    for (std::size_t n:{31,32,33,4096}) {
+        auto query=std::string(n-1,'a')+'b';
+        std::vector<ListItem> items{
+            {10,std::string(n+3,'a')}, // exactly four rejected starts
+            {11,"aaaa"+query},        // first possible start after the fourth
+            {12,std::string(32768,'a')},
+            {13,std::string(32768,'a')+'b'},
+            {14,query.substr(1)}, {15,query}};
+        ListModel rows(std::move(items));
+        auto matcher=ListMatcher::withHistory();
+        auto hits=matcher(rows,query);
+        CHECK(hits.size()==3 && matcher.examined()==6);
+        CHECK(&hits.at(0)==&rows.at(1) && &hits.at(1)==&rows.at(3) && &hits.at(2)==&rows.at(5));
+        CHECK(matcher(rows,query+"c").size()==0 && matcher.examined()==3);
+        CHECK(matcher(rows,query)==hits && matcher.examined()==0);
+    }
+
+    // Sampling picks the last byte ('b'). On other rows the probe itself
+    // is frequent. Resume in the original text, not the probe window.
+    std::vector<ListItem> items;
+    for (std::uint32_t i=0;i<512;++i) items.push_back({i,std::string(80,'a')});
+    auto pattern=std::string(64,'a')+'b';
+    items[5].label=std::string(512,'b')+pattern;
+    items[7].label=std::string(512,'b');
+    items[9].label=std::string(512,'b')+pattern+"tail";
+    ListModel all(std::move(items));
+    auto odd=all.filter([](const ListItem& row){return row.key%2;});
+    auto hits=odd.matching(std::string_view(all.at(9).label).substr(512,pattern.size()));
+    CHECK(hits.size()==2 && &hits.at(0)==&all.at(5) && &hits.at(1)==&all.at(9));
 }
 
 void narrow() {
@@ -304,6 +395,9 @@ void releaseOnUnmount() {
 int main() try {
     predicateOrder();
     substringSearch();
+    shortComparisons();
+    twoWaySearch();
+    longFilter();
     narrow();
     history();
     limits();
