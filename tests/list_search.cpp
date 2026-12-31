@@ -31,6 +31,53 @@ void predicateOrder() {
     CHECK(result.size()==1 && result.at(0).label=="g");
 }
 
+void substringSearch() {
+    // Most labels contain many slashes, repeated letters and UTF-8 lead
+    // bytes. Rare bytes may appear only on rows outside the sample.
+    std::vector<ListItem> items;
+    for (std::uint32_t i=0;i<1025;++i)
+        items.push_back({i*13,"/home/dev/文档/文本/文件夹/aaaaaa/示例"+std::to_string(i)});
+    const auto longQuery=std::string(150,'a')+'z';
+    items[1].label="";
+    items[2].label="/";
+    items[3].label="/src/";
+    items[4].label="/src/src/";
+    items[5].label="xx/src/src/";
+    items[6].label="abbaba"; // false candidate followed by an overlapping hit
+    items[7].label="文档文字文明🍵";
+    items[8].label="aaa"+longQuery;
+    items[9].label=std::string("a\0b\0c",5);
+    items[10].label="bbbbbbbbbbbbab"; // a frequent byte on an unsampled row
+    items[11].label="xsxsxsxsxsx/src/";
+    items.back().label="/a/a/a/文件.cpp";
+    ListModel all(std::move(items));
+    auto verify=[](const ListModel& input,std::string_view query) {
+        auto actual=input.matching(query);
+        std::size_t count=0;
+        for (std::size_t i=0;i<input.size();++i) {
+            const auto& row=input.at(i);
+            if (row.label.find(query)!=std::string::npos)
+                CHECK(&actual.at(count++)==&row);
+        }
+        CHECK(actual.size()==count);
+    };
+    for (std::size_t n:{1,255,256,257,1025}) {
+        auto rows=all.filter([n](const ListItem& row){return row.key/13<n;});
+        for (auto q:{"","/","/s","/src","/src/","/src/src/","/src/src/x","//",
+                     "ab","aba","abaa","文","文明","文件","🍵","件.cpp",".CPP","z"})
+            verify(rows,q);
+        verify(rows,longQuery);
+        verify(rows,longQuery+"z");
+        verify(rows,std::string_view("a\0b",3));
+        // A string_view need not end at the end of its backing string.
+        verify(rows,std::string_view("xx/src/y").substr(2,5));
+    }
+    auto odd=all.filter([](const ListItem& row){return row.key%2;});
+    verify(odd,"/src/");
+    verify(odd,"文档");
+    verify(odd,"文明");
+}
+
 void narrow() {
     std::string text;
     for (int i=1;i<=100000;++i) text+="行号 #"+std::to_string(i)+"\n";
@@ -256,6 +303,7 @@ void releaseOnUnmount() {
 
 int main() try {
     predicateOrder();
+    substringSearch();
     narrow();
     history();
     limits();

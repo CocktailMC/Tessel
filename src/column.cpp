@@ -1,5 +1,6 @@
 #include <tessel/column.hpp>
 #include <algorithm>
+#include <array>
 #include "debug_text.hpp"
 #include "drawing.hpp"
 #include "editor.hpp"
@@ -40,6 +41,38 @@ ListModel::ListModel(std::vector<ListItem> rows) {
 }
 namespace {
 constexpr std::string_view bom="\xef\xbb\xbf";
+
+// Searching a path for "/src/" can test every slash in every label. Use
+// a small sample to pick a rarer byte instead. The sample only determines
+// which byte to check first. It never excludes rows or possible matches.
+std::size_t searchOffset(const ListModel& rows,std::string_view query) {
+    constexpr std::size_t samples=16, limit=128;
+    if (rows.size()<256) return 0;
+    std::array<std::uint16_t,256> counts{};
+    for (std::size_t i=0;i<samples;++i) {
+        std::string_view label=rows.at(i*(rows.size()/samples)).label;
+        for (unsigned char c:label.substr(0,limit)) ++counts[c];
+    }
+    auto frequency=[&](std::size_t i) { return counts[static_cast<unsigned char>(query[i])]; };
+    if (frequency(0)<=samples) return 0;
+    std::size_t best=0;
+    for (std::size_t i=1;i<std::min(query.size(),limit);++i)
+        if (frequency(i)<frequency(best)) best=i;
+    if (frequency(query.size()-1)<frequency(best)) return query.size()-1;
+    return best;
+}
+
+// Keep the length constant for short comparisons, including a single
+// UTF-8 scalar. The caller checks that the whole query fits at this start.
+bool matchesAt(const char* start,std::string_view query) {
+    using Traits=std::char_traits<char>;
+    switch (query.size()) {
+        case 2: return Traits::compare(start,query.data(),2)==0;
+        case 3: return Traits::compare(start,query.data(),3)==0;
+        case 4: return Traits::compare(start,query.data(),4)==0;
+        default: return Traits::compare(start,query.data(),query.size())==0;
+    }
+}
 
 std::size_t lineCount(std::string_view text,bool last) {
     return std::size_t(std::count(text.begin(),text.end(),'\n'))+
@@ -165,7 +198,25 @@ ListModel ListModel::matching(std::string_view query) const {
     if (query.empty()) return *this;
     if (query.size()==1)
         return filter([c=query.front()](const ListItem& item){return item.label.find(c)!=std::string::npos;});
-    return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
+    auto offset=searchOffset(*this,query);
+    if (!offset && query.size()>4)
+        return filter([query](const ListItem& item){return item.label.find(query)!=std::string::npos;});
+    return filter([query,offset](const ListItem& item) {
+        std::string_view text=item.label;
+        if (text.size()<query.size()) return false;
+        // Position i in this window corresponds to a possible start i
+        // in the original label. Advance one byte to allow overlaps.
+        auto window=text.substr(offset,text.size()-query.size()+1);
+        auto byte=query[offset];
+        unsigned misses=0;
+        for (auto i=window.find(byte);i!=window.npos;i=window.find(byte,i+1)) {
+            if (matchesAt(text.data()+i,query)) return true;
+            // This row may have a very different byte distribution from
+            // the sample. Bound the cost of a poor choice and resume at i+1.
+            if (++misses==4) return text.find(query,i+1)!=text.npos;
+        }
+        return false;
+    });
 }
 std::size_t ListMatcher::historyBytes() const {
     std::size_t bytes=0;

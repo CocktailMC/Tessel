@@ -22,11 +22,22 @@ std::string_view editName(Edit edit) {
     }
 }
 
-void bench(int count,bool withPanel,bool history) {
+enum class Mode { List, Panel, History, Paths };
+
+void bench(int count,Mode mode) {
     Graph g;
+    bool withPanel=mode!=Mode::List;
+    bool history=mode==Mode::History;
+    auto labelFor=[mode](int i) {
+        if (mode!=Mode::Paths) return "行号 #"+std::to_string(i);
+        auto base="/home/dev/工作区/Tessel/项目/文档与示例/modules/package-"+std::to_string(i%128);
+        if (i%2) return base+"/include/模型/控件_"+std::to_string(i)+".hpp";
+        return base+"/src/界面/控件_"+std::to_string(i)+".cpp";
+    };
     auto model=[&] {
         std::string lines;
-        for (int i=1;i<=count;++i) lines+="行号 #"+std::to_string(i)+"\r\n";
+        if (mode==Mode::Paths) lines.reserve(std::size_t(count)*108);
+        for (int i=1;i<=count;++i) lines+=labelFor(i)+"\r\n";
         auto start=Clock::now();
         auto data=g.modelLines("data",lines);
         std::cout<<count<<" rows, parse and create source "<<elapsed(start)<<" us\n";
@@ -36,7 +47,7 @@ void bench(int count,bool withPanel,bool history) {
     ctg_search_panel_ports panel{};
     // Keep a selection near the end, visible for "42" and hidden for "421".
     auto key=count-58;
-    auto label="行号 #"+std::to_string(key);
+    auto label=labelFor(key);
     if (withPanel) {
         panel=g.searchPanel("items");
         g.wire(model,panel.source);
@@ -73,6 +84,12 @@ void bench(int count,bool withPanel,bool history) {
         {"4",four},{"42",pair},{"421",triple},{"42",pair,Edit::Backspace},
         {"421",triple,Edit::Undo},{"42",pair,Edit::Redo},
         {"4",four,Edit::Backspace},{"",count,Edit::Backspace}
+    }};
+    // No nonempty query is a prefix of another. Measure cold scans with
+    // repeated separators, multibyte text, a suffix and a sparse match.
+    if (mode==Mode::Paths) cases={{
+        {"/src/",count/2},{"/include/",count/2},{"/test/",0},{"控件",count},
+        {"文件",0},{".cpp",count/2},{"42.cpp",count/100},{"",count}
     }};
     for (int i=-warmup;i<passes;++i) {
         for (auto& sample:cases) {
@@ -114,11 +131,13 @@ void bench(int count,bool withPanel,bool history) {
 }
 
 int main(int argc,char** argv) try {
-    bool history=argc==2 && std::string_view(argv[1])=="--history";
-    bool panel=history || (argc==2 && std::string_view(argv[1])=="--panel");
-    if (argc!=1 && !panel) throw std::invalid_argument("search_bench [--panel|--history]");
-    bench(100000,panel,history);
-    bench(1000000,panel,history);
+    Mode mode=Mode::List;
+    if (argc==2 && std::string_view(argv[1])=="--panel") mode=Mode::Panel;
+    else if (argc==2 && std::string_view(argv[1])=="--history") mode=Mode::History;
+    else if (argc==2 && std::string_view(argv[1])=="--paths") mode=Mode::Paths;
+    else if (argc!=1) throw std::invalid_argument("search_bench [--panel|--history|--paths]");
+    bench(100000,mode);
+    bench(1000000,mode);
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;
