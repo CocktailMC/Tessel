@@ -163,6 +163,11 @@ class Keyboard:
         suffix = clipboard.wait_for_text()
         self.key(0xff54)
         self.key(0xff0d)  # Return
+        # Reopen the blurred path at its right edge, beyond the last glyph.
+        # Its offset must include the entire folded middle.
+        time.sleep(0.35)
+        self.click(window, 445, 46)
+        self.key(0xff54)
         time.sleep(0.35)
         return suffix
 
@@ -191,6 +196,7 @@ def verify(tape, suffix):
     last = None
     selected = False
     dragged = False
+    reopened = False
     scrolled = []
     for line in lines:
         if not line.startswith("view "):
@@ -204,8 +210,12 @@ def verify(tape, suffix):
             assert matches["text"] == "匹配 1 行，共 100000 行", matches
             assert len(rows) == 4 and rows[3]["key"] == "items/rows/100000"
             assert rows[3]["text"] == LONG_ROW
-            if focused:
-                assert rows[2]["text"] == "尚未选择" and field["anchor"] == len(query)
+            if focused and rows[2]["text"] != "尚未选择":
+                assert rows[2]["text"] == "已选第 100000 行    " + LONG_ROW
+                assert not preedit and field["anchor"] == field["caret"] == len(query), field
+                reopened = True
+            elif focused:
+                assert field["anchor"] == len(query)
                 caret = field["caret"]
                 if caret != len(query):
                     assert not preedit and expected == [(LONG_ROW, False, False)], field
@@ -231,6 +241,7 @@ def verify(tape, suffix):
         last = rows
     assert dragged, "Missing backward pointer selection"
     assert selected, "No selection after Find from the last result"
+    assert reopened, "Missing click at the end of the blurred query"
     assert not expected, f"Missing IME states starting at {expected[0]}"
     assert len(scrolled) >= 2 and all(a - b == 1 for a, b in zip(scrolled, scrolled[1:])), scrolled
     assert suffix == LONG_ROW[scrolled[-1]:], "Copy did not use the final scrolled selection"

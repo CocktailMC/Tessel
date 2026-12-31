@@ -107,6 +107,17 @@ void verify(const char* latin,const char* cjk,const char* emoji,int px) {
     CHECK(field.x(3)==field.line.x+width);
     CHECK(field.hit(field.line.x+first+second+1)==2 && field.hit(field.x(3)-1)==3);
 
+    auto preview=row;
+    preview.focused=false;
+    preview.bounds.w=px*14+22;
+    preview.text="AV你…"+std::string(80,'x')+"A你🍵Z";
+    preview.editor=TextView{88,88};
+    auto line=detail::layoutField(preview,metrics);
+    CHECK(line.gap && line.visible.starts_with("AV你…") && line.visible.ends_with("你🍵Z"));
+    CHECK(line.hit(line.x(1))==1 && line.hit(line.x(87))==87 && line.hit(line.x(88))==88);
+    line.reveal(preview,87,metrics);
+    CHECK(!line.gap && line.visible.ends_with("你🍵Z") && line.hit(line.x(87))==87);
+
     for (char32_t cp=0x4e00;cp<0x5400;++cp) font.measure(0,cp);
     CHECK(font.image(target,U'🍵').texture==cup.texture && target.uploads==4);
 

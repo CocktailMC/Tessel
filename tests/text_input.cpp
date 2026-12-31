@@ -221,6 +221,107 @@ void pointer(Column& ui,Input in,std::uint64_t now=0) {
     detail::TextDrag::route(ui,in,fixedAdvance,now);
 }
 
+void fieldPreview() {
+    RowSnapshot row{};
+    row.bounds={0,0,92,42};
+    row.pixels=16;
+    row.text="AB…C中🍵XYZ尾";
+    row.editor=TextView{10,10};
+    auto line=detail::layoutField(row,fixedAdvance);
+    CHECK(line.visible=="AB……YZ尾" && line.gap);
+    CHECK(line.hit(20)==1 && line.hit(30)==2 && line.hit(40)==3);
+    CHECK(line.hit(44)==3 && line.hit(45)==7 && line.hit(50)==7);
+    CHECK(line.hit(60)==8 && line.hit(80)==10);
+    CHECK(line.x(3)==40 && line.x(5)==45 && line.x(7)==50 && line.x(10)==80);
+    auto left=line;
+    left.reveal(row,3,fixedAdvance);
+    CHECK(!left.gap && left.first==0 && left.visible=="AB…C中🍵X" && left.canScroll(1));
+    line.reveal(row,7,fixedAdvance);
+    CHECK(!line.gap && line.first==3 && line.visible=="C中🍵XYZ尾" && line.canScroll(-1));
+    row.focused=true;
+    CHECK(detail::layoutField(row,fixedAdvance).visible==line.visible);
+    row.editor=TextView{9,9};
+    auto reopened=detail::layoutField(row,fixedAdvance);
+    CHECK(reopened.visible==line.visible && reopened.x(9)==70 && reopened.caret==9);
+    row.editor=TextView{1,1};
+    CHECK(detail::layoutField(row,fixedAdvance).visible==left.visible);
+    row.editor=TextView{10,10,"字",1,0};
+    CHECK(detail::layoutField(row,fixedAdvance).visible=="中🍵XYZ尾字");
+    row.focused=false;
+    CHECK(!detail::layoutField(row,fixedAdvance).gap);
+    row.editor=TextView{10,10};
+    row.bounds.w=62;
+    CHECK(detail::layoutField(row,fixedAdvance).visible=="AB…C");
+    row.bounds.w=122;
+    CHECK(detail::layoutField(row,fixedAdvance).visible==row.text);
+
+    int calls=0;
+    constexpr int size=1<<20;
+    row.bounds.w=92;
+    row.text=std::string(size,'q')+"中🍵Z";
+    line=detail::layoutField(row,[&](int,char32_t,char32_t){ ++calls; return 10; });
+    CHECK(calls<70 && line.visible=="qqq…中🍵Z" && line.hit(60)==size+1);
+
+    Graph g;
+    Column ui(g,{0,0});
+    row.text="Query…"+std::string(60,'y')+"终点";
+    auto field=ui.textField("q","Query",row.text);
+    auto& view=ui.update(200,100);
+    auto shortText=detail::layoutField(view.rows[0],{}).visible;
+    CHECK(shortText.starts_with("Query…") && shortText.ends_with("终点"));
+    CHECK(svg(view).find(shortText)!=std::string::npos && svg(view).find("textLength=")!=std::string::npos);
+    CHECK(g.read(field.value)==row.text && view.rows[0].text==row.text && view.rows[0].name=="Query");
+    ui.route({Tab});
+    CHECK(svg(ui.update(200,100)).find(shortText)==std::string::npos);
+}
+
+void previewDrag() {
+    using Drag=detail::TextDrag;
+    struct Panel {
+        Graph g;
+        Column ui{g,{0,0}};
+        TextField field=ui.textField("q","Query","ABCWWWWxyz");
+        Button next=ui.button("next","Next");
+        const RowSnapshot& update() { return ui.update(92,120).rows[0]; }
+    } app;
+    auto& ui=app.ui;
+    auto measure=[](int,char32_t,char32_t cp){return cp==U'W' ? 50 : 10;};
+    auto send=[&](Input in){Drag::route(ui,in,measure,0);};
+    ui.record(true);
+    CHECK(detail::layoutField(app.update(),measure).visible=="ABC…xyz");
+    send({Down,51,15});
+    CHECK((app.update().editor==TextView{7,7}));
+    auto held=Drag::held(ui);
+    CHECK(held && !held->gap && held->visible=="xyz" && held->hit(51)==10);
+    // Expanding the suffix must not select text on a stationary release.
+    send({Move,51,70});
+    send({Up,51,70});
+    CHECK((app.update().editor==TextView{7,7} && !ui.captured()));
+    CHECK(detail::layoutField(ui.snapshot().rows[0],measure).visible=="xyz");
+    ui.route({Tab});
+    CHECK(!app.update().focused);
+    send({Down,51,15});
+    send({Move,120,15});
+    send({Up,120,15});
+    CHECK((app.update().editor==TextView{7,10}));
+    ui.route({Tab});
+    app.update();
+    send({Down,20,15,true});
+    send({Up,20,15});
+    CHECK((app.update().editor==TextView{7,1}));
+    ui.route({Tab});
+    app.update();
+    send({Down,51,15});
+    send({Move,0,15});
+    CHECK(Drag::wait(ui,0)==180 && Drag::scroll(ui,measure,180));
+    send({Up,0,15});
+    CHECK((app.update().editor==TextView{7,6}));
+    CHECK(app.g.read(app.field.value)=="ABCWWWWxyz");
+    Panel copy;
+    copy.ui.replay(app.g.stopRecording());
+    CHECK(copy.ui.inspect(true)==ui.inspect(true) && svg(copy.ui.snapshot())==svg(ui.snapshot()));
+}
+
 void dragScroll() {
     using Drag=detail::TextDrag;
     struct Panel {
@@ -565,6 +666,8 @@ int main() try {
     editing();
     singleLine();
     measuredViewport();
+    fieldPreview();
+    previewDrag();
     dragSelection();
     dragViewportAndCancellation();
     dragScroll();

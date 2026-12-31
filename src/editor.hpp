@@ -1,6 +1,7 @@
 #pragma once
 #include <tessel/paint.hpp>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace tessel::detail {
@@ -18,7 +19,9 @@ bool validEdit(EditKind, bool hasText, int start, int length, bool extend);
 Editor reduceEdit(Editor, const TextEdit&);
 
 using Advance = std::function<int(int pixels, char32_t previous, char32_t current)>;
-std::string fitLine(std::string_view, float width, int pixels, const Advance&);
+// Byte lengths of the retained ends, excluding the inserted ellipsis.
+struct LineEnds { std::size_t prefix=0, suffix=0; };
+std::string fitLine(std::string_view, float width, int pixels, const Advance&, LineEnds* = nullptr);
 std::string fitCaption(std::string_view,const LineCaption&,float width,int pixels,const Advance&);
 struct FieldLayout {
     ct_rect line;
@@ -27,8 +30,13 @@ struct FieldLayout {
     int first, caret, anchor, begin, end;
     std::size_t firstByte;
     bool hasSuffix;
+    // Only a blurred preview can have a gap. Its endpoints and the
+    // length refer to scalar offsets in the original text.
+    struct Gap { int start, end, length; };
+    std::optional<Gap> gap;
     float x(int offset) const;
     int hit(float x) const;
+    void reveal(const RowSnapshot&, int position, const Advance&);
     bool canScroll(int direction) const;
     FieldLayout scroll(const RowSnapshot&, int direction, const Advance&) const;
 };
@@ -39,6 +47,7 @@ struct TextDrag {
     std::uint64_t id;
     FieldLayout layout;
     int last;
+    std::optional<float> pressX;
     int direction=0;
     std::uint64_t due=0;
     static void route(Column&, Input, const Advance&, std::uint64_t now);

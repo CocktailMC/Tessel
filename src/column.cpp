@@ -953,6 +953,7 @@ const detail::FieldLayout* detail::TextDrag::held(const Column& ui) {
 }
 bool detail::TextDrag::extend(Column& ui,int pos) {
     auto& active=ui.state->drag;
+    active->pressX.reset();
     if (active->last==pos) return true;
     // External edits end capture. Preserve it only for this gesture.
     auto drag=std::exchange(active,std::nullopt);
@@ -970,10 +971,13 @@ void detail::TextDrag::route(Column& ui,Input in,const Advance& measure,std::uin
         if (!row || s.capture || !s.composition.preedit.empty() || !row->editor->preedit.empty()) return;
         auto layout=layoutField(*row,measure);
         int pos=layout.hit(in.x);
+        layout.reveal(*row,pos,measure);
         if (ui.editText({EditKind::Place,{},pos,0,in.shift}))
-            s.drag=TextDrag{row->id,std::move(layout),pos};
+            s.drag=TextDrag{row->id,std::move(layout),pos,in.x};
     } else if (s.drag && (in.kind==Move || in.kind==Up)) {
-        if (!extend(ui,s.drag->layout.hit(in.x))) return;
+        // Reflow can put a different glyph under a stationary pointer.
+        // Extend only after horizontal motion or a timed scroll.
+        if (s.drag->pressX!=in.x && !extend(ui,s.drag->layout.hit(in.x))) return;
         if (in.kind==Up) { s.drag.reset(); return; }
         // Only actual motion into a margin arms the timer. Further motion
         // on that side must not postpone it indefinitely.

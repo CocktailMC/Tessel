@@ -11,7 +11,7 @@ static double estimatedAdvance(int px,char32_t cp) {
     return px*(cp<128 ? 0.6 : 1.);
 }
 static std::string fit(std::string_view label,float width,int px,const detail::Advance& measure,
-                       const LineCaption* caption) {
+                       const LineCaption* caption,detail::LineEnds* ends=nullptr) {
     using namespace detail;
     if (label.empty() || width<1) return {};
     // Match the integer width passed to native layout. Reserve at least a
@@ -111,11 +111,13 @@ static std::string fit(std::string_view label,float width,int px,const detail::A
     std::string result(label.substr(0,prefix));
     result+="…";
     result.append(label.substr(head.size()));
+    if (ends) *ends={prefix,label.size()-head.size()};
     return result;
 }
 
-std::string detail::fitLine(std::string_view label,float width,int px,const Advance& measure) {
-    return fit(label,width,px,measure,nullptr);
+std::string detail::fitLine(std::string_view label,float width,int px,const Advance& measure,LineEnds* ends) {
+    if (ends) *ends={};
+    return fit(label,width,px,measure,nullptr,ends);
 }
 std::string detail::fitCaption(std::string_view label,const LineCaption& caption,float width,int px,const Advance& measure) {
     bool valid=!caption.title.empty() && label.starts_with(caption.title);

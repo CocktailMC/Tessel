@@ -160,12 +160,18 @@ Editor reduceEdit(Editor state,const TextEdit& e) {
 }
 
 float FieldLayout::x(int offset) const {
+    if (gap && offset>gap->start) {
+        if (offset<gap->end) return line.x+(stops[gap->start]+stops[gap->start+1])/2;
+        offset-=gap->end-gap->start-1;
+    }
     return line.x+stops[std::clamp(offset-first,0,int(stops.size())-1)];
 }
 int FieldLayout::hit(float x) const {
-    for (std::size_t i=1;i<stops.size();++i)
-        if (x<line.x+(stops[i-1]+stops[i])/2) return first+int(i)-1;
-    return first+int(stops.size())-1;
+    std::size_t i=0;
+    while (i+1<stops.size() && x>=line.x+(stops[i]+stops[i+1])/2) ++i;
+    int pos=first+int(i);
+    if (gap && pos>gap->start) pos+=gap->end-gap->start-1;
+    return pos;
 }
 // The caller supplies a scalar offset and its corresponding UTF-8 boundary.
 // Fit backwards from the right edge or start exactly at the left edge.
@@ -209,6 +215,21 @@ static void fitField(FieldLayout& out,std::string_view display,int pixels,const 
     }
     out.visible=display.substr(begin,end-begin);
     out.hasSuffix=end<display.size();
+}
+void FieldLayout::reveal(const RowSnapshot& row,int position,const Advance& measure) {
+    if (!gap) return;
+    // A drag needs contiguous stops. Keep the clicked end in view when
+    // replacing the preview with the original text.
+    FieldLayout next{};
+    next.line=line;
+    next.anchor=anchor;
+    next.caret=position;
+    if (position>=gap->end) {
+        next.first=gap->length;
+        next.firstByte=row.text.size();
+    }
+    fitField(next,row.text,row.pixels,measure,true);
+    *this=std::move(next);
 }
 bool FieldLayout::canScroll(int direction) const {
     return line.w>0 && (direction<0 ? first>0 : direction>0 && hasSuffix);
@@ -269,9 +290,42 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     // Keep both ends of a selection visible when they fit, even on a
     // backwards drag. Composition always follows the IME caret.
     int edge=edit.preedit.empty() ? std::max(out.caret,out.anchor) : out.caret;
+    // Keep a click near the end stable after release. Fitting only up to
+    // the caret would immediately hide the character on its right.
+    if (row.focused && !composing && out.caret==out.anchor &&
+        edge>count-edge && edge<count && count-edge<=out.line.w) {
+        FieldLayout tail{};
+        tail.line=out.line;
+        tail.first=tail.caret=count;
+        tail.firstByte=display.size();
+        fitField(tail,display,row.pixels,measure,true);
+        if (tail.first<=edge) {
+            tail.caret=tail.anchor=edge;
+            return tail;
+        }
+    }
     out.first=row.focused ? edge : 0;
     out.firstByte=out.first==count ? display.size() : byteAt(display,out.first);
     fitField(out,display,row.pixels,measure,true);
+    if (!row.focused && !composing && out.hasSuffix) {
+        LineEnds ends;
+        auto shortened=fitLine(display,out.line.w,row.pixels,measure,&ends);
+        // A literal ellipsis may occur in either end. Use the boundaries
+        // from fitting, never the spelling of the preview.
+        auto head=validateText(display.substr(0,ends.prefix));
+        auto tail=validateText(display.substr(display.size()-ends.suffix));
+        if (head>=2 && tail>=2) {
+            FieldLayout preview{};
+            preview.line=out.line;
+            preview.caret=out.caret;
+            preview.anchor=out.anchor;
+            fitField(preview,shortened,row.pixels,measure,false);
+            if (!preview.hasSuffix) {
+                preview.gap=FieldLayout::Gap{head,count-tail,count};
+                return preview;
+            }
+        }
+    }
     return out;
 }
 void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout) {
@@ -289,6 +343,7 @@ void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout) {
         p.rounded({std::min(x,a),line.y,std::abs(x-a),h},0xc6e9e3,1);
     }
     if (row.text.empty() && row.editor->preedit.empty()) p.text(line,row.name,row.pixels,0x637a77,false);
+    else if (layout.gap) p.singleLine(line,row.text,row.pixels,row.color,false);
     else p.text(line,layout.visible,row.pixels,row.color,false);
     if (row.focused) {
         if (layout.end>layout.begin) {
