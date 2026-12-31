@@ -48,27 +48,51 @@ std::pair<int,int> AccessibleText::selection() const {
     return std::minmax(anchor,caret);
 }
 
+static int scalarCount(std::string_view validated) {
+    int count=0;
+    while (validated.size()>=8) {
+        count+=scalarStartsIn8(validated.data());
+        validated.remove_prefix(8);
+    }
+    for (auto byte:validated) count+=!continuationByte(byte);
+    return count;
+}
+
 TextChange AccessibleText::changeFrom(const AccessibleText& before) const {
-    // Trim equal scalars at both ends. UTF-8 encodings of distinct characters
-    // can share leading or trailing bytes.
     std::string_view a(before.value), b(value);
-    int start=0;
-    while (!a.empty() && !b.empty()) {
-        auto prev=a, next=b;
-        if (nextScalar(prev)!=nextScalar(next)) break;
-        a=prev;
-        b=next;
-        ++start;
+    auto source=a.size()<=b.size() ? a : b;
+    int total=a.size()<=b.size() ? before.count : count;
+    // Match the prefix first, even with repeated text. Round both matches
+    // inward to scalar boundaries before counting or exposing any bytes.
+    constexpr std::size_t block=256;
+    std::size_t prefix=0,suffix=0;
+    while (source.size()-prefix>=block && a.substr(prefix,block)==b.substr(prefix,block)) prefix+=block;
+    while (prefix<source.size() && a[prefix]==b[prefix]) ++prefix;
+    if (prefix==source.size()) return {total,before.count,count,prefix,0};
+    while (prefix && continuationByte(a[prefix])) --prefix;
+    auto limit=source.size()-prefix;
+    while (limit-suffix>=block &&
+           a.substr(a.size()-suffix-block,block)==b.substr(b.size()-suffix-block,block)) suffix+=block;
+    while (suffix<limit && a[a.size()-suffix-1]==b[b.size()-suffix-1]) ++suffix;
+    while (suffix && continuationByte(a[a.size()-suffix])) --suffix;
+
+    // Use the shorter version's known count to skip its largest region.
+    int start,tail;
+    if (source.size()==std::size_t(total)) {
+        start=int(prefix);
+        tail=int(suffix);
+    } else {
+        auto left=source.substr(0,prefix), right=source.substr(source.size()-suffix);
+        auto middle=source.substr(prefix,limit-suffix);
+        if (prefix>suffix && prefix>middle.size()) {
+            tail=scalarCount(right);
+            start=total-tail-scalarCount(middle);
+        } else {
+            start=scalarCount(left);
+            tail=suffix>middle.size() ? total-start-scalarCount(middle) : scalarCount(right);
+        }
     }
-    int suffix=0;
-    while (!a.empty() && !b.empty()) {
-        auto tail=lastScalarBytes(a);
-        if (tail!=lastScalarBytes(b)) break;
-        a.remove_suffix(tail.size());
-        b.remove_suffix(tail.size());
-        ++suffix;
-    }
-    return {start,before.count-suffix,count-suffix};
+    return {start,before.count-tail,count-tail,prefix,suffix};
 }
 
 namespace {

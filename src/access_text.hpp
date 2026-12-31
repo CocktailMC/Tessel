@@ -6,6 +6,12 @@ namespace tessel::detail {
 // into the accessibility tree or emit change events for uncommitted input.
 struct TextChange {
     int start, oldEnd, newEnd;
+    // Both versions have these same unchanged byte ranges. Extract one
+    // null-terminated event payload at a time without seeking by scalar again.
+    std::size_t prefix, suffix;
+    std::string fragment(const std::string& value) const {
+        return value.substr(prefix,value.size()-prefix-suffix);
+    }
 };
 struct AccessibleText {
     std::string value;

@@ -100,6 +100,39 @@ def verify_text(rows):
     print("AT-SPI Flow text value and insertion events passed")
 
 
+def verify_changed_ranges(query):
+    # The matching ends include partial UTF-8 bytes of two different emoji.
+    # The edit straddles a block boundary in each direction.
+    left, right = "文é🍵/" * 51, "尾" * 85
+    before, after = left + "🍵" + right, left + "🌵" + right
+    events = []
+
+    def changed(event, data):
+        if event.source == query:
+            events.append((event.type, event.detail1, event.detail2, event.any_data))
+
+    listener = Atspi.EventListener.new(changed, None)
+    assert query.get_character_count() == 0
+    assert listener.register("object:text-changed")
+    try:
+        for value in (before, after, after, left + "🌵🌵" + right, after, ""):
+            assert query.set_text_contents(value)
+            wait_for(lambda: Atspi.Text.get_text(query, 0, -1) == value)
+        insert, delete = "object:text-changed:insert", "object:text-changed:delete"
+        wait_for(lambda: (delete, 0, len(after), after) in events)
+        assert events == [
+            (insert, 0, len(before), before),
+            (delete, len(left), 1, "🍵"),
+            (insert, len(left), 1, "🌵"),
+            (insert, len(left) + 1, 1, "🌵"),
+            (delete, len(left) + 1, 1, "🌵"),
+            (delete, 0, len(after), after),
+        ], events
+    finally:
+        listener.deregister("object:text-changed")
+    print("AT-SPI UTF-8 replacement offsets, payloads and event order passed")
+
+
 def verify_flow_search(window, rows):
     query = rows["query/field"]
     assert query.is_editable_text()
@@ -132,6 +165,7 @@ def verify_flow_search(window, rows):
     assert query.set_text_contents("")
     wait_for(lambda: rows["items/matches"].get_name() == "共 100000 行")
     assert rows["items/chosen"].get_name() == "已选第 42 行    绿色 #42"
+    verify_changed_ranges(query)
     print("AT-SPI Flow model search, stable selection and clearing passed")
 
 
@@ -247,6 +281,7 @@ def verify_search(rows):
     finally:
         for kind in watched:
             listener.deregister(kind)
+    verify_changed_ranges(query)
     print("AT-SPI text editing, events, filtering, list selection and focus return passed")
 
 

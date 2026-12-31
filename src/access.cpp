@@ -222,13 +222,13 @@ class Atspi final : public Accessibility {
         const auto& t=*o.field;
         auto path=o.path.c_str();
         if (t.value!=before.value) {
-            auto [start,oldEnd,newEnd]=t.changeFrom(before);
-            if (oldEnd>start)
+            auto change=t.changeFrom(before);
+            if (change.oldEnd>change.start)
                 sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextChanged","siiva{sv}","delete",
-                                   start,oldEnd-start,"s",before.slice(start,oldEnd).c_str(),0);
-            if (newEnd>start)
+                                   change.start,change.oldEnd-change.start,"s",change.fragment(before.value).c_str(),0);
+            if (change.newEnd>change.start)
                 sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextChanged","siiva{sv}","insert",
-                                   start,newEnd-start,"s",t.slice(start,newEnd).c_str(),0);
+                                   change.start,change.newEnd-change.start,"s",change.fragment(t.value).c_str(),0);
         }
         if (t.caret!=before.caret)
             sd_bus_emit_signal(bus.ptr,path,objectEvent,"TextCaretMoved","siiva{sv}","",t.caret,0,"i",0,0);

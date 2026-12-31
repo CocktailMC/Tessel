@@ -1,15 +1,29 @@
 #pragma once
+#include <bit>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 
 namespace tessel::detail {
 inline bool singleLineScalar(char32_t cp) {
     return cp>=32 && (cp<127 || cp>159) && cp!=0x2028 && cp!=0x2029 && cp!=0xfffe && cp!=0xffff;
 }
+inline bool continuationByte(char byte) {
+    return (static_cast<unsigned char>(byte)&0xc0)==0x80;
+}
+// Eight available bytes of validated UTF-8, possibly unaligned or split
+// across scalars. A continuation has top bits 10 in either byte order.
+inline int scalarStartsIn8(const char* bytes) {
+    std::uint64_t word;
+    std::memcpy(&word,bytes,8);
+    auto continuations=word & ~(word<<1) & 0x8080808080808080ULL;
+    return 8-std::popcount(continuations);
+}
 // Last candidate in a non-empty string. An unvalidated suffix can contain
 // stray continuation bytes, so never look back more than four bytes.
 inline std::string_view lastScalarBytes(std::string_view bytes) {
     auto i=bytes.size()-1;
-    while (i && bytes.size()-i<4 && (static_cast<unsigned char>(bytes[i])&0xc0)==0x80) --i;
+    while (i && bytes.size()-i<4 && continuationByte(bytes[i])) --i;
     return bytes.substr(i);
 }
 // Consume one scalar. Layout replaces malformed input, editors also check validity.

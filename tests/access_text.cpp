@@ -36,13 +36,46 @@ void offsets() {
     for (auto before : {"","a","中文","前🍵后","前🍶后","前丵后","前あ后","多字节结尾"}) {
         for (auto after : {"","a","中文","前🍵后","前🍶后","前丵后","前あ后","字节结尾"}) {
             auto a=text(before), b=text(after);
-            auto [start,oldEnd,newEnd]=b.changeFrom(a);
+            auto change=b.changeFrom(a);
+            auto [start,oldEnd,newEnd,prefix,suffix]=change;
             CHECK(start>=0 && start<=oldEnd && start<=newEnd);
             CHECK(oldEnd<=a.count && newEnd<=b.count);
+            CHECK(prefix==a.slice(0,start).size() && suffix==b.slice(newEnd,-1).size());
+            CHECK(change.fragment(a.value)==a.slice(start,oldEnd));
+            CHECK(change.fragment(b.value)==b.slice(start,newEnd));
             CHECK(a.slice(0,start)+b.slice(start,newEnd)+a.slice(oldEnd,-1)==after);
             if (start<a.count && start<b.count) CHECK(a.character(start)!=b.character(start));
             if (start<oldEnd && start<newEnd) CHECK(a.character(oldEnd-1)!=b.character(newEnd-1));
         }
+    }
+}
+
+void changedRanges() {
+    auto verify=[](std::string left,std::string removed,std::string inserted,std::string right) {
+        auto a=text(left+removed+right), b=text(left+inserted+right);
+        auto change=b.changeFrom(a);
+        int offset=text(left).count;
+        CHECK(change.start==offset && change.oldEnd==offset+text(removed).count);
+        CHECK(change.newEnd==offset+text(inserted).count);
+        CHECK(change.fragment(a.value)==removed && change.fragment(b.value)==inserted);
+        auto reverse=a.changeFrom(b);
+        CHECK(reverse.start==offset && reverse.oldEnd==change.newEnd && reverse.newEnd==change.oldEnd);
+        CHECK(reverse.fragment(b.value)==inserted && reverse.fragment(a.value)==removed);
+    };
+    // Repeated scalars belong to the common prefix first, including an
+    // entire shorter value. Equal bytes inside a scalar are never trimmed.
+    verify("茶茶茶","","茶","尾");
+    verify("🍵🍵","🍵","","");
+    verify("甲","é","中🍵","乙");
+    for (int n:{0,1,7,8,9,253,254,255,256,257,511,512,513,65536}) {
+        auto run=std::string(n,'a');
+        verify(run,"🍵","🍶",run); // shared three-byte prefix
+        verify(run+"中","🍵","\u3375",run); // shared trailing bytes
+        verify(run,"🍵","🌵",run); // both ends of one scalar match
+        verify("文"+run,"a🍵Z","é","日志"+run);
+        verify("","新","x",run+"末");
+        verify(run+"尾","中","",run);
+        verify("🍵","x"+run+"y","字"+run+"Z","末");
     }
 }
 
@@ -129,6 +162,7 @@ void isolation() {
 
 int main() try {
     offsets();
+    changedRanges();
     editAndReplay();
     isolation();
 } catch (const std::exception& e) {

@@ -1,7 +1,6 @@
 #include "editor.hpp"
 #include "utf8.hpp"
 #include <algorithm>
-#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -56,14 +55,9 @@ std::size_t ValidatedText::byteAt(int offset) const {
     auto rest=bytes;
     bool backward=offset>count-offset;
     int skip=backward ? count-offset : offset;
-    // Count scalar starts in whole words. A continuation has top bits
-    // 10, independently of byte order. Eight starts need at least eight
-    // bytes, so the load never crosses the remaining span.
+    // Eight starts need at least eight bytes, so the load stays in bounds.
     while (skip>=8) {
-        std::uint64_t word;
-        std::memcpy(&word,rest.data()+(backward ? rest.size()-8 : 0),8);
-        auto continuations=word & ~(word<<1) & 0x8080808080808080ULL;
-        skip-=8-std::popcount(continuations);
+        skip-=scalarStartsIn8(rest.data()+(backward ? rest.size()-8 : 0));
         if (backward) rest.remove_suffix(8);
         else rest.remove_prefix(8);
     }
@@ -72,8 +66,7 @@ std::size_t ValidatedText::byteAt(int offset) const {
         return rest.size();
     }
     // A word can split a scalar whose start we already counted.
-    while (!rest.empty() && (static_cast<unsigned char>(rest.front())&0xc0)==0x80)
-        rest.remove_prefix(1);
+    while (!rest.empty() && continuationByte(rest.front())) rest.remove_prefix(1);
     return bytes.size()-rest.size()+detail::byteAt(rest,skip);
 }
 ValidatedText::Range ValidatedText::range(int first,int last) const {
