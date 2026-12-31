@@ -1,5 +1,6 @@
 #include <tessel/paint.hpp>
 #include "editor.hpp"
+#include "utf8.hpp"
 #include <iostream>
 
 using namespace tessel;
@@ -319,6 +320,55 @@ void scrollMetrics() {
     CHECK(line.visible=="abcd" && calls<=22);
 }
 
+void decodeScalars() {
+    std::string_view bytes="\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80"
+                           "\xef\xbf\xbd\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf";
+    bool valid=true;
+    for (char32_t cp:{0x7f,0x80,0x7ff,0x800,0xd7ff,0xe000,0xfffd,0xffff,0x10000,0x10ffff}) {
+        CHECK(!bytes.empty() && detail::nextScalar(bytes,&valid)==cp && valid);
+    }
+    CHECK(bytes.empty());
+    // A broken scalar consumes just its lead and any continuation bytes.
+    // The next letter must remain available to layout and glyph fallback.
+    for (auto bad:{"\x80","\xc0","\xc2","\xe2","\xe2\x82","\xf0\x9f\x8d","\xe0\x9f\xbf",
+                   "\xed\xa0\x80","\xf0\x8f\xbf\xbf","\xf4\x90\x80\x80","\xf5"}) {
+        auto text=std::string(bad)+"Z";
+        bytes=text;
+        valid=true;
+        CHECK(detail::nextScalar(bytes,&valid)==0xfffd && !valid && bytes=="Z");
+        CHECK(detail::nextScalar(bytes)==U'Z' && bytes.empty());
+        bytes=bad;
+        CHECK(detail::nextScalar(bytes)==0xfffd && bytes.empty());
+    }
+}
+
+void validateRuns() {
+    // Try every byte within and across two words at different alignments.
+    // Non-ASCII bytes here are isolated, never part of a valid sequence.
+    std::string storage(32,' ');
+    for (int offset=0;offset<8;++offset) {
+        auto text=std::string_view(storage).substr(offset,17);
+        for (int i=0;i<17;++i) {
+            for (int c=0;c<256;++c) {
+                storage[offset+i]=char(c);
+                if (c>=32 && c<=126) CHECK(detail::validateText(text)==17);
+                else reject([&]{detail::validateText(text);});
+            }
+            storage[offset+i]=' ';
+        }
+    }
+    for (int n=0;n<=25;++n) {
+        auto part=std::string(n,'~');
+        auto text=part+"é"+part+"中"+part+"🍵"+part;
+        CHECK(detail::validateText(text)==4*n+3);
+        CHECK(detail::byteAt(text,3*n+2)==std::size_t(3*n+5));
+        for (auto bad:{"\xc2\x80","\xc2\x9f","\xe2\x80\xa8","\xe2\x80\xa9",
+                       "\xef\xbf\xbe","\xef\xbf\xbf","\xc0\xaf","\xed\xa0\x80","\xf0\x9f"}) {
+            reject([&]{detail::validateText(part+bad+part);});
+        }
+    }
+}
+
 void scalarCountAfterReplacement() {
     detail::Editor state("A中🍵Z");
     auto apply=[&](TextEdit edit) {
@@ -519,6 +569,8 @@ int main() try {
     dragViewportAndCancellation();
     dragScroll();
     scrollMetrics();
+    decodeScalars();
+    validateRuns();
     scalarCountAfterReplacement();
     invalidAndLifecycle();
     privateMetadata();

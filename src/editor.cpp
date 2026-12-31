@@ -2,13 +2,39 @@
 #include "utf8.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <utility>
 
 namespace tessel::detail {
+static bool printableAscii(unsigned char byte) { return byte>=32 && byte<127; }
+
+// The caller has at least eight bytes. memcpy allows unaligned labels and
+// the repeated masks work in either byte order. A high bit marks non-ASCII.
+// For ASCII, adding one flags DEL and the first byte below space borrows
+// on subtraction, setting its high bit even if the borrow propagates.
+static bool printableWord(const char* data) {
+    std::uint64_t word;
+    std::memcpy(&word,data,sizeof word);
+    constexpr std::uint64_t ones=0x0101010101010101ULL;
+    return ((word | (word+ones) | (word-32*ones)) & (128*ones))==0;
+}
+
 int validateText(std::string_view bytes) {
     bool valid=true;
     int count=0;
     while (!bytes.empty()) {
+        if (printableAscii(bytes.front())) {
+            std::size_t n=0;
+            while (bytes.size()-n>=8 && printableWord(bytes.data()+n)) n+=8;
+            while (n<bytes.size() && printableAscii(bytes[n])) ++n;
+            if (n>std::size_t(std::numeric_limits<int>::max()-count))
+                throw std::length_error("text too long");
+            count+=int(n);
+            bytes.remove_prefix(n);
+            if (bytes.empty()) break;
+        }
         auto cp=nextScalar(bytes,&valid);
         if (!valid || !singleLineScalar(cp))
             throw std::invalid_argument("expected single-line UTF-8");

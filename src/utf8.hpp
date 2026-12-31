@@ -19,17 +19,28 @@ inline char32_t nextScalar(std::string_view& bytes, bool* valid=nullptr) {
     bytes.remove_prefix(1);
     if (lead<128) return lead;
     if (lead<0xc2 || lead>0xf4) return invalid();
-    int n=lead<0xe0 ? 1 : lead<0xf0 ? 2 : 3;
-    char32_t cp=lead & (0x7f >> (n+1));
-    for (int i=0; i<n; ++i) {
-        if (bytes.empty()) return invalid();
+    // Keep the next lead byte available when a continuation is missing.
+    auto continuation=[&](char32_t& cp) {
+        if (bytes.empty()) return false;
         unsigned char b=bytes.front();
-        if ((b&0xc0)!=0x80) return invalid();
+        if ((b&0xc0)!=0x80) return false;
         bytes.remove_prefix(1);
         cp=(cp<<6)|(b&63);
+        return true;
+    };
+    if (lead<0xe0) {
+        char32_t cp=lead&31;
+        return continuation(cp) ? cp : invalid();
     }
-    if ((n==2 && cp<0x800) || (n==3 && cp<0x10000) ||
-        cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return invalid();
+    if (lead<0xf0) {
+        char32_t cp=lead&15;
+        if (!continuation(cp) || !continuation(cp) || cp<0x800 || (cp>=0xd800 && cp<=0xdfff))
+            return invalid();
+        return cp;
+    }
+    char32_t cp=lead&7;
+    if (!continuation(cp) || !continuation(cp) || !continuation(cp) || cp<0x10000 || cp>0x10ffff)
+        return invalid();
     return cp;
 }
 }

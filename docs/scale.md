@@ -185,6 +185,45 @@ cmake --build build-bench --target search_bench -j2
 
 重复分隔符较多的查询受益最大，`42.cpp` 的变化很小。同机短标签 `--panel` 搜索“行”的中位数从 11,499 降到 10,731 微秒。百万行路径的解析和建模中位数分别为 378,426 和 378,331 微秒，进程峰值常驻内存中位数为 251,788 和 251,912 KiB，包含生成的输入字符串。部分查询仍超过 60 Hz 下每帧约 16.7 毫秒的预算。
 
+### 文件加载耗时
+
+用 `./build-bench/search_bench --load 列表.txt` 测量本地文件。每次创建一张新图，只对 `Graph::modelFile` 计时，涵盖读文件、单行 UTF-8 校验和创建模型源。每次读取后核对行数并释放图。输出包括行数、第一次读取耗时和后五次的中位数，单位为微秒。文件在测量期间应保持不变。首次读取也可能命中系统文件缓存。
+
+列表、输入框和辅助技术共用单行文本校验。连续的可打印 ASCII 可以每次检查 8 字节，按字节累计标量数。遇到其他字符时，解码器按 UTF-8 序列长度检查后续字节和码点范围。控制字符、非法编码和断开的多字节序列仍会报错。即使查询只匹配第一行，后续行也会完整校验。
+
+在 Linux x86-64 上用 GCC 16.2 和 Release 构建，将同一个基准程序分别连接到 `90b1151` 和优化后的 Flow 库。每份文件含一百万行，以 CRLF 结尾。每版运行三次，表中取各项的中位数，单位为毫秒。中英文路径的重复读取耗时下降约 32%，两版进程的峰值常驻内存均约 150 MiB。加载仍是同步操作，耗时受存储、缓存和文本分布影响。
+
+| 数据 | 文件字节 | 原版首次 / 重复 | 优化后首次 / 重复 |
+|---|---:|---:|---:|
+| `行号 #` 加行号 | 15,888,896 | 78.8 / 78.3 | 63.1 / 63.4 |
+| ASCII 路径 | 98,888,896 | 374.5 / 366.3 | 185.0 / 174.3 |
+| 中英文路径 | 101,029,503 | 402.3 / 354.2 | 288.3 / 240.4 |
+| 每行 27 个汉字 | 83,000,000 | 370.3 / 359.8 | 315.6 / 307.4 |
+
+用 Python 3 可按顺序生成并测量这四份文件。每轮复用同一临时路径。
+
+```sh
+python3 - <<'PY'
+import subprocess, tempfile
+from pathlib import Path
+
+def mixed(i):
+    base = f"/home/dev/工作区/Tessel/项目/文档与示例/modules/package-{i % 128}"
+    return base + (f"/include/模型/控件_{i}.hpp" if i % 2 else f"/src/界面/控件_{i}.cpp")
+
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "rows.txt"
+    for label in (lambda i: f"行号 #{i}",
+                  lambda i: "/home/dev/" + "lib/" * 16 + f"include/file_{i}.hpp",
+                  mixed, lambda i: "开发工具与使用说明" * 3):
+        with path.open("w", encoding="utf-8", newline="\r\n") as out:
+            for i in range(1, 1000001):
+                print(label(i), file=out)
+        print(path.stat().st_size, "bytes", flush=True)
+        subprocess.run(["./build-bench/search_bench", "--load", path], check=True)
+PY
+```
+
 ### 文件加载峰值内存
 
 文件搜索使用 `ListModel::fromFile`。它先计数，再按 64 KiB 分块填充预留的行表。这样可以省掉原始文件副本和行表扩容时的临时副本，代价是多读一遍。文件应在两次扫描期间保持不变。虚拟化只限制可见行的布局和绘制开销，完整模型仍驻留内存。

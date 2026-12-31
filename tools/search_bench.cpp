@@ -24,6 +24,25 @@ std::string_view editName(Edit edit) {
 
 enum class Mode { List, Panel, History, Paths };
 
+void benchLoad(const char* path) {
+    // Time the file source alone. Drop each graph before loading the next
+    // one, and report the first pass separately from repeated reads.
+    std::array<int64_t,6> times{};
+    size_t rows=0;
+    for (size_t i=0;i<times.size();++i) {
+        Graph g;
+        auto start=Clock::now();
+        auto data=g.modelFile("data",path);
+        times[i]=elapsed(start);
+        g.validate();
+        auto count=g.modelSize(data);
+        if (i && count!=rows) throw std::runtime_error("row count changed between reads");
+        rows=count;
+    }
+    std::sort(times.begin()+1,times.end());
+    std::cout<<"rows\tfirst_us\trepeat_p50_us\n"<<rows<<'\t'<<times[0]<<'\t'<<times[3]<<'\n';
+}
+
 void bench(int count,Mode mode) {
     Graph g;
     bool withPanel=mode!=Mode::List;
@@ -131,11 +150,15 @@ void bench(int count,Mode mode) {
 }
 
 int main(int argc,char** argv) try {
+    if (argc==3 && std::string_view(argv[1])=="--load") {
+        benchLoad(argv[2]);
+        return 0;
+    }
     Mode mode=Mode::List;
     if (argc==2 && std::string_view(argv[1])=="--panel") mode=Mode::Panel;
     else if (argc==2 && std::string_view(argv[1])=="--history") mode=Mode::History;
     else if (argc==2 && std::string_view(argv[1])=="--paths") mode=Mode::Paths;
-    else if (argc!=1) throw std::invalid_argument("search_bench [--panel|--history|--paths]");
+    else if (argc!=1) throw std::invalid_argument("search_bench [--panel|--history|--paths|--load FILE]");
     bench(100000,mode);
     bench(1000000,mode);
 } catch (const std::exception& e) {

@@ -288,6 +288,15 @@ def verify_files(exes):
         reject(source, "", message=b"line 1")
         source.write_bytes(b"x" * (block - 1) + b"\n")
         pick("", "", "2")
+        # A long printable prefix must not hide a control in the same
+        # machine word, even on a line that the query would never select.
+        path = " ~目录/" + "package-" * 12 + "🍵/header.hpp~ "
+        prefix = ("\ufeff" + path + "\r\n\n").encode()
+        source.write_bytes(prefix + b" ~" * 64)
+        pick("1\t" + path + "\n", "header")
+        for control in (b"\x1f", b"\x7f", b"\xc2\x9f", b"\xe2\x80\xa9"):
+            source.write_bytes(prefix + b"x" * 63 + control + b" " * 32)
+            reject(source, "header", message=b"line 3")
         fixture = "\ufeff 前后空格 \r\n蓝🍵\r\n\n蓝🍵\n<&>ABC\n尾行".encode()
         source.write_bytes(fixture)
         pick("1\t 前后空格 \n", "")
