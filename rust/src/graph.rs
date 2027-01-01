@@ -734,6 +734,14 @@ impl Graph {
     pub fn redo_text(&mut self) -> Result<bool> {
         self.send_edit(17, "", -1, 0, false)
     }
+    /// Move to the start of the segment on the left, optionally keeping the anchor.
+    pub fn segment_left(&mut self, extend: bool) -> Result<bool> {
+        self.send_edit(24, "", -1, 0, extend)
+    }
+    /// Move to the end of the segment on the right, optionally keeping the anchor.
+    pub fn segment_right(&mut self, extend: bool) -> Result<bool> {
+        self.send_edit(25, "", -1, 0, extend)
+    }
     fn send_edit(
         &mut self,
         kind: u32,
@@ -981,6 +989,30 @@ fn committed_text_and_transient_composition() -> Result<()> {
     assert_eq!(g.read(count.value)?, 2);
     assert!(!g.needs_update()?);
     assert_eq!(initial, "红");
+    Ok(())
+}
+
+#[test]
+fn segment_selection_and_replay() -> Result<()> {
+    let mut g = Graph::new()?;
+    let field = g.text_field("q", "搜索", "")?;
+    g.record(true)?;
+    g.update(320, 140)?;
+    assert!(!g.segment_left(false)?);
+    g.route(Input::Tab, 0., 0., false, false)?;
+    assert!(g.edit_text(TextEdit::Insert("文档/a🍵.md"))?);
+    assert!(g.segment_left(false)? && g.segment_left(false)?);
+    assert!(g.segment_right(true)?);
+    assert!(g.edit_text(TextEdit::Insert("报告"))?);
+    g.update(320, 140)?;
+    assert_eq!(g.read_text(field.value)?, "文档/报告.md");
+    let tape = g.stop()?;
+    assert!(String::from_utf8_lossy(&tape).contains("\ntext 8 5 0 1 0:\n"));
+    let mut copy = Graph::new()?;
+    let other = copy.text_field("q", "搜索", "")?;
+    copy.replay(&tape)?;
+    assert_eq!(copy.read_text(other.value)?, g.read_text(field.value)?);
+    assert_eq!(copy.inspect(true)?, g.inspect(true)?);
     Ok(())
 }
 

@@ -104,8 +104,19 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             break;
         case SDLK_BACKSPACE: return c.editText({EditKind::Backspace});
         case SDLK_DELETE: return c.editText({EditKind::DeleteForward});
-        case SDLK_LEFT: return c.editText({EditKind::Left,{},-1,0,key.shift});
-        case SDLK_RIGHT: return c.editText({EditKind::Right,{},-1,0,key.shift});
+        case SDLK_LEFT: case SDLK_RIGHT: {
+#ifdef __APPLE__
+            constexpr auto segment=SDL_KMOD_ALT;
+#else
+            constexpr auto segment=SDL_KMOD_CTRL;
+#endif
+            auto mods=e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT|SDL_KMOD_MODE);
+            if (mods & ~segment) return false; // Includes AltGr and Ctrl+Alt.
+            bool left=e.key.key==SDLK_LEFT;
+            auto kind=mods ? (left ? EditKind::SegmentLeft : EditKind::SegmentRight)
+                           : (left ? EditKind::Left : EditKind::Right);
+            return c.editText({kind,{},-1,0,key.shift});
+        }
         case SDLK_UP: key.kind=ArrowUp; break;
         case SDLK_DOWN: key.kind=ArrowDown; break;
         case SDLK_PAGEUP: key.kind=PageUp; break;

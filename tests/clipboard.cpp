@@ -112,6 +112,32 @@ void failureAndFocus() {
     CHECK(!ui.clipboard(Paste,clip) && !ui.clipboard(Cut,clip));
 }
 
+void pendingSegments() {
+    App a;
+    Memory clip;
+    auto& ui=a.ui;
+    ui.record(true);
+    a.update();
+    ui.route({InputKind::Tab});
+    clip.value="Docs/设计🍵.md";
+    CHECK(ui.clipboard(Paste,clip));
+    CHECK(ui.editText({SegmentLeft}) && ui.editText({SegmentLeft}));
+    CHECK(ui.editText({SegmentRight,{},-1,0,true}));
+    CHECK(ui.clipboard(Copy,clip) && clip.value=="设计🍵");
+    CHECK(ui.editText({Insert,"新"}) && ui.editText({Undo}));
+    CHECK(ui.clipboard(Copy,clip) && clip.value=="设计🍵");
+    CHECK(ui.editText({Redo}) && ui.editText({SegmentRight}));
+    CHECK(ui.editText({SegmentLeft,{},-1,0,true}));
+    CHECK(ui.clipboard(Copy,clip) && clip.value=="md");
+    CHECK(a.g.frame()==0 && a.inserted.empty());
+    CHECK(a.update().editor==TextView{9,7});
+    CHECK(a.g.read(a.field.value)=="Docs/新.md" && a.filters==2);
+    CHECK(a.inserted==std::vector<std::string>{"Docs/设计🍵.md","新"});
+    App copy;
+    copy.ui.replay(a.g.stopRecording());
+    CHECK(copy.ui.inspect(true)==ui.inspect(true) && copy.inserted.empty());
+}
+
 void rewiredSelection() {
     App a;
     Memory clip;
@@ -130,6 +156,7 @@ void rewiredSelection() {
     CHECK(a.ui.editText({SelectAll}) && a.ui.clipboard(Copy,clip));
     CHECK(clip.value=="内容");
     a.g.rewire(a.g.revision(),serial,"search/edit.out",Policy::Deferred);
+    CHECK(!a.ui.editText({SegmentLeft}));
     CHECK(!a.ui.clipboard(Paste,clip) && !clip.reads);
 }
 
@@ -232,6 +259,7 @@ void longText() {
 int main() try {
     batchAndReplay();
     failureAndFocus();
+    pendingSegments();
     rewiredSelection();
     resultRows();
     virtualRows();

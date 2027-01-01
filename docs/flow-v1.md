@@ -122,6 +122,8 @@ int main() {
 |---|---|---|---|
 | 创建输入框 | `ctg_text_field` | `textField` | `text_field` |
 | 投递编辑操作 | `ctg_edit_text` | `editText` 和 `Edit` | `edit_text` 和 `TextEdit` |
+| 按段向左移动 | `CTG_EDIT_SEGMENT_LEFT` | `editText(Edit::SegmentLeft)` | `segment_left(false)?` |
+| 按段向右扩选 | `CTG_EDIT_SEGMENT_RIGHT` 配合 `CTG_SHIFT` | `editText(Edit::SegmentRight, {}, -1, 0, true)` | `segment_right(true)?` |
 | 撤销和重做 | `CTG_EDIT_UNDO`、`CTG_EDIT_REDO` | `editText(Edit::Undo)`、`editText(Edit::Redo)` | `undo_text()?`、`redo_text()?` |
 | 接线 | `ctg_wire_text_value`、`ctg_wire_text_event` | `wire` | `wire_text_value`、`wire_text_event` |
 | 读取已确认文本 | `ctg_read_text` | `read` | `read_text` |
@@ -136,6 +138,7 @@ int main() {
 - 光标、选区、预编辑起点、选中长度及字符统计均按 Unicode 标量计算。`CTG_EDIT_COMPOSE` 设置预编辑，起点 -1 表示末尾，空串取消。`CTG_EDIT_INSERT` 提交片段并替换当前选区。`CTG_EDIT_PLACE` 按起点移动，方向键、Home、End 和 Place 可通过 `CTG_SHIFT` 扩选。完整行为见[单行输入框](text-input.md#路由与绘制)。
 - 三种语言的原生窗口都支持[长查询预览](text-input.md#长查询预览)和[鼠标拖选](text-input.md#鼠标拖选)。从预览末尾重新定位或拖选时，录制中的 Place 编辑保存原文的标量偏移。直接调用 `ctg_route` 时，指针坐标只用于行命中和交互路由。自定义后端需按字体测量结果调用 `ctg_edit_text`，拖动时附加 `CTG_SHIFT`。
 - 先调用一次 `update` 建立视图，再通过 Tab、指针或焦点域聚焦。编辑返回成功时还要检查 `accepted`，C++ 和 Rust 对应布尔返回值。没有焦点、空插入或预编辑期间被抑制的操作返回假。
+- [按段移动和扩选](text-input.md#按段移动和扩选)使用编辑编号 24 和 25。C 调用示例为 `ctg_edit_text(g, CTG_EDIT_SEGMENT_RIGHT, (ctg_bytes){0}, -1, 0, CTG_SHIFT, &accepted)`。只接受空文本、起点 -1 或 0、长度 0，标志可选 `CTG_SHIFT`。调用需要新版库。录制只保存解析后的 Place 编辑，已有支持 Place 的客户端可以回放。
 - [撤销和重做](text-input.md#撤销和重做)通过 `ctg_edit_text` 的编辑编号 16 和 17 发送。C 调用示例为 `ctg_edit_text(g, CTG_EDIT_UNDO, (ctg_bytes){0}, -1, 0, 0, &accepted)`。历史为空时仍可接收命令。旧编号和函数签名不变。使用这两个编号或回放包含它们的录制时需要新版库。
 - C++20、C23 和 Rust 2024 的原生窗口共用[剪贴板快捷键](text-input.md#剪贴板与长文本)。剪切和粘贴沿用 `CTG_EDIT_BACKSPACE` 与 `CTG_EDIT_INSERT`，不增加录制指令。无窗口回放无需系统剪贴板。
 - 首次布局、预编辑变化和单独调用 `tick` 提交新图状态后，`ctg_needs_update` 都会报告需要刷新。此时图的 `pending` 可以为零。用 `update` 发布视图，`inspect(true)` 可读取选区和预编辑内容。

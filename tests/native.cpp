@@ -70,9 +70,11 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
 #ifdef __APPLE__
     constexpr auto shortcut=SDL_KMOD_LGUI;
     constexpr auto other=SDL_KMOD_LCTRL;
+    constexpr auto segment=SDL_KMOD_LALT;
 #else
     constexpr auto shortcut=SDL_KMOD_LCTRL;
     constexpr auto other=SDL_KMOD_LGUI;
+    constexpr auto segment=SDL_KMOD_LCTRL;
 #endif
     auto& t=*static_cast<TextTest*>(ptr);
     auto& row=view.rows.at(0);
@@ -121,13 +123,15 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 4:
         if (row.editor->preedit.empty()) return false;
         require(row.editor->preedit=="ni" && row.text=="浅蓝色","unexpected second composition");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,false,segment|SDL_KMOD_LSHIFT);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_Z,false,shortcut);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_BACKSPACE);
         push(SDL_EVENT_KEY_DOWN,0,SDLK_ESCAPE);
         break;
     case 5:
         if (!row.editor->preedit.empty()) return false;
-        require(row.focused && row.text=="浅蓝色" && row.editor->caret==2 && t.g.read(t.submit.value)==1,
+        require(row.focused && row.text=="浅蓝色" && row.editor->anchor==2 &&
+                row.editor->caret==2 && t.g.read(t.submit.value)==1,
                 "cancelling preedit changed the committed value");
         sendText("hao",true);
         break;
@@ -257,6 +261,31 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
 #else
         require(row.editor->caret==t.dragEnd,"Ctrl+Y failed to redo in the same batch");
 #endif
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_A,false,shortcut);
+        sendText("文档/a🍵.md");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,false,segment|SDL_KMOD_CAPS);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,true,segment);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RIGHT,false,segment|SDL_KMOD_LSHIFT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,false,SDL_KMOD_LCTRL|SDL_KMOD_RALT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RIGHT,false,segment|SDL_KMOD_MODE);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,false,other);
+        break;
+    case 24:
+        require(row.focused && row.text=="文档/a🍵.md" && row.editor->anchor==3 && row.editor->caret==5,
+                "segment navigation lost the pasted path or misread modifiers");
+        sendText("报告");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_LEFT,false,segment);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RIGHT,false,SDL_KMOD_LSHIFT);
+        break;
+    case 25:
+        require(row.text=="文档/报告.md" && row.editor->anchor==3 && row.editor->caret==4,
+                "single-scalar movement changed after segment replacement");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RIGHT,false,segment);
+        break;
+    case 26:
+        require(view.rows[1].focused && row.editor->anchor==3 && row.editor->caret==4,
+                "segment movement reached an unfocused field");
         ++t.step;
         return true;
     }
@@ -451,7 +480,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==24 ? 0 : 1;
+    return text.step==27 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

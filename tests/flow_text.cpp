@@ -46,6 +46,26 @@ struct Form {
     void draw() { g.update(300,240); }
 };
 
+void segmentSelection() {
+    Graph g;
+    auto field=g.textField("q","搜索");
+    g.record(true);
+    g.update(320,140);
+    g.route(CTG_TAB);
+    CHECK(g.editText(Edit::Insert,"文档/a🍵.md"));
+    CHECK(g.editText(Edit::SegmentLeft) && g.editText(Edit::SegmentLeft));
+    CHECK(g.editText(Edit::SegmentRight,{},-1,0,true));
+    CHECK(g.editText(Edit::Insert,"报告"));
+    g.update(320,140);
+    CHECK(g.read(field.value)=="文档/报告.md");
+    auto tape=g.stop();
+    CHECK(tape.find("\ntext 8 5 0 1 0:\n")!=tape.npos);
+    Graph copy;
+    auto other=copy.textField("q","搜索");
+    copy.replay(tape);
+    CHECK(copy.read(other.value)==g.read(field.value) && copy.inspect(true)==g.inspect(true));
+}
+
 void test() {
     Form f;
     auto& g=f.g;
@@ -101,6 +121,7 @@ void test() {
 
 int main() try {
     pendingView();
+    segmentSelection();
     test();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

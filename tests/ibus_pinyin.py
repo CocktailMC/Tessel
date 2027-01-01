@@ -62,8 +62,8 @@ class Keyboard:
             if children:
                 self.x.XFree(children)
 
-    def key(self, symbol, modifier=None):
-        keys = [modifier, symbol] if modifier else [symbol]
+    def key(self, symbol, *modifiers):
+        keys = [*modifiers, symbol]
         codes = [self.x.XKeysymToKeycode(self.display, c.c_ulong(key)) for key in keys]
         if not all(codes):
             raise RuntimeError(f"Missing X keycode for {keys}")
@@ -167,6 +167,12 @@ class Keyboard:
         # Its offset must include the entire folded middle.
         time.sleep(0.35)
         self.click(window, 445, 46)
+        # Skip the extension, then select just the filename stem.
+        self.key(0xff51, ctrl)
+        self.key(0xff51, ctrl)
+        self.key(0xff53, ctrl, shift)
+        self.key(ord("c"), ctrl)
+        wait_for(lambda: clipboard.wait_for_text() == "说明🍵", process, "selected path segment")
         self.key(0xff54)
         time.sleep(0.35)
         return suffix
@@ -196,7 +202,7 @@ def verify(tape, suffix):
     last = None
     selected = False
     dragged = False
-    reopened = False
+    reopened = []
     scrolled = []
     for line in lines:
         if not line.startswith("view "):
@@ -212,8 +218,10 @@ def verify(tape, suffix):
             assert rows[3]["text"] == LONG_ROW
             if focused and rows[2]["text"] != "尚未选择":
                 assert rows[2]["text"] == "已选第 100000 行    " + LONG_ROW
-                assert not preedit and field["anchor"] == field["caret"] == len(query), field
-                reopened = True
+                assert not preedit
+                selection = (field["anchor"], field["caret"])
+                if not reopened or reopened[-1] != selection:
+                    reopened.append(selection)
             elif focused:
                 assert field["anchor"] == len(query)
                 caret = field["caret"]
@@ -241,7 +249,9 @@ def verify(tape, suffix):
         last = rows
     assert dragged, "Missing backward pointer selection"
     assert selected, "No selection after Find from the last result"
-    assert reopened, "Missing click at the end of the blurred query"
+    end = len(LONG_ROW)
+    assert reopened == [(end, end), (end-2, end-2), (end-6, end-6), (end-6, end-3)], reopened
+    assert not any(line.startswith(("text 24 ", "text 25 ")) for line in lines)
     assert not expected, f"Missing IME states starting at {expected[0]}"
     assert len(scrolled) >= 2 and all(a - b == 1 for a, b in zip(scrolled, scrolled[1:])), scrolled
     assert suffix == LONG_ROW[scrolled[-1]:], "Copy did not use the final scrolled selection"

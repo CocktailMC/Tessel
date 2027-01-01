@@ -22,7 +22,8 @@ enum class Edit : uint32_t {
     Insert=CTG_EDIT_INSERT, Backspace=CTG_EDIT_BACKSPACE, DeleteForward=CTG_EDIT_DELETE_FORWARD,
     Left=CTG_EDIT_LEFT, Right=CTG_EDIT_RIGHT, Home=CTG_EDIT_HOME, End=CTG_EDIT_END,
     SelectAll=CTG_EDIT_SELECT_ALL, Place=CTG_EDIT_PLACE, Compose=CTG_EDIT_COMPOSE,
-    Undo=CTG_EDIT_UNDO, Redo=CTG_EDIT_REDO
+    Undo=CTG_EDIT_UNDO, Redo=CTG_EDIT_REDO,
+    SegmentLeft=CTG_EDIT_SEGMENT_LEFT, SegmentRight=CTG_EDIT_SEGMENT_RIGHT
 };
 
 // File bytes stay valid across graph calls. Moving transfers ownership.

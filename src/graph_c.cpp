@@ -389,7 +389,9 @@ ctg_status ctg_edit_text(ctg_graph* g,uint32_t k,ctg_bytes text,int32_t start,in
                          uint32_t flags,uint32_t* accepted) {
     return result(g,accepted,[&](ctg_graph& c){
         static_assert(CTG_EDIT_UNDO==int(EditKind::Undo) && CTG_EDIT_REDO==int(EditKind::Redo));
-        if (k>CTG_EDIT_REDO || flags>CTG_SHIFT ||
+        static_assert(CTG_EDIT_SEGMENT_LEFT==int(EditKind::SegmentLeft) &&
+                      CTG_EDIT_SEGMENT_RIGHT==int(EditKind::SegmentRight));
+        if (k>CTG_EDIT_SEGMENT_RIGHT || flags>CTG_SHIFT ||
             !detail::validEdit(EditKind(k),text.size!=0,start,length,bool(flags&CTG_SHIFT)))
             throw Failure{CTG_ARGUMENT,"invalid edit arguments"};
         TextEdit edit{EditKind(k),textArg(text),start,length,bool(flags&CTG_SHIFT)};

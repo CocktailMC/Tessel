@@ -86,8 +86,9 @@ Editor::Editor(std::string initial)
     :value(std::move(initial)),length(validateText(value)),anchor(length),caret(length) {}
 bool validEdit(EditKind kind,bool hasText,int start,int length,bool extend) {
     using enum EditKind;
-    if (kind==Undo || kind==Redo)
-        return !hasText && (start==-1 || start==0) && length==0 && !extend;
+    if (kind==Undo || kind==Redo || kind==SegmentLeft || kind==SegmentRight)
+        return !hasText && (start==-1 || start==0) && length==0 &&
+               (!extend || kind==SegmentLeft || kind==SegmentRight);
     return kind>=Insert && kind<=Compose && (!hasText || kind==Insert || kind==Compose);
 }
 
@@ -153,6 +154,38 @@ static void restore(Editor& state,bool redo) {
     state.history=std::move(next);
 }
 
+// Path delimiters and spaces separate runs. Keep adjacent CJK scalars,
+// combining marks and emoji together without relying on the process locale.
+static bool segmentSeparator(char32_t cp) {
+    switch (cp) {
+    case U' ': case 0xa0: case 0x1680: case 0x202f: case 0x205f: case 0x3000:
+    case U'/': case U'\\': case U'.': case U'_': case U'-': case U':':
+    case U'／': case U'＼': case U'．': case U'＿': case U'－': case U'：':
+    case U'，': case U'。': case U'、': return true;
+    default: return cp>=0x2000 && cp<=0x200a;
+    }
+}
+static int segmentBoundary(const Editor& state,bool left) {
+    std::string_view rest=state.value;
+    int position=state.caret;
+    auto byte=ValidatedText{rest,state.length}.byteAt(position);
+    rest=left ? rest.substr(0,byte) : rest.substr(byte);
+    bool inSegment=false;
+    while (!rest.empty()) {
+        char32_t cp;
+        if (left) {
+            auto last=lastScalarBytes(rest);
+            rest.remove_suffix(last.size());
+            cp=nextScalar(last);
+        } else cp=nextScalar(rest);
+        if (segmentSeparator(cp)) {
+            if (inSegment) break;
+        } else inSegment=true;
+        position+=left ? -1 : 1;
+    }
+    return position;
+}
+
 Editor reduceEdit(Editor state,const TextEdit& e) {
     using enum EditKind;
     // A captured pointer can send many Place events on a long pasted line.
@@ -171,6 +204,11 @@ Editor reduceEdit(Editor state,const TextEdit& e) {
     case Home: move(0); break;
     case End: move(n); break;
     case Place: move(std::clamp(e.start,0,n)); break;
+    case SegmentLeft: case SegmentRight: {
+        bool left=e.kind==SegmentLeft;
+        move(!e.extend && lo!=hi ? (left ? lo : hi) : segmentBoundary(state,left));
+        break;
+    }
     case Left: move(!e.extend && lo!=hi ? lo : std::max(0,caret-1)); break;
     case Right: move(!e.extend && lo!=hi ? hi : caret<n ? caret+1 : n); break;
     case SelectAll: anchor=0; caret=n; break;

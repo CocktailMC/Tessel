@@ -29,7 +29,9 @@ struct Button { EventOut<Unit> activate; };
 struct Number { ValueIn<std::int64_t> value; };
 enum class EditKind {
     Insert, Backspace, DeleteForward, Left, Right, Home, End, SelectAll, Place, Compose,
-    Undo=16, Redo
+    Undo=16, Redo,
+    // Resolve against this batch's field contents and emit an ordinary Place.
+    SegmentLeft=24, SegmentRight
 };
 struct TextEdit {
     EditKind kind;

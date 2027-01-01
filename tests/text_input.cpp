@@ -36,6 +36,84 @@ struct Search {
     const Snapshot& update(int w=300) { return ui.update(w,200); }
 };
 
+void segmentNavigation() {
+    Search app;
+    auto& ui=app.ui;
+    ui.record(true);
+    app.update();
+    CHECK(!ui.editText({SegmentLeft}));
+    ui.route({Tab});
+    reject([&]{ ui.editText({SegmentRight,"x"}); });
+    reject([&]{ ui.editText({SegmentLeft,{},2}); });
+    reject([&]{ ui.editText({SegmentRight,{},0,1}); });
+    CHECK(ui.editText({Compose,"pin"}));
+    CHECK(!ui.editText({SegmentLeft}) && !ui.editText({SegmentRight,{},-1,0,true}));
+    CHECK(ui.editText({Insert,"C:\\资料//报告🍵.md"}));
+    CHECK(ui.editText({SegmentLeft}) && ui.editText({SegmentLeft}));
+    CHECK(ui.editText({SegmentRight,{},-1,0,true}));
+    CHECK(app.g.frame()==0 && app.chunks.empty() && app.g.read(app.query.value).empty());
+    auto expect=[&](int anchor,int caret) {
+        CHECK((app.update().rows[0].editor==TextView{anchor,caret}));
+        CHECK(app.chunks.size()==1 && app.filters==2);
+    };
+    expect(7,10);
+    CHECK(ui.editText({SegmentLeft,{},0,0,true}));
+    expect(7,7);
+    CHECK(ui.editText({SegmentLeft,{},0,0,true}));
+    expect(7,3);
+    CHECK(ui.editText({SegmentLeft}));
+    expect(3,3);
+    CHECK(ui.editText({SegmentRight}));
+    expect(5,5);
+    CHECK(ui.editText({SegmentRight,{},-1,0,true}));
+    expect(5,10);
+    CHECK(ui.editText({SegmentRight}));
+    expect(10,10);
+    CHECK(ui.editText({SegmentRight}) && ui.editText({SegmentRight}));
+    expect(13,13);
+    CHECK(ui.editText({Home}) && ui.editText({SegmentLeft}));
+    expect(0,0);
+    auto tape=app.g.stopRecording();
+    CHECK(tape.find("\ntext 8 10 0 1 0:\n")!=tape.npos);
+    CHECK(tape.find("\ntext 24 ")==tape.npos && tape.find("\ntext 25 ")==tape.npos);
+    Search copy;
+    copy.ui.replay(tape);
+    CHECK(copy.ui.inspect(true)==ui.inspect(true) && copy.chunks.empty());
+
+    // Discarding queued input must discard the derived Place as well.
+    CHECK(ui.editText({End}) && ui.editText({SegmentLeft}));
+    app.g.discardInputs();
+    CHECK(ui.editText({SegmentRight}));
+    expect(1,1);
+}
+
+void segmentSeparators() {
+    for (auto separator:{" ","//","\\",".-_:", "／＼．＿－：","，。、","\u00a0\u1680\u2005\u202f\u205f\u3000"}) {
+        detail::Editor editor(std::string("甲🍵")+separator+"e\u0301");
+        int n=editor.length;
+        auto move=[&](EditKind kind,int expected) {
+            editor=detail::reduceEdit(std::move(editor),{kind});
+            CHECK(editor.caret==expected && editor.anchor==expected);
+        };
+        move(SegmentLeft,n-2);
+        move(SegmentLeft,0);
+        move(SegmentRight,2);
+        move(SegmentRight,n);
+    }
+    for (auto value:{""," /- "}) {
+        detail::Editor editor(value);
+        auto start=detail::reduceEdit(editor,{SegmentLeft});
+        CHECK(start.caret==0);
+        auto end=detail::reduceEdit(start,{SegmentRight});
+        CHECK(end.caret==editor.length);
+    }
+    detail::Editor padded("..🍵  ");
+    auto first=detail::reduceEdit(padded,{SegmentLeft});
+    CHECK(first.caret==2 && detail::reduceEdit(first,{SegmentLeft}).caret==0);
+    auto last=detail::reduceEdit(first,{SegmentRight});
+    CHECK(last.caret==3 && detail::reduceEdit(last,{SegmentRight}).caret==5);
+}
+
 void composition() {
     Search s;
     auto& ui=s.ui;
@@ -710,6 +788,8 @@ void privateMetadata() {
 }
 
 int main() try {
+    segmentNavigation();
+    segmentSeparators();
     composition();
     editing();
     singleLine();

@@ -877,6 +877,15 @@ bool Column::editText(TextEdit e) {
         throw std::invalid_argument("invalid edit");
     if (e.kind!=Compose && e.kind!=Insert && !s.composition.preedit.empty()) return false;
     if (e.kind==Insert && e.text.empty()) return false;
+    if (e.kind==SegmentLeft || e.kind==SegmentRight) {
+        // A paste or another movement may still be queued. Resolve it on
+        // the private fold before recording, without publishing a new frame.
+        const auto& field=*s.target(*s.focus).field;
+        auto preview=graph().previewFold(field.input.erase(),field.state.erase());
+        if (!preview.has_value()) return false;
+        auto moved=detail::reduceEdit(std::any_cast<detail::Editor>(std::move(preview)),e);
+        e={Place,{},moved.caret,0,e.extend};
+    }
     int count=detail::validateText(e.text);
     if (graph().recording()) graph().note("text",[&](std::string& line) {
         line+=" "+std::to_string(int(e.kind))+" "+std::to_string(e.start)+" "+

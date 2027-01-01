@@ -109,6 +109,12 @@ static int text_inputs(void) {
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_edit_text(g,CTG_EDIT_REDO+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_LEFT,empty,-1,0,CTG_SHIFT,&ok)==CTG_OK && !ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_RIGHT+1,empty,-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_LEFT,(ctg_bytes){"x",1},-1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_RIGHT,empty,1,0,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_RIGHT,empty,0,1,0,&ok)==CTG_ARGUMENT);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_LEFT,empty,-1,0,CTG_REPEAT,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,(ctg_bytes){"x",1},-1,0,0,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,CTG_SHIFT,&ok)==CTG_ARGUMENT);
     CHECK(ctg_edit_text(g,CTG_EDIT_REDO,empty,-1,1,0,&ok)==CTG_ARGUMENT);
@@ -122,6 +128,7 @@ static int text_inputs(void) {
     CHECK(ctg_edit_text(g,CTG_EDIT_COMPOSE,(ctg_bytes){"private",7},2,3,0,&ok)==CTG_OK && ok);
     CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_edit_text(g,CTG_EDIT_LEFT,empty,-1,0,0,&ok)==CTG_OK && !ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_RIGHT,empty,0,0,0,&ok)==CTG_OK && !ok);
     CHECK(ctg_needs_update(g,&dirty)==CTG_OK && dirty);
     CHECK(ctg_get_state(g,&state)==CTG_OK && !state.pending);
     CHECK(ctg_update(g,420,240)==CTG_OK && ctg_needs_update(g,&dirty)==CTG_OK && !dirty);
@@ -148,6 +155,18 @@ static int text_inputs(void) {
     CHECK(ctg_update(g,420,240)==CTG_OK && ctg_read(g,inserts.value,&n)==CTG_OK && n==2);
     CHECK(ctg_read_text(g,field.value,&bytes)==CTG_OK && bytes.size==9 && !memcmp(bytes.data,"A🍵🍵",9));
     CHECK(ctg_stop(g,&bytes)==CTG_OK && !strstr(bytes.data,"private") && !strstr(bytes.data,"🍵"));
+    CHECK(ctg_edit_text(g,CTG_EDIT_SELECT_ALL,empty,-1,0,0,&ok)==CTG_OK && ok);
+    const char path[]="文档/a🍵.md";
+    CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){path,sizeof path-1},-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_LEFT,empty,-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_LEFT,empty,0,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_SEGMENT_RIGHT,empty,-1,0,CTG_SHIFT,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_INSERT,(ctg_bytes){"报告",6},-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_update(g,420,240)==CTG_OK && ctg_read_text(g,field.value,&bytes)==CTG_OK);
+    CHECK(bytes.size==sizeof("文档/报告.md")-1 && !memcmp(bytes.data,"文档/报告.md",bytes.size));
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_edit_text(g,CTG_EDIT_UNDO,empty,-1,0,0,&ok)==CTG_OK && ok);
+    CHECK(ctg_update(g,420,240)==CTG_OK && ctg_update(g,420,240)==CTG_OK);
     CHECK(ctg_rewire(g,0,wire,"query/field/insert.out",CTG_BATCHED,0,&rewired)==CTG_INVALID);
     CHECK(ctg_rewire(g,0,wire,"backup/field/value.out",CTG_BATCHED,0,&rewired)==CTG_OK);
     CHECK(ctg_unmount(g,field.scope)==CTG_INVALID); // Both event inputs are still required.
