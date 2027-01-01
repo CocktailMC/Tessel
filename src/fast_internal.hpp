@@ -51,7 +51,7 @@ struct Widget {
     Binding text, detail, note, image;
     std::vector<Condition> visible;
     Condition selected;
-    std::string filter,emptyFor,progress,items,search;
+    std::string filter,emptyFor,progress,items,search,requiresSelection;
     int rowHeight=44;
     Tone foreground=Tone::Ink, background=Tone::Background, highlight=Tone::Accent;
     std::string icon;

@@ -5,6 +5,26 @@
 #include <variant>
 
 namespace tessel::fast::internal {
+struct Selection {
+    ListModel model;
+    Index key=-1;
+    std::optional<std::size_t> offset{};
+    bool operator==(const Selection&) const = default;
+};
+
+EventOut<Index> ListBinding::guard(Graph& g,const std::string& button,EventOut<Index> request) const {
+    // The presentation key is batched. Check against the fold directly:
+    // it already includes replacements and earlier valid picks in this batch.
+    auto accept=g.filterMapWith<Selection,Index,Index>(button+"/accept",
+        [](const Selection& selected,Index shown)->std::optional<Index> {
+            if (shown<0 || shown!=selected.key) return {};
+            return shown;
+        });
+    g.wire(current,accept.left,Policy::Immediate);
+    g.wire(request,accept.right,Policy::Batched);
+    return accept.out;
+}
+
 namespace {
 enum Status : Index { Unbound, Loading, Ready, Failed, Cancelled };
 
@@ -31,12 +51,6 @@ struct Choice {
     std::size_t offset;
 };
 using Change=std::variant<Choice,ListModel>;
-struct Selection {
-    ListModel model;
-    Index key=-1;
-    std::optional<std::size_t> offset{};
-    bool operator==(const Selection&) const = default;
-};
 Selection select(Selection s,const Change& change) {
     // Reconcile with the entire source. A filter never removes selection.
     if (auto rows=std::get_if<ListModel>(&change)) {
@@ -124,8 +138,8 @@ void DataSource::cancel(Graph& g) {
     worker.reset();
 }
 
-EventOut<Index> DataSource::bind(Column& view,const Widget& w,KeyedListPorts list,
-                                States& values,Captions& text) const {
+ListBinding DataSource::bind(Column& view,const Widget& w,KeyedListPorts list,
+                             States& values,Captions& text) const {
     auto& g=view.graph();
     const auto& id=w.key;
     auto visible=rows;
@@ -192,6 +206,6 @@ EventOut<Index> DataSource::bind(Column& view,const Widget& w,KeyedListPorts lis
     flag("HasItems",position.count,[](Index n){return n!=0;});
     auto activated=g.filterMap<Choice,Index>(id+"/accepted",[](Choice pick){return pick.key;});
     g.wire(accept.out,activated.in,Policy::Immediate);
-    return activated.out;
+    return {activated.out,selected.value};
 }
 }

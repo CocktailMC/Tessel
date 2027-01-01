@@ -213,11 +213,25 @@ void preview(std::string_view source, std::filesystem::path path) {
 
 声明了 `source` 的视图在同一批次的事件阶段按输入顺序处理有效确认、按钮动作、页面导航、主题和通知。宿主调用 `column().invoke` 得到 `true` 表示当前快照接受了请求。依赖确认结果的操作应连接 `activated` 或 `Activate`。
 
+**让按钮只操作用户看到的选中项。** 对于打开文件、启动实例等操作，在具有 `Click` 的控件上使用 `RequiresSelection`，引用已声明的 `ListView`。例如 Lemon 的启动按钮可以这样写。
+
+```csharp
+Primary playLocal = new(84, 773, 516, 114) {
+    Text = "启动游戏", Visible = page == Home, RequiresSelection = instances
+};
+wire playLocal.Click => Launch;
+wire playLocal.Click => inbox.Post("启动请求已发出");
+```
+
+没有选择时，按钮隐藏并退出焦点和命中顺序。其他 `Visible` 条件仍须满足。点击时，前端发送已显示的业务键，图在处理本批刷新和排在点击之前的列表操作后核对选中键。如果目标已失效或选中了另一行，所有从该按钮发出的 `Click` 连线都不会触发。指针按下后选中键改变，按钮会解除捕获。同键改名、重排和搜索隐藏选中行仍允许操作。仅设置 `Visible = instances.HasSelection` 可以控制显示，无法校验尚未提交的刷新。
+
+在 C++ 宿主中，用 `scene.selectionClick("playLocal")` 获取 `EventOut<std::int64_t>`。如果同一批次中点击后又选了另一行，事件载荷依然是点击时通过校验的键。该接口只适用于声明了 `RequiresSelection` 的按钮。普通 `scene.event("Launch")` 仍提供 `Unit` 信号。对同一操作只订阅一种入口，避免重复执行。
+
 **搜索后立即导航时，先定位，再确认。** 在一帧内输入“雪”、连按两次 ↓ 再按回车，会确认新结果中的第二项。只有一项时停在首项。翻页使用本次布局的可见行数，窗口同时切换断点也遵循这一规则。没有匹配项时焦点留在搜索框，不会进入旁边的无关列表。
 
 首次按 ↓ 时如果查询尚未提交，框架还没有拿到目标键。此时若完整数据源也发生变化，Fast 只移动焦点，等用户看到新结果后重新确认。单纯改变查询或窗口大小不会取消确认。无窗口宿主在跨页操作后可用 `while (scene.column().pending()) scene.column().update(width, height);` 处理待提交的滚动和确认。后台加载的等待方式见上面的加载示例。
 
-回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
+回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。为按钮添加 `RequiresSelection` 也会改变该视图的图结构，包括本版 Lemon 启动台。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
 
 `ListView` 和绑定 `Text = matches.Selected` 的控件在文字放不下时保留首尾，中间显示省略号。窄到无法容纳一个省略号时，只画行背景。搜索、`scene.text("matches.Selected")`、焦点行复制和读屏仍使用完整名称。原生预览按字形宽度估算可用空间，SVG 使用估算字宽，省略位置可能不同。原生后端会在分配位图前复核实际排版尺寸，超出单张位图预算时继续缩短显示文本。
 

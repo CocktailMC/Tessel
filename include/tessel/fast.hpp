@@ -79,6 +79,9 @@ public:
     void cancelLoad(std::string_view source);
     ValueOut<ListModel> items(std::string_view source) const;
     EventOut<std::int64_t> activated(std::string_view list) const;
+    // For a button with RequiresSelection. Each accepted click carries the
+    // displayed key, even if a later action in the batch changes selection.
+    EventOut<std::int64_t> selectionClick(std::string_view button) const;
     void navigate(std::string_view page);
     void back();
     void forward();

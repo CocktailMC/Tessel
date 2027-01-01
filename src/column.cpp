@@ -7,6 +7,7 @@
 #include "editor.hpp"
 #include "layers.hpp"
 #include "list_hints.hpp"
+#include "selection_button.hpp"
 #include "two_way.hpp"
 #include <cmath>
 #include <fstream>
@@ -381,6 +382,12 @@ struct Column::State {
     std::map<std::string,std::size_t> keys;
     Snapshot view{};
     std::unordered_map<std::uint64_t,Viewport> viewports;
+    struct SelectionRoute {
+        ValueOut<std::int64_t> key;
+        EventOut<std::int64_t> request;
+        std::int64_t published=-1,next=-1;
+    };
+    std::map<std::uint64_t,SelectionRoute> selectionButtons;
     std::optional<Navigation> navigation;
     std::vector<std::uint64_t> confirmations;
     bool edited=false;
@@ -605,18 +612,22 @@ struct Column::State {
     }
     void send(std::size_t i, Action a) {
         auto& r = target(i);
+        const bool activate=a==Action::ReleaseInside || a==Action::Keyboard || a==Action::Invoke;
         if (r.list) {
-            if (a == Action::ReleaseInside || a == Action::Keyboard || a == Action::Invoke) {
+            if (activate) {
                 const auto& row=view.rows[i];
                 auto key=row.id-r.id;
                 if (r.list->hints)
                     r.list->hints->remember(std::uint32_t(key),*viewports.at(r.id).items,row.position->index);
                 graph.internalSend(r.list->activate.erase(),std::int64_t(key));
             }
-        } else {
+        } else if (r.route) {
             graph.internalSend(r.route->erase(), a);
+        } else if (activate) {
+            const auto& button=selectionButtons.at(r.id);
+            graph.internalSend(button.request.erase(),button.published);
         }
-        if (r.changesLayer && (a==Action::Invoke || a==Action::Keyboard || a==Action::ReleaseInside)) {
+        if (r.changesLayer && activate) {
             changingLayer=true;
             interactionDirty=true; // also republish if the caller discards the pending graph batch
         }
@@ -802,6 +813,18 @@ Button Column::button(std::string key, std::string label, RowStyle style) {
     g.wire(route, recognize.in, Policy::Immediate);
     state->add({state->graph.qualify(key), std::move(label), style, Role::Button, false, {}, route, {},g.scope(),state->nextId++});
     return {recognize.out};
+}
+detail::SelectionButton detail::SelectionButton::add(Column& view,const std::string& key,
+                                                     std::string label,RowStyle style) {
+    auto& s=*view.state;
+    s.check(key,style);
+    auto& g=s.graph;
+    auto selected=g.map<std::int64_t,std::int64_t>(key+"/selection",std::identity{});
+    auto request=g.events<std::int64_t>(key+"/request");
+    auto id=s.nextId++;
+    s.add({g.qualify(key),std::move(label),style,Role::Button,false,{},{},{},g.scope(),id});
+    s.selectionButtons.emplace(id,Column::State::SelectionRoute{selected.out,request});
+    return {selected.in,request};
 }
 TextField Column::textField(std::string key,std::string label,std::string initial,RowStyle style) {
     state->check(key,style);
@@ -1029,6 +1052,7 @@ void Column::synchronize() const {
     if (std::erase_if(s.rows,[&](auto& row){
         if (s.graph.alive(row.scope)) return false;
         if (row.list) s.viewports.erase(row.id);
+        s.selectionButtons.erase(row.id);
         return true;
     })) {
         s.keys.clear();
@@ -1455,6 +1479,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     auto entryId=s.enterLayer();
     auto entry=s.resolveEntry();
     if (entry) entryId=entry->focus;
+    for (auto& [id,button]:s.selectionButtons)
+        button.next=std::any_cast<std::int64_t>(s.graph.internalRead(button.key.erase()));
     // Owner ranges stay ordered. Only a keyed list may permute its contents.
     // Index that previous visible slice alone, leaving static lists on the merge path.
     std::size_t previous = 0;
@@ -1485,6 +1511,12 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             const RowSnapshot* old = prior<s.view.rows.size() ? &s.view.rows[prior] : nullptr;
             bool active = enabled && (r.role==Role::Button || r.field) && rect.w>0 && rect.h>0;
             bool held = active && old && s.capture==prior;
+            if (held) {
+                // A press on one selection cannot be released on another.
+                auto button=s.selectionButtons.find(r.id);
+                if (button!=s.selectionButtons.end() && button->second.next!=button->second.published)
+                    held=false;
+            }
             bool selected = active && (destination ? id==*destination : old && s.focus==prior);
             if (held) capture = next.rows.size();
             if (selected) focus = next.rows.size();
@@ -1589,6 +1621,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     s.capture = capture;
     s.view = std::move(next);
     s.viewports = std::move(viewports);
+    for (auto& [id,button]:s.selectionButtons) button.published=button.next;
     s.indexTargets();
     s.stats = stats;
     s.layoutDirty = s.paintDirty = false;

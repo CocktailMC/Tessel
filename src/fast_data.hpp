@@ -2,6 +2,13 @@
 #include "fast_internal.hpp"
 
 namespace tessel::fast::internal {
+struct Selection;
+struct ListBinding {
+    EventOut<Index> activated;
+    ValueOut<Selection> current;
+    EventOut<Index> guard(Graph&,const std::string& button,EventOut<Index> request) const;
+};
+
 struct DataSource {
     EventOut<ListModel> replace;
     EventOut<Unit> failure;
@@ -14,6 +21,6 @@ struct DataSource {
     void set(Graph&,ListModel);
     void reload(Graph&);
     void cancel(Graph&);
-    EventOut<Index> bind(Column&,const Widget&,KeyedListPorts,States&,Captions&) const;
+    ListBinding bind(Column&,const Widget&,KeyedListPorts,States&,Captions&) const;
 };
 }

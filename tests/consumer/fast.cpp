@@ -5,12 +5,15 @@ int main() {
         string caption="Ready";
         Button test=new(0,0,240,80){Text=caption, Hover=Lift(120), Visible=data.Unbound};
         ListView list=new(0,0,120,80){Items=data, Visible=data.Bound};
+        Button open=new(120,0,120,80){Text="Open", RequiresSelection=list};
         event Submit;
         wire test.Click => Submit;
     })");
     auto& g=scene.graph();
     auto& view=scene.column();
     auto count=g.counter("calls");
+    auto opened=g.fold<std::int64_t>("opened",std::int64_t{-1},[](auto,auto key){return key;});
+    g.wire(scene.selectionClick("open"),opened.in);
     g.wire(scene.event("Submit"),count.inc);
     g.set(scene.text("caption"),std::string("Save"));
     view.update(240,80);
@@ -21,5 +24,7 @@ int main() {
     view.update(240,80);
     if (!view.invoke("list/7")) return 3;
     view.update(240,80);
-    return g.read(scene.state("list.Key"))!=7 || g.read(scene.items("data")).size()!=1;
+    if (!view.invoke("open")) return 4;
+    view.update(240,80);
+    return g.read(opened.value)!=7 || g.read(scene.state("list.Key"))!=7 || g.read(scene.items("data")).size()!=1;
 }

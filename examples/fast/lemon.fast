@@ -121,7 +121,7 @@ view CocktailLemon(2160, 1350) {
         Text = "选择实例", Size = 34, Visible = page == Home && catalog.Bound && instances.NoSelection
     };
     Primary playLocal = new(84, 773, 516, 114) {
-        Text = "启动游戏", Size = 34, Visible = page == Home && instances.HasSelection
+        Text = "启动游戏", Size = 34, Visible = page == Home, RequiresSelection = instances
     };
     Rule localRule = new(84, 962, 1992, 2) { Visible = page == Home && catalog.Bound };
     Text localLabel = new(84, 1010, 214, 74) { Text = "本地实例", Size = 40, Face = Bold, Visible = page == Home && catalog.Bound };

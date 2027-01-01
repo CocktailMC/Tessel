@@ -1,6 +1,7 @@
 #include "fast_data.hpp"
 #include "fast_navigation.hpp"
 #include "editor.hpp"
+#include "selection_button.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -102,7 +103,8 @@ struct Scene::Impl {
     Captions strings;
     std::map<std::string,EventOut<Unit>> outputs;
     std::map<std::string,DataSource> sources;
-    std::map<std::string,EventOut<Index>> lists;
+    std::map<std::string,ListBinding> lists;
+    std::map<std::string,EventOut<Index>> selectionClicks;
     std::vector<std::size_t> offsets;
     bool arranged=false;
     Navigation navigation;
@@ -222,6 +224,7 @@ struct Scene::Impl {
             sources.emplace(id,DataSource::build(g,id,values,strings));
         std::map<std::string,EventOut<Unit>> clicks;
         std::map<std::string,KeyedListPorts> listPorts;
+        std::map<std::string,detail::SelectionButton> selectionButtons;
         std::map<std::string,ValueIn<std::string>> captions;
         for (const auto& w:p.widgets) {
             RowStyle style{w.bounds.h,w.size,w.ink};
@@ -232,6 +235,8 @@ struct Scene::Impl {
                 auto box=view.searchBox(w.key,w.text.literal,{},style);
                 strings.emplace(w.key,box.value);
                 clicks.emplace(w.key,box.submit);
+            } else if (!w.requiresSelection.empty()) {
+                selectionButtons.emplace(w.key,detail::SelectionButton::add(view,w.key,w.text.literal,style));
             } else if (w.button()) clicks.emplace(w.key,view.button(w.key,w.text.literal,style).activate);
             else if (w.text.state.empty()) view.text(w.key,w.text.literal,style);
             else captions.emplace(w.key,view.textLabel(w.key,style));
@@ -245,12 +250,23 @@ struct Scene::Impl {
                     detail::LayerRoutes::tag(view,w.key,Semantic::MenuItem);
             }
         }
-        for (const auto& w:p.widgets) if (w.kind==Kind::ListView) {
-            auto accepted=sources.at(w.items).bind(view,w,listPorts.at(w.key),values,strings);
-            lists.emplace(w.key,accepted);
-            auto trigger=g.filterMap<Index,Unit>(w.key+"/trigger",[](Index){return Unit{};});
+        auto triggerClick=[&](const std::string& key,EventOut<Index> accepted) {
+            auto trigger=g.filterMap<Index,Unit>(key+"/trigger",[](Index){return Unit{};});
             g.wire(accepted,trigger.in,Policy::Immediate);
-            clicks.emplace(w.key,trigger.out);
+            clicks.emplace(key,trigger.out);
+        };
+        for (const auto& w:p.widgets) {
+            if (w.kind==Kind::ListView) {
+                auto list=sources.at(w.items).bind(view,w,listPorts.at(w.key),values,strings);
+                lists.emplace(w.key,list);
+                triggerClick(w.key,list.activated);
+            } else if (!w.requiresSelection.empty()) {
+                const auto& button=selectionButtons.at(w.key);
+                g.wire(values.at(w.requiresSelection+".Key"),button.key);
+                auto accepted=lists.at(w.requiresSelection).guard(g,w.key,button.request);
+                selectionClicks.emplace(w.key,accepted);
+                triggerClick(w.key,accepted);
+            }
         }
         std::map<std::string,std::vector<EventOut<Unit>>> events;
         std::map<std::string,std::vector<EventOut<Index>>> actions;
@@ -492,7 +508,10 @@ ValueOut<ListModel> Scene::items(std::string_view name) const {
     return impl->sources.at(std::string(name)).rows;
 }
 EventOut<Index> Scene::activated(std::string_view name) const {
-    return impl->lists.at(std::string(name));
+    return impl->lists.at(std::string(name)).activated;
+}
+EventOut<Index> Scene::selectionClick(std::string_view name) const {
+    return impl->selectionClicks.at(std::string(name));
 }
 void Scene::navigate(std::string_view name) {
     const auto& pages=impl->p.pages;

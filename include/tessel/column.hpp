@@ -165,7 +165,7 @@ struct KeyedListPorts {
     EventOut<std::int64_t> scroll, activate; // relative lines, stable item key
 };
 struct Painter;
-namespace detail { struct Drawing; struct TextDrag; struct LayerRoutes; struct SearchRoutes; }
+namespace detail { struct Drawing; struct TextDrag; struct LayerRoutes; struct SearchRoutes; struct SelectionButton; }
 enum class Role { Text, Number, Button, TextField };
 struct ListPosition {
     std::int64_t index, count; // zero-based display position in the current result set
@@ -207,6 +207,7 @@ class Column {
     friend struct detail::TextDrag;
     friend struct detail::LayerRoutes;
     friend struct detail::SearchRoutes;
+    friend struct detail::SelectionButton;
     friend struct detail::ListHints;
     friend struct SearchPanel;
     // Recover the structure of a formatted label from its existing inputs.

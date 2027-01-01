@@ -54,6 +54,8 @@ FONT="$(fc-match -f '%{file}' 'WenQuanYi Micro Hei:lang=zh-cn')"
 
 命令行适配器按完全相同的 UTF-8 实例名称分配会话内的整数键。插入、重排和标签变化不改变已有键，改名视为删除再添加。编号和名称映射只在当前绑定期间有效。正式宿主可直接向 `scene.setItems` 或 `scene.loadAsync` 传递自己的稳定业务键，按 [Fast 数据接口](fast.md#动态数据源与虚拟列表)读取 `instances.Key` 或连接 `activated("instances")`。游戏根目录、账号和进程操作由宿主管理。不要把实际清单、带载荷的回放或检查器输出提交到仓库。
 
+实例库的 `activated("instances")` 表示选中实例并返回启动台。本地启动请求从 `scene.selectionClick("playLocal")` 获取，载荷是通过校验的实例键。若异步刷新在同批次移除了该实例，启动台回到“选择实例”，不会发出 `Launch`、更新请求状态或显示成功通知。宿主可在提交图之前连接键事件，实际执行前还需在自己的实例库中确认目标可用。未绑定清单时，原有演示按钮继续发送 `Launch`。
+
 ### 接入验收
 
 | 检查 | 通过条件 |

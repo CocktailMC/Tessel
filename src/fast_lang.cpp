@@ -341,6 +341,10 @@ class Parser {
                 w.items=word();
             } else if (name=="RowHeight" && w.kind==Kind::ListView) w.rowHeight=number(16,512);
             else if (name=="Search" && w.kind==Kind::ListView) w.search=word();
+            else if (name=="RequiresSelection" && w.button()) {
+                if (!list(token)) fail("RequiresSelection requires a declared ListView");
+                w.requiresSelection=word();
+            }
             else if (name=="Text") w.text=binding(true);
             else if (name=="Detail" && w.kind==Kind::Card) w.detail=binding();
             else if (name=="Note" && w.kind==Kind::Card) w.note=binding();
@@ -531,6 +535,8 @@ class Parser {
         if (w.bounds.x+w.bounds.w>width || w.bounds.y+w.bounds.h>height)
             fail("bounds exceed design surface");
         if (accept("{")) style(w);
+        if (!w.requiresSelection.empty())
+            w.visible.push_back({w.requiresSelection+".HasSelection",1});
         if (w.kind==Kind::ListView && w.items.empty()) fail("ListView requires Items");
         if (w.kind==Kind::SearchBox && (w.text.literal.empty() || w.enter.duration))
             fail("SearchBox requires a fixed accessible label and no entrance transform");

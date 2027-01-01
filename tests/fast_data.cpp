@@ -342,6 +342,101 @@ void activationOrder() {
     CHECK(a.s.theme()=="Dark" && a.s.notifications().size()==4 && a.s.notifications().front().text=="row");
 }
 
+void selectionButtons() {
+    App a(R"(view Guard(500,320) {
+        source data;
+        ListView rows=new(0,0,190,160){Items=data,RowHeight=40};
+        Button run=new(220,0,120,60){Text=rows.Selected,RequiresSelection=rows};
+        Button copy=new(220,80,120,60){Text="Copy",RequiresSelection=rows};
+        event Run;
+        wire run.Click=>Run;
+    })");
+    auto count=a.g.counter("count");
+    a.g.wire(a.s.event("Run"),count.inc);
+    auto log=a.g.fold<std::int64_t>("log",std::string{},[](auto text,auto key){
+        return text+std::to_string(key)+" ";
+    });
+    a.g.wire(a.s.selectionClick("run"),log.in);
+    auto copy=a.g.fold<std::int64_t>("copied",std::int64_t{-1},[](auto,auto key){return key;});
+    a.g.wire(a.s.selectionClick("copy"),copy.in);
+    auto rows=ListModel({{0,"zero"},{UINT32_MAX,"high"}});
+    a.s.setItems("data",rows); a.frame();
+    CHECK(!a.row("run").canFocus() && !a.ui.invoke("copy"));
+    a.click("rows/0");
+    CHECK(a.row("run").name=="zero" && a.ui.invoke("run") && a.ui.invoke("copy"));
+    CHECK(a.ui.invoke("rows/4294967295") && a.ui.invoke("run"));
+    a.frame();
+    // The first click still carries zero. The second cannot switch to a
+    // different selection that was not visible when it was routed.
+    CHECK(a.g.read(copy.value)==0 && a.g.read(count.value)==1 && a.g.read(log.value)=="0 ");
+    CHECK(a.value("rows.Key")==UINT32_MAX);
+    // A graph-only tick can be ahead of the published button.
+    CHECK(a.ui.invoke("rows/0"));
+    a.g.tick();
+    CHECK(a.value("rows.Key")==0 && a.row("run").name=="high");
+    a.click("run");
+    CHECK(a.g.read(count.value)==1 && a.row("run").name=="zero");
+    a.ui.route({InputKind::Down,240,30});
+    CHECK(a.ui.captured() && a.ui.invoke("rows/4294967295"));
+    a.frame();
+    CHECK(!a.ui.captured() && !a.row("run").pressed);
+    a.ui.route({InputKind::Up,240,30}); a.frame();
+    CHECK(a.g.read(count.value)==1);
+    // Reordering and renaming leave the original target intact.
+    a.ui.route({InputKind::Down,240,30});
+    a.s.setItems("data",ListModel({{UINT32_MAX,"renamed"},{0,"zero"}})); a.frame();
+    CHECK(a.ui.captured() && a.row("run").name=="renamed");
+    a.ui.route({InputKind::Up,240,30}); a.frame();
+    CHECK(a.g.read(count.value)==2 && a.g.read(log.value)=="0 4294967295 ");
+    // Removing the selection and then restoring its key cannot resurrect it.
+    CHECK(a.ui.invoke("run"));
+    a.s.setItems("data",{}); a.s.setItems("data",rows); a.frame();
+    CHECK(a.value("rows.NoSelection") && !a.ui.invoke("run") && a.g.read(count.value)==2);
+}
+
+void lemonLaunch(const std::string& code) {
+    std::atomic<bool> release=false;
+    auto monitor=[](App& app) {
+        auto count=app.g.counter("launches");
+        auto key=app.g.fold<std::int64_t>("launchedKey",std::int64_t{-1},[](auto,auto value){return value;});
+        app.g.wire(app.s.event("Launch"),count.inc);
+        app.g.wire(app.s.selectionClick("playLocal"),key.in);
+        return std::pair{count.value,key.value};
+    };
+    App a(code);
+    auto [count,key]=monitor(a);
+    auto frame=[&]{a.frame(850,570);};
+    a.ui.record(true);
+    a.s.setItems("catalog",ListModel({{65537,"雪原"},{81,"山谷"}}));
+    a.s.navigate("Library"); frame();
+    CHECK(a.ui.invoke("instances/65537")); frame();
+    CHECK(a.s.page()=="Home" && a.ui.focus(a.row("playLocal").id));
+    a.s.loadAsync("catalog",[&](std::stop_token stop){
+        while (!release && !stop.stop_requested()) std::this_thread::sleep_for(1ms);
+        return ListModel({{81,"山谷"}});
+    });
+    frame();
+    CHECK(a.value("catalog.Loading") && a.row("playLocal").focused);
+    release=true;
+    until([&]{return a.g.pending();});
+    a.ui.route({InputKind::Enter}); frame();
+    CHECK(a.value("instances.NoSelection") && a.value("catalog.Ready"));
+    CHECK(!a.ui.invoke("playLocal") && !a.row("playLocal").focused);
+    CHECK(!a.g.read(count) && a.g.read(key)==-1 && !a.value("requested") && a.s.notifications().empty());
+    CHECK(a.ui.invoke("choose")); frame();
+    CHECK(a.ui.invoke("instances/81")); frame();
+    CHECK(a.ui.invoke("playLocal"));
+    a.s.setItems("catalog",ListModel({{65537,"雪原"},{81,"新山谷"}})); frame();
+    CHECK(a.row("chosen").name=="新山谷" && a.g.read(count)==1 && a.g.read(key)==81);
+    CHECK(a.value("requested")==1 && a.s.notifications().size()==1);
+    App replay(code);
+    auto [calls,launched]=monitor(replay);
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(replay.g.read(calls)==1 && replay.g.read(launched)==81);
+    CHECK(replay.s.notifications()==a.s.notifications());
+    CHECK(svg(replay.s.sample(0,true))==svg(a.s.sample(0,true)));
+}
+
 void lemonRefresh(const std::string& code) {
     std::atomic<bool> release=false;
     App a(code);
@@ -533,6 +628,9 @@ void language() {
         "ListView l=new(0,0,80,80){Items=d}; wire l.Click=>d.Cancel();",
         "wire l.Click=>d.Cancel(); ListView l=new(0,0,80,80){Items=d};",
         "ListView l=new(0,0,80,80){Items=d}; wire l.Activate=>d.Open();",
+        R"(Button b=new(0,0,80,40){Text="Go",RequiresSelection=d};)",
+        R"(Button b=new(0,0,80,40){Text="Go",RequiresSelection=l}; ListView l=new(0,0,80,80){Items=d};)",
+        "ListView l=new(0,0,80,80){Items=d}; Text b=new(0,0,80,40){RequiresSelection=l};",
         "Text l=new(0,0,80,80){Text=d.Loading};",
         "Text l=new(0,0,80,80){Visible=d.Selected};",
         "Text l=new(0,0,80,80){Visible=d.Count};"
@@ -590,6 +688,8 @@ int main(int argc,char** argv) try {
     lemon(code);
     longLabels(code);
     lemonRefresh(code);
+    lemonLaunch(code);
+    selectionButtons();
     searchBatch(code);
     emptySearch();
     refreshActivation();
