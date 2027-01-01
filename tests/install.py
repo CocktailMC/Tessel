@@ -50,6 +50,10 @@ def verify(root):
         tape.unlink()
 
     tools = prefix / bindir / "tessel"
+    sample = prefix / datadir / "CocktailTessel" / "fast" / "lemon.fast"
+    fast = run(tools / ("tessel-fast" + suffix), sample, "--set", "runtime", "Java 25",
+               "--click", "cherry", "--svg", stdout=subprocess.PIPE)
+    assert b"Java 25" in fast.stdout and "樱庭物语".encode() in fast.stdout
     pick(tools / "flow_cpp")
     run(tools / ("search_list" + suffix), "--verify")
     if c23 == "1":
@@ -73,6 +77,7 @@ def verify(root):
     source = root / "consumer"
     source.mkdir()
     shutil.copy(repo / "tests/consumer/CMakeLists.txt", source)
+    shutil.copy(repo / "tests/consumer/fast.cpp", source)
     for name in ("flow.cpp", "flow.c", "search_list.cpp", "lemon_manager.cpp"):
         shutil.copy(repo / "examples" / name, source)
     for lang in (["CXX", "C"] if c23 == "1" else ["CXX"]):
@@ -86,6 +91,7 @@ def verify(root):
         run(cmake, "--build", dest, *config_args)
         pick(dest / "bin" / "pick")
         if lang == "CXX":
+            run(dest / "bin" / ("fast" + suffix))
             run(dest / "bin" / ("search" + suffix), "--verify")
             run(dest / "bin" / ("manager" + suffix), "--inspect", stdout=subprocess.PIPE)
 

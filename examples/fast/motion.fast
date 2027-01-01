@@ -1,0 +1,43 @@
+using Tessel.Fast;
+
+// Collapse and expand the gallery to restart its entry tracks.
+view MotionLab(1080, 660) {
+    Background = #f4f3ed;
+    color light = #ffffff;
+    color green = #c6f7cb;
+    color brand = #ffe41c;
+    int hidden = 0;
+    int selected = 0;
+    int enabled = 1;
+    string[] actions = ["收起动效", "重新播放"];
+    Text name = new(48, 24, 540, 72) { Text = "Tessel Fast   /   Motion", Size = 38, Face = Bold };
+    Button replay = new(796, 32, 236, 60) { Text = actions[hidden], Hover = Lift(200), Paper = brand, Radius = 14 };
+    Rule top = new(48, 116, 984, 2) { Enter = Wipe(950) };
+    Badge a = new(48, 152, 231, 84) { Text = "Fade", Paper = light, Radius = 15, Visible = hidden == 0, Enter = Fade(800) };
+    Badge b = new(299, 152, 231, 84) { Text = "Rise", Paper = light, Radius = 15, Visible = hidden == 0, Enter = Rise(800, 70) };
+    Badge c = new(550, 152, 231, 84) { Text = "Drop", Paper = light, Radius = 15, Visible = hidden == 0, Enter = Drop(800, 140) };
+    Badge d = new(801, 152, 231, 84) { Text = "Zoom", Paper = light, Radius = 15, Visible = hidden == 0, Enter = Zoom(800, 210) };
+    Badge e = new(48, 256, 231, 84) { Text = "SlideRight", Paper = green, Radius = 15, Visible = hidden == 0, Enter = SlideRight(760, 270) };
+    Badge f = new(299, 256, 231, 84) { Text = "SlideLeft", Paper = green, Radius = 15, Visible = hidden == 0, Enter = SlideLeft(760, 340) };
+    Badge g = new(550, 256, 231, 84) { Text = "Pop", Paper = green, Radius = 15, Visible = hidden == 0, Enter = Pop(760, 410) };
+    Badge h = new(801, 256, 231, 84) { Text = "Bounce", Paper = green, Radius = 15, Visible = hidden == 0, Enter = Bounce(760, 480) };
+    Progress timeline = new(48, 372, 984, 12) { Value = 100, Paper = #deded6, Accent = #0c6953, Enter = Wipe(1700), Visible = hidden == 0 };
+    Text help = new(48, 404, 824, 52) { Text = "悬停或点击下方控件，体验交互动效", Size = 22 };
+    Button one = new(48, 476, 148, 72) { Text = "Grow", Hover = Grow(180), Paper = light, Radius = 14 };
+    Button two = new(215, 476, 148, 72) { Text = "Press", Hover = Press(200), Paper = light, Radius = 14 };
+    Button three = new(382, 476, 148, 72) { Text = "Pulse", Hover = Pulse(360), Paper = light, Radius = 14 };
+    Button four = new(549, 476, 148, 72) { Text = "Float", Hover = Float(660), Paper = light, Radius = 14 };
+    Button five = new(716, 476, 148, 72) { Text = "Shake", Hover = Shake(430), Paper = light, Radius = 14 };
+    Tab six = new(883, 476, 148, 72) { Text = "Underline", Hover = Underline(240), Selected = selected == 5 };
+    Switch toggle = new(48, 587, 374, 34) { Text = "Switch", Selected = enabled == 1 };
+    string[] picked = ["Grow", "Press", "Pulse", "Float", "Shake", "Underline"];
+    Text value = new(883, 577, 148, 50) { Text = picked[selected], Face = Bold, Center = true };
+    wire one.Click => selected.Set(0);
+    wire two.Click => selected.Set(1);
+    wire three.Click => selected.Set(2);
+    wire four.Click => selected.Set(3);
+    wire five.Click => selected.Set(4);
+    wire six.Click => selected.Set(5);
+    wire replay.Click => hidden.Next(2);
+    wire toggle.Click => enabled.Next(2);
+}

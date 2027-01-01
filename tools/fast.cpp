@@ -1,0 +1,74 @@
+#include <tessel/fast.hpp>
+#ifdef TESSEL_FAST_GUI
+#include <tessel/fast_native.hpp>
+#endif
+#include <charconv>
+#include <fstream>
+#include <iostream>
+
+using namespace tessel;
+namespace {
+int integer(std::string_view s,int min,int max) {
+    int value;
+    auto [ptr,ec]=std::from_chars(s.data(),s.data()+s.size(),value);
+    if (ec!=std::errc{} || ptr!=s.data()+s.size() || value<min || value>max)
+        throw std::invalid_argument("numeric argument out of range");
+    return value;
+}
+}
+int main(int argc,char** argv) try {
+    if (argc<2 || std::string_view(argv[1])=="--help") {
+        std::cout<<"tessel-fast FILE.fast [--check|--svg|--inspect|--run FONT] [--size W H]\n"
+                   "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
+                   "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n";
+        return argc<2 ? 2 : 0;
+    }
+    std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
+    if (!file || file.tellg()<0 || file.tellg()>1024*1024) throw std::runtime_error("invalid source file or exceeds 1 MiB");
+    std::string source(std::size_t(file.tellg()),'\0');
+    if (!file.seekg(0).read(source.data(),source.size())) throw std::runtime_error("cannot read source");
+    fast::Scene scene(source);
+    auto& view=scene.column();
+    std::string mode="--check",font,display,serif,mono;
+    fast::Assets files;
+    int width=1440,height=900,ms=120000;
+    bool reduce=false;
+    std::vector<std::string> clicks;
+    for (int i=2;i<argc;++i) {
+        std::string opt=argv[i];
+        auto next=[&]() -> std::string {
+            if (++i>=argc) throw std::invalid_argument("missing argument to "+opt);
+            return argv[i];
+        };
+        if (opt=="--size") { width=integer(next(),1,16384); height=integer(next(),1,16384); }
+        else if (opt=="--check" || opt=="--inspect" || opt=="--svg") mode=opt;
+        else if (opt=="--time") ms=integer(next(),0,3600000);
+        else if (opt=="--run") { mode=opt; font=next(); }
+        else if (opt=="--display") display=next();
+        else if (opt=="--serif") serif=next();
+        else if (opt=="--mono") mono=next();
+        else if (opt=="--set") { auto id=next(); scene.graph().set(scene.text(id),next()); }
+        else if (opt=="--asset") { auto id=next(); files[id]=next(); }
+        else if (opt=="--reduce-motion") reduce=true;
+        else if (opt=="--click") clicks.push_back(next());
+        else throw std::invalid_argument("unknown option "+opt);
+    }
+    view.update(width,height);
+    for (auto& key:clicks) {
+        if (!view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
+        view.update(width,height);
+    }
+    if (mode=="--run") {
+#ifdef TESSEL_FAST_GUI
+        fast::run(scene,width,height,{font,display,serif,mono,files,reduce});
+#else
+        throw std::runtime_error("native windows require TESSEL_BUILD_GUI=ON");
+#endif
+    } else if (mode=="--inspect") std::cout<<view.inspect(true)<<'\n';
+    else if (mode=="--svg") std::cout<<fast::svg(scene.sample(ms,reduce),files);
+    else std::cout<<scene.name()<<" OK, "<<view.snapshot().rows.size()<<" widgets\n";
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

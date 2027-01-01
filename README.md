@@ -4,6 +4,17 @@
 
 [安装与独立项目接入](docs/install.md)介绍如何用 `cmake --install` 安装搜索应用、CMake 包和 Rust 绑定。只试用文件搜索时可以选择无窗口构建，无需 SDL、Vulkan 或字体。
 
+## Tessel Fast
+
+[Fast Lang 入门与控件手册](docs/fast.md)介绍如何用类 C# 语法声明 UI，并用显式的线连接交互事件。试试[最小示例](examples/fast/counter.fast)、[动效库](examples/fast/motion.fast)与 [Lemon 启动台](examples/fast/lemon.fast)。启动台的本地图集通过命令行指定，仓库不包含设计原图。
+
+```sh
+cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
+cmake --build build-graph --target tessel-fast -j2
+./build-graph/tessel-fast examples/fast/lemon.fast --click cherry --inspect
+./build-graph/tessel-fast examples/fast/motion.fast --svg --time 600 > build-graph/motion.svg
+```
+
 ## P5.1 布局与 Lemon 版本管理预览
 
 [命名布局](docs/boxes.md)支持横排、纵排、网格、嵌套和弹性尺寸。C++20 可以按行键指定矩形，默认列布局与原有接口继续可用。

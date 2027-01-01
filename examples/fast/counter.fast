@@ -1,0 +1,9 @@
+using Tessel.Fast;
+
+view Counter(480, 240) {
+    int step = 0;
+    string[] labels = ["第一次", "第二次", "第三次"];
+    Text result = new(40, 18, 400, 72) { Text = labels[step], Center = true, Size = 36, Enter = Rise(360) };
+    Primary advance = new(40, 110, 400, 88) { Text = "下一项", Hover = Lift(180) };
+    wire advance.Click => step.Next(3);
+}

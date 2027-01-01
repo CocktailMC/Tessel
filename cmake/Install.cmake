@@ -2,10 +2,10 @@ include(CMakePackageConfigHelpers)
 
 set(tessel_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/CocktailTessel")
 set(tessel_data_dir "${CMAKE_INSTALL_DATADIR}/CocktailTessel")
-set(tessel_targets tessel_graph tessel_flow)
-set(tessel_tools flow_cpp search_list)
+set(tessel_targets tessel_graph tessel_flow tessel_fast)
+set(tessel_tools flow_cpp search_list tessel-fast)
 set(tessel_headers
-    include/tessel/graph.h include/tessel/flow.hpp include/tessel/graph.hpp
+    include/tessel/fast.hpp include/tessel/graph.h include/tessel/flow.hpp include/tessel/graph.hpp
     include/tessel/column.hpp include/tessel/boxes.hpp include/tessel/counter_panel.hpp include/tessel/model_position.hpp
     include/tessel/paint.hpp include/tessel/recording.hpp include/tessel/search_panel.hpp include/tessel/tessel.h)
 set(tessel_needs_systemd OFF)
@@ -13,6 +13,8 @@ if(NOT CMAKE_INSTALL_DEFAULT_COMPONENT_NAME)
     set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME Unspecified)
 endif()
 
+add_library(Tessel::fast ALIAS tessel_fast)
+set_target_properties(tessel_fast PROPERTIES EXPORT_NAME fast)
 add_library(Tessel::graph ALIAS tessel_graph)
 add_library(Tessel::flow ALIAS tessel_flow)
 set_target_properties(tessel_graph PROPERTIES EXPORT_NAME graph)
@@ -26,7 +28,7 @@ if(TESSEL_BUILD_GUI)
     set_target_properties(tessel PROPERTIES EXPORT_NAME gui)
     set_target_properties(tessel_ui PROPERTIES EXPORT_NAME ui)
     list(APPEND tessel_targets tessel)
-    list(APPEND tessel_headers include/tessel/native.hpp include/tessel/layout.hpp include/tessel/tessel.hpp)
+    list(APPEND tessel_headers include/tessel/fast_native.hpp include/tessel/native.hpp include/tessel/layout.hpp include/tessel/tessel.hpp)
     if(TESSEL_ATSPI AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TESSEL_SYSTEMD)
         set(tessel_needs_systemd ON)
     endif()
@@ -55,6 +57,7 @@ install(TARGETS ${tessel_targets} EXPORT CocktailTesselTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(TARGETS ${tessel_tools} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/tessel")
+install(DIRECTORY examples/fast/ DESTINATION "${tessel_data_dir}/fast" FILES_MATCHING PATTERN "*.fast")
 install(FILES ${tessel_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/tessel")
 # The installed Cargo crate follows the moved prefix, including lib64 layouts.
 file(RELATIVE_PATH tessel_lib_from_crate "${CMAKE_INSTALL_FULL_DATADIR}/CocktailTessel/rust" "${CMAKE_INSTALL_FULL_LIBDIR}")

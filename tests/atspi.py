@@ -1,4 +1,4 @@
-"""Run with panels, search_list, lemon_manager or Flow."""
+"""Run with panels, search_list, lemon_manager, Fast Lemon or Flow."""
 import subprocess
 import sys
 import tempfile
@@ -60,6 +60,27 @@ def verify_panels(rows):
     click("reset")
     verify(0, 10)
     print("AT-SPI focus, independent actions and shared reset passed")
+
+
+def verify_fast(rows):
+    def has(key, state):
+        return rows[key].get_state_set().contains(state)
+
+    assert has("alpine", Atspi.StateType.SELECTED)
+    assert has("cherry", Atspi.StateType.SELECTABLE)
+    assert rows["cherry"].do_action(0)
+    wait_for(lambda: rows["current"].get_name() == "樱庭物语")
+    wait_for(lambda: has("cherry", Atspi.StateType.SELECTED))
+    assert not has("alpine", Atspi.StateType.SELECTED)
+    assert rows["home"].grab_focus()
+    wait_for(lambda: has("home", Atspi.StateType.FOCUSED))
+    assert has("cherry", Atspi.StateType.SELECTED)
+    assert rows["preferences"].do_action(0)
+    wait_for(lambda: not has("launch", Atspi.StateType.SHOWING))
+    assert not has("launch", Atspi.StateType.FOCUSABLE)
+    assert rows["silent"].do_action(0)
+    wait_for(lambda: has("silent", Atspi.StateType.SELECTED))
+    print("Fast selection, dynamic labels and visibility passed")
 
 
 def verify_manager(window, rows):
@@ -314,6 +335,7 @@ overflow = sys.argv[2:3] == ["--search-overflow"]
 collision = sys.argv[2:3] == ["--search-collision"]
 is_file = overflow or collision or sys.argv[2:3] == ["--search-file"]
 is_search = Path(sys.argv[1]).name == "search_list"
+is_fast = Path(sys.argv[1]).name == "tessel-fast"
 is_manager = Path(sys.argv[1]).name == "lemon_manager"
 is_flow_search = not is_search and (is_file or sys.argv[2:3] == ["--search"])
 if is_file:
@@ -335,7 +357,7 @@ else:
 try:
     app = wait_for(find_app)
     title = "Flow Search" if is_flow_search else "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
-    assert app.get_name() == ("Lemon | 版本管理" if is_manager else f"Tessel {title}")
+    assert app.get_name() == ("CocktailLemon" if is_fast else "Lemon | 版本管理" if is_manager else f"Tessel {title}")
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name()[:60] for key, r in rows.items()}, flush=True)
@@ -348,6 +370,8 @@ try:
         if collision:
             # A different writer acquires the path while the window is open.
             tape.write_bytes(b"other session")
+    elif is_fast:
+        verify_fast(rows)
     elif is_manager:
         verify_manager(window, rows)
     elif is_flow_search:

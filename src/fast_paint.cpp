@@ -1,0 +1,266 @@
+#include "fast_internal.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+
+namespace tessel::fast {
+namespace {
+using namespace internal;
+using Color=std::uint32_t;
+Color mix(Color a,Color b,float t) {
+    Color out=0;
+    for (int shift:{0,8,16}) {
+        auto v=std::lerp(float(a>>shift&255),float(b>>shift&255),std::clamp(t,0.f,1.f));
+        out|=Color(std::round(v))<<shift;
+    }
+    return out;
+}
+
+// Widgets draw in design coordinates. Only their paint transforms move during
+// a transition. Input, focus, accessibility and layout retain a stable target.
+struct Brush {
+    Picture& pic;
+    const Widget& w;
+    const Item& item;
+    float unit;
+    ct_rect rect(float x,float y,float width,float height) const {
+        auto b=item.bounds;
+        auto k=unit*item.pose.scale;
+        return {b.x+b.w*.5f+(x-w.bounds.w*.5f)*k+item.pose.x*unit,
+                b.y+b.h*.5f+(y-w.bounds.h*.5f)*k+item.pose.y*unit,width*k,height*k};
+    }
+    void box(float x,float y,float width,float height,Color c,float r=0) {
+        if (width<=0 || height<=0) return;
+        pic.commands.push_back({Command::Kind::Box,rect(x,y,width,height),c,r*unit});
+    }
+    void border(float x,float y,float width,float height,Color color,float d) {
+        box(x,y,width,d,color); box(x,y+height-d,width,d,color);
+        box(x,y,d,height,color); box(x+width-d,y,d,height,color);
+    }
+    void text(float x,float y,float width,float height,const std::string& label,float size,
+              Color c, Face face=Face::Normal, bool center=false) {
+        if (label.empty() || width<=0 || height<=0) return;
+        int px=std::clamp(int(std::round(unit*size*item.pose.scale)),1,512);
+        pic.commands.push_back({Command::Kind::Text,rect(x,y,width,height),c,0,label,px,face,center});
+    }
+    void image(float x,float y,float width,float height) {
+        if (width<=0 || height<=0 || item.image.atlas.empty()) return;
+        Command cmd{Command::Kind::Image,rect(x,y,width,height),w.accent};
+        cmd.sprite=item.image;
+        pic.commands.push_back(std::move(cmd));
+    }
+    // A bounded set of short strokes is shared by the SVG and native backends.
+    void icon(std::string_view name,float x,float y,float size,Color c) {
+        if (name.empty() || size<=0) return;
+        const auto u=size/24;
+        auto line=[&](float a,float b,float d,float e,float thickness=1.7f) {
+            auto dx=d-a,dy=e-b;
+            int n=dx && dy ? int(std::ceil(std::max(std::abs(dx),std::abs(dy))*1.5f)) : 0;
+            float r=thickness/2;
+            if (!n) box(x+u*(std::min(a,d)-r),y+u*(std::min(b,e)-r),u*(std::abs(dx)+thickness),
+                        u*(std::abs(dy)+thickness),c,u*r);
+            else for (int i=0;i<=n;++i)
+                box(x+u*(a+dx*i/n-r),y+u*(b+dy*i/n-r),2*u*r,2*u*r,c,u*r);
+        };
+        auto path=[&](std::initializer_list<float> xy) {
+            for (auto a=xy.begin();a+1<xy.end()-2;a+=2) line(a[0],a[1],a[2],a[3]);
+        };
+        if (name=="Left" || name=="Right") {
+            line(3,12,21,12);
+            if (name=="Left") path({10,5,3,12,10,19});
+            else path({14,5,21,12,14,19});
+        } else if (name=="Arrow") path({5,19,19,5,6,5,19,5,19,18});
+        else if (name=="Plus" || name=="Star") {
+            auto d=name=="Star" ? 4.f : 1.7f;
+            line(12,2,12,22,d); line(2,12,22,12,d);
+            if (d>2) { line(5,5,19,19,d); line(19,5,5,19,d); }
+        } else if (name=="Check") path({3,12,9,18,21,6});
+        else if (name=="Down") path({5,9,12,16,19,9});
+        else if (name=="Folder") path({2,20,2,5,9,5,11,7,22,7,22,20,2,20,2,10,22,10});
+        else if (name=="Play") {
+            for (int i=0;i<24;++i) box(x+(5+i*.65f)*u,y+(3+i*.375f)*u,u*.8f,(18-i*.75f)*u,c);
+        } else if (name=="Cube") {
+            path({2,7,12,2,22,7,22,17,12,22,2,17,2,7,12,12,22,7}); line(12,12,12,22);
+        } else if (name=="Sliders" || name=="Settings") {
+            for (int i=0;i<3;++i) {
+                int k=i==1 ? 16 : 8,h=6+i*6;
+                line(2,h,k-2,h); line(k+2,h,22,h);
+                border(x+(k-2)*u,y+(h-2)*u,4*u,4*u,c,u*1.5f);
+            }
+        } else if (name=="Bell") {
+            path({10,4,7,5,5,9,5,14,3,18,21,18,19,14,19,9,17,5,14,4});
+            path({10,21,12,22,14,21}); line(12,2,12,4);
+        } else if (name=="Coffee") {
+            path({3,9,3,16,6,20,14,20,17,16,17,9,3,9,20,9,22,12,20,15,17,15});
+            for (int i:{6,10,14}) line(i,3,i,5);
+        } else if (name=="Chip") {
+            border(x+u,y+5*u,22*u,14*u,c,u*1.5f);
+            for (int i:{6,10,14,18}) line(i,9,i,14);
+            for (int i:{8,16}) line(i,19,i,22);
+        } else if (name=="Puzzle") {
+            path({2,2,9,2,9,6,15,6,15,2,22,2,22,9,18,9,18,15,22,15,22,22,
+                  15,22,15,18,9,18,9,22,2,22,2,15,6,15,6,9,2,9,2,2});
+        } else if (name=="Grid") {
+            for (int i:{2,14}) for (int j:{2,14}) border(x+u*i,y+u*j,8*u,8*u,c,u*1.5f);
+        }
+    }
+    void draw() {
+        const auto width=w.bounds.w, h=w.bounds.h, size=float(w.size);
+        auto c=w.ink;
+        auto paper=mix(w.paper,w.accent,item.hover*.18f);
+        auto t=item.pressed ? .7f : item.hover;
+        auto active=item.selected;
+        float mark=std::min({h*.62f,width*.62f,size*1.18f});
+        using enum Kind;
+        switch (w.kind) {
+        case Rule: box(0,0,width*item.pose.reveal,h,c,w.radius); break;
+        case Panel: box(0,0,width*item.pose.reveal,h,w.paper,w.radius); break;
+        case Image: image(0,0,width,h); break;
+        case Text: text(0,0,width,h,item.text,size,c,w.face,w.center); break;
+        case Tab: {
+            text(0,0,width,h-5,item.text,size,active ? c : mix(c,w.paper,.14f),
+                 active ? Face::Bold : w.face,true);
+            auto len=width*.56f*std::max(item.select,.5f*item.pose.underline);
+            box((width-len)/2,h-8,len,8,w.accent);
+            break;
+        }
+        case Primary:
+            box(0,0,width,h,mix(w.accent,c,.09f*t),w.radius);
+            icon(w.icon.empty() ? "Play" : w.icon,h*.38f,(h-mark)/2,mark,c);
+            text(h*.94f,0,width-1.7f*h,h,item.text,size,c,Face::Bold);
+            box(width-h*.42f,h*.4f,2,h*.15f,c);
+            box(width-h*.6f,h*.55f,h*.18f,2,c);
+            icon("Left",width-h*.69f,h*.44f,h*.23f,c);
+            break;
+        case Button: case Badge:
+            box(0,0,width,h,paper,w.radius);
+            text(0,0,width,h,item.text,size,c,w.face,true);
+            break;
+        case IconButton: case Marker:
+            if (w.kind==IconButton) {
+                if (item.hover>0) box(0,0,width,h,paper,w.radius);
+                if (w.radius) border(0,0,width,h,c,w.radius);
+            }
+            icon(w.icon,(width-mark)/2,(h-mark)/2,mark,c);
+            if (w.icon=="Bell") box(width*.58f,h*.19f,h*.22f,h*.22f,w.accent,h*.11f);
+            break;
+        case Avatar:
+            mark=std::min(h*.61f,width);
+            image(0,(h-mark)/2,mark,mark);
+            text(mark+size*.78f,0,width-mark-2*size,h,item.text,size,c,Face::Bold);
+            icon("Down",width-size,(h-size)/2,size,c);
+            break;
+        case Choice: case Link: case Status: {
+            float x=0;
+            if (w.kind==Status) {
+                box(0,(h-size*.64f)/2,size*.64f,size*.64f,w.accent);
+                x=size*1.44f;
+            } else if (!w.icon.empty()) {
+                icon(w.icon,0,(h-mark)/2,mark,c);
+                x=mark+size*.65f;
+            }
+            auto end=w.kind==Choice ? size : 0.f;
+            text(x,0,width-x-end,h,item.text,size,c,w.face);
+            if (end) icon("Down",width-end,(h-end)/2,end,c);
+            if (w.kind==Link || w.kind==Choice) box(0,h-3,width*t,3,w.accent);
+            break;
+        }
+        case Card: {
+            box(0,0,width,h,paper);
+            border(0,0,width,h,active ? c : mix(c,w.paper,.69f-.3f*t),active ? 2.7f : 1.4f);
+            auto edge=h*.60f;
+            image(h*.21f,(h-edge)/2,edge,edge);
+            auto x=h*1.05f;
+            text(x,h*.19f,width-x-h,h*.35f,item.text,size,c,Face::Bold);
+            text(x,h*.54f,width-x-h,h*.27f,item.detail,size*.73f,0x565b5d,Face::Mono);
+            text(width-h*.92f,h*.30f,h*.8f,h*.4f,item.note,size*.73f,0x565b5d,Face::Normal,true);
+            auto corner=h*.35f*item.select;
+            for (int i=0;i<32 && corner>0;++i) {
+                auto len=corner*(32-i)/32.f;
+                box(width-len-2,2+i*corner/32,len,corner/32+.5f,w.accent);
+            }
+            if (active) icon("Check",width-h*.18f,h*.05f,h*.12f,c);
+            break;
+        }
+        case Progress:
+            box(0,0,width,h,w.paper,w.radius);
+            box(0,0,width*w.value/100.f*item.pose.reveal,h,w.accent,w.radius);
+            break;
+        case Switch: {
+            auto track=std::min(width,h*1.8f);
+            box(0,0,track,h,mix(0x999999,w.accent,item.select),h/2);
+            box(h*.1f+(track-h)*item.select,h*.1f,h*.8f,h*.8f,c,h*.4f);
+            text(track+h*.5f,0,width-track-h*.5f,h,item.text,size,c,w.face);
+            break;
+        }
+        case Ruler:
+            for (int i=0;i<=30;++i) {
+                auto len=width*(i%5==0 ? .65f : .27f);
+                box(width-len,i*(h-2)/30,len,2,i%5==0 ? c : 0xa1a19b);
+            }
+            box(0,h/2-3,width,6,w.accent); box(width*.66f,h/2-3,width*.34f,6,c);
+            break;
+        }
+        if (item.focused) border(-4,-4,width+8,h+8,0x3872b7,2);
+    }
+};
+}
+
+void internal::render(Picture& pic,const Widget& w,const Item& item,float unit) {
+    auto begin=pic.commands.size();
+    Brush{pic,w,item,unit}.draw();
+    for (auto i=begin;i<pic.commands.size();++i) pic.commands[i].opacity=item.pose.opacity;
+}
+
+static std::string escape(std::string_view text) {
+    std::string result;
+    for (char c:text) {
+        switch (c) {
+        case '&': result+="&amp;"; break;
+        case '"': result+="&quot;"; break;
+        case '<': result+="&lt;"; break;
+        case '>': result+="&gt;"; break;
+        default: result+=c;
+        }
+    }
+    return result;
+}
+std::string svg(const Picture& pic,const Assets& urls) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""<<pic.width<<"\" height=\""<<pic.height
+       <<"\" viewBox=\"0 0 "<<pic.width<<' '<<pic.height<<"\">\n";
+    for (const auto& op:pic.commands) {
+        auto [x,y,w,h]=op.bounds;
+        auto frame=[&] {
+            out<<" x=\""<<x<<"\" y=\""<<y<<"\" width=\""<<w<<"\" height=\""<<h<<"\"";
+        };
+        auto fill=[&] {
+            out<<" fill=\"#"<<std::hex<<std::setfill('0')<<std::setw(6)<<(op.color&0xffffff)<<std::dec
+               <<"\" opacity=\""<<op.opacity<<"\"";
+        };
+        if (op.kind==Command::Kind::Text) {
+            bool fit=op.face==Face::Display || op.face==Face::Serif;
+            out<<"<svg"; frame(); out<<" overflow=\"hidden\"><text x=\""<<(op.center?"50%":"0")
+               <<"\" y=\"50%\" dominant-baseline=\"central\" text-anchor=\""<<(op.center?"middle":"start")
+               <<"\" font-family=\""<<(op.face==Face::Mono ? "monospace" : op.face==Face::Serif ? "serif" : "sans-serif")
+               <<"\" font-size=\""<<op.pixels<<"\"";
+            if (fit) out<<" textLength=\""<<w<<"\" lengthAdjust=\"spacingAndGlyphs\"";
+            if (op.face==Face::Bold || op.face==Face::Display) out<<" font-weight=\"800\"";
+            if (op.face==Face::Serif) out<<" font-style=\"italic\"";
+            fill(); out<<">"<<escape(op.text)<<"</text></svg>\n";
+        } else if (op.kind==Command::Kind::Image && urls.contains(op.sprite.atlas)) {
+            auto s=op.sprite.source;
+            out<<"<svg"; frame();
+            out<<" viewBox=\""<<s.x<<' '<<s.y<<' '<<s.w<<' '<<s.h
+               <<"\" preserveAspectRatio=\"none\" overflow=\"hidden\" opacity=\""<<op.opacity
+               <<"\"><image href=\""<<escape(urls.at(op.sprite.atlas))<<"\"/></svg>\n";
+        } else {
+            out<<"<rect"; frame(); fill(); out<<" rx=\""<<op.radius<<"\"/>\n";
+        }
+    }
+    out<<"</svg>\n";
+    return out.str();
+}
+}
