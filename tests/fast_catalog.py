@@ -49,6 +49,23 @@ with tempfile.TemporaryDirectory() as temp:
     run(*catalog, "--click", "home", "--click", "playLocal", success=False)
     run(*catalog, "--click", "instances/31", success=False)
     run(*catalog, "--click", "identity", "--scroll", "instances", "1", success=False)
+    # Rebinding a catalog must not transfer selection to the same row number.
+    other = Path(temp) / "reordered.txt"
+    updated = ("--catalog", "catalog", other)
+    other.write_text("lemon-instances-v1\ninstance new\ninstance demo 0\nlabel renamed\n", encoding="utf8")
+    moved = run(*catalog, "--click", "instances/1", *updated, "--click", "playLocal")
+    assert moved["chosen"]["text"] == "demo 0    /    renamed"
+    removed = run(*catalog, "--click", "instances/2", *updated)
+    assert removed["choose"]["bounds"][3] > 0 and removed["playLocal"]["bounds"][3] == 0
+    run(*catalog, "--click", "instances/2", *updated, "--click", "playLocal", success=False)
+    # Catalog IDs and text line numbers are independent key spaces.
+    text = Path(temp) / "lines.txt"
+    text.write_text("first\nsecond\n", encoding="utf8")
+    plain = ("--lines", "catalog", text)
+    for old, new in [(catalog, plain), (plain, catalog), (plain, ("--lines", "catalog", other))]:
+        swapped = run(*old, "--click", "instances/1", *new)
+        assert swapped["choose"]["bounds"][3] > 0 and swapped["playLocal"]["bounds"][3] == 0
+    assert run(*plain, "--click", "instances/1", *plain)["chosen"]["text"] == "first"
     path.write_text("\n".join(f"Item {i}" for i in range(50000)), encoding="utf8")
     rows = run("--lines", "catalog", path, "--wait", "--scroll", "instances", "49994")
     assert len(names(rows)) == 6 and rows["instances/50000"]["text"] == "Item 49999"

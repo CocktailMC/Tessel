@@ -241,6 +241,8 @@ ListView 占一个布局矩形，RowHeight 默认 44，范围 16 到 512，使�
 
 [可运行示例](../examples/fast/list.fast)覆盖空态、忙碌、取消和错误。Fast Lang 不能打开文件。只有宿主明确传入的路径会被加载。普通文本用原始行号作键，重新排序时如需按业务身份保持选择，使用自定义加载器。命令行的 --catalog 接受 [Lemon 清单](lemon.md#从新版后端导出)。
 
+同一次运行中，对同一数据源再次传入 `--catalog` 会按实例名核对不同导出文件中的业务键。切换 `--catalog` 与 `--lines`，或用 `--lines` 改读另一个路径时，工具先清空旧列表及选择，避免把相同编号的另一行当成原目标。重新加载同一路径的文本文件仍按行号保留选择。
+
 ```sh
 ./build-graph/tessel-fast examples/fast/list.fast --size 560 600 \
   --lines files CMakeLists.txt --query query project --key Down --key Enter --svg > build-graph/list.svg

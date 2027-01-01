@@ -94,10 +94,27 @@ int main(int argc,char** argv) try {
         {"Down",InputKind::ArrowDown},{"Home",InputKind::ListHome},{"End",InputKind::ListEnd},
         {"PageUp",InputKind::PageUp},{"PageDown",InputKind::PageDown},
         {"Back",InputKind::Back},{"Forward",InputKind::Forward}};
+    struct Binding {
+        std::filesystem::path path;
+        std::shared_ptr<CatalogKeys> catalog;
+    };
+    std::map<std::string,Binding> bindings;
     for (const auto& [op,key,value]:actions) {
         if (op=="--catalog" || op=="--lines") {
-            auto catalog=op=="--catalog" ? std::make_shared<CatalogKeys>() : nullptr;
-            scene.loadAsync(key,[path=std::filesystem::path(value),catalog](std::stop_token stop) {
+            auto [it,fresh]=bindings.try_emplace(key);
+            auto& binding=it->second;
+            const bool catalog=op=="--catalog";
+            std::filesystem::path path(value);
+            // Catalog names identify instances across exports of one source.
+            // Line numbers only identify rows within the same text file.
+            if (!fresh && (catalog!=bool(binding.catalog) || (!catalog && path!=binding.path))) {
+                scene.setItems(key,{});
+                view.update(width,height); // retire selection and focus before reusing IDs
+                binding.catalog.reset();
+            }
+            if (catalog && !binding.catalog) binding.catalog=std::make_shared<CatalogKeys>();
+            binding.path=path;
+            scene.loadAsync(key,[path,catalog=binding.catalog](std::stop_token stop) {
                 return catalog ? catalog->read(path,stop) : ListModel::fromFile(path,stop);
             });
         } else if (op=="--scroll") {
