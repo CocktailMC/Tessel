@@ -209,6 +209,8 @@ void preview(std::string_view source, std::filesystem::path path) {
 
 **刷新和确认同批到达时，先更新数据，再按键确认。** Fast 用 Immediate 线接收数据源快照，用 Batched 线提交列表确认。键盘、指针和辅助技术都从已显示的行获取键。若该键在本批最后一份完整数据中已消失，Fast 丢弃这次确认，保留其他仍有效的选择。C++ 的 `activated` 和 Fast Lang 的 `Activate` 共用同一检查，不会误触发页面跳转。保留原键的重排或改名仍可确认，标签取自新数据。
 
+**业务键可以不连续。** 每个 Fast 列表最多暂存最近 8 次确认的键和底层行号，首次点击就能利用已显示行的位置。列表只通过事件槽发送键。图在当前数据源中核对该位置的键，若宿主传入了筛选后的 `ListModel`，还会二分检查该行是否仍属于这个子集。提示命中时，定位开销对完整源为 O(1)，对子集为 O(log n)。重排或同批大量确认使提示失效时，按键查找最坏为 O(n)。提示不会保留旧快照，也不写入录制文件。
+
 声明了 `source` 的视图在同一批次的事件阶段按输入顺序处理有效确认、按钮动作、页面导航、主题和通知。宿主调用 `column().invoke` 得到 `true` 表示当前快照接受了请求。依赖确认结果的操作应连接 `activated` 或 `Activate`。
 
 **搜索后立即导航时，先定位，再确认。** 在一帧内输入“雪”、连按两次 ↓ 再按回车，会确认新结果中的第二项。只有一项时停在首项。翻页使用本次布局的可见行数，窗口同时切换断点也遵循这一规则。没有匹配项时焦点留在搜索框，不会进入旁边的无关列表。
@@ -414,9 +416,12 @@ python3 tests/atspi.py ./build/tessel-fast examples/fast/lemon.fast --run "$FONT
 cmake --build build-graph --target fast_bench
 ./build-graph/fast_bench examples/fast/lemon.fast
 ./build-graph/fast_bench examples/fast/lemon.fast --catalog 1000000
+./build-graph/fast_bench examples/fast/lemon.fast --sparse 1000000
 ```
 
 可选的 `--catalog N` 先加载 1000 至 1000000 个合成实例，连续执行 2000 次单行滚动，报告可见行数、图节点数，以及路由、更新和采样的中位耗时与 P95。每步断言只生成一个新标签且没有再次布局。
+
+`--sparse N` 使用相同数量范围的非连续键，交替确认实例库最后两行，共 101 次。每次校验返回启动台后的业务键、名称和图节点数，报告首次、中位和 P95 耗时。计时只覆盖 `invoke` 和 `update`，包括返回启动台的页面切换。构造清单、重新进入实例库和绘制均在计时区间外。
 
 稳定画面基准在 1440 × 900 窗口尺寸预热后，测量七组各 2000 次稳定画面的 CPU 采样，报告每组平均耗时的中位数。对照时使用相同的输入文件和 Release 编译选项。它不包含窗口、文字栅格化和 GPU 呈现。`atlas_gpu` 单独统计 12 帧 128 × 96 固定图块写入 Vulkan 场景缓冲的字节数，并回读像素，覆盖双帧槽、分批绘制、混合表面和资源失效。
 

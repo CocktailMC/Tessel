@@ -5,9 +5,46 @@
 #include <fstream>
 #include <iostream>
 
+namespace {
+// Multiplication by an odd number permutes the 32-bit key space.
+std::uint32_t sparseKey(std::uint32_t i) { return i*2654435761u; }
+
+void benchmarkPicks(tessel::fast::Scene& scene,int count) {
+    auto& ui=scene.column();
+    const auto& rows=ui.update(1440,900).rows;
+    auto first=std::ranges::find(rows,"instances/"+std::to_string(sparseKey(1)),&tessel::RowSnapshot::key);
+    if (first==rows.end() || !ui.focus(first->id)) throw std::logic_error("expected Lemon instance library");
+    ui.route({tessel::InputKind::ListEnd});
+    ui.update(1440,900);
+    auto nodes=scene.graph().stats().nodes;
+    std::vector<double> times;
+    for (int i=0;i<101;++i) {
+        // Alternate two different rows, including the first uncached pick.
+        auto line=count-i%2;
+        auto key=sparseKey(line);
+        auto id="instances/"+std::to_string(key);
+        auto begin=std::chrono::steady_clock::now();
+        if (!ui.invoke(id)) throw std::logic_error("missing row on last page");
+        ui.update(1440,900);
+        std::chrono::duration<double,std::micro> elapsed=std::chrono::steady_clock::now()-begin;
+        times.push_back(elapsed.count());
+        if (scene.page()!="Home" || scene.graph().read(scene.state("instances.Key"))!=key ||
+            scene.graph().read(scene.text("instances.Selected"))!="Instance "+std::to_string(line-1) ||
+            scene.graph().stats().nodes!=nodes) throw std::logic_error("incorrect instance selection");
+        scene.navigate("Library");
+        ui.update(1440,900);
+    }
+    auto firstPick=times.front();
+    std::ranges::sort(times);
+    std::cout<<count<<" sparse keys, "<<nodes<<" nodes, invoke+update first "<<firstPick
+             <<" us, median "<<times[50]<<" us, p95 "<<times[95]<<" us (CPU only)\n";
+}
+}
+
 int main(int argc,char** argv) try {
-    if (argc!=2 && (argc!=4 || std::string_view(argv[2])!="--catalog"))
-        throw std::invalid_argument("usage: fast_bench FILE.fast [--catalog 1000..1000000]");
+    bool sparse=argc==4 && std::string_view(argv[2])=="--sparse";
+    if (argc!=2 && !sparse && (argc!=4 || std::string_view(argv[2])!="--catalog"))
+        throw std::invalid_argument("usage: fast_bench FILE.fast [--catalog N | --sparse N]");
     std::ifstream file(argv[1],std::ios::binary);
     tessel::fast::Scene scene(std::string{std::istreambuf_iterator<char>(file),{}});
     if (argc==4) {
@@ -19,9 +56,16 @@ int main(int argc,char** argv) try {
             throw std::invalid_argument("expected 1000..1000000 rows");
         std::vector<tessel::ListItem> items;
         items.reserve(count);
-        for (int i=0;i<count;++i) items.push_back({std::uint32_t(i+1),"Instance "+std::to_string(i)});
+        for (int i=0;i<count;++i) {
+            auto key=std::uint32_t(i+1);
+            items.push_back({sparse ? sparseKey(key) : key,"Instance "+std::to_string(i)});
+        }
         scene.setItems("catalog",tessel::ListModel(std::move(items)));
         scene.navigate("Library");
+        if (sparse) {
+            benchmarkPicks(scene,count);
+            return 0;
+        }
         auto& ui=scene.column();
         const auto& rows=ui.update(1440,900).rows;
         auto row=std::ranges::find(rows,"instances/1",&tessel::RowSnapshot::key);

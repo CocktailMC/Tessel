@@ -253,6 +253,57 @@ void refreshActivation() {
     CHECK(a.g.read(picks.value)==4 && a.row("name").text=="Moved");
 }
 
+void sparseActivation() {
+    App a;
+    a.ui.record(true);
+    ListModel all({{11,"skip"},{0,"pick zero"},{12,"skip"},{99,"other"},{UINT32_MAX,"pick high"}});
+    auto subset=all.filter([](const ListItem& item){return item.label!="skip";});
+    a.s.setItems("data",subset); a.frame();
+    a.search("pick");
+    CHECK(a.value("list.Count")==2 && a.value("other.Count")==3);
+    a.click("list/4294967295");
+    CHECK(a.value("list.Key")==UINT32_MAX && a.row("name").text=="pick high");
+    // Same backing vector, new source membership. The stale hint still
+    // points at the right key, but that key has left the source.
+    CHECK(a.ui.invoke("list/4294967295"));
+    a.s.setItems("data",all.filter([](const ListItem& row){return row.key!=UINT32_MAX;}));
+    a.frame();
+    CHECK(a.value("list.NoSelection"));
+    CHECK(a.ui.invoke("list/0") && a.ui.invoke("other/11"));
+    a.s.setItems("data",ListModel({{0,"pick renamed"},{11,"moved"}})); a.frame();
+    CHECK(a.value("list.Key")==0 && a.row("name").text=="pick renamed");
+    CHECK(a.value("other.Key")==11 && a.g.read(a.s.text("other.Selected"))=="moved");
+    // Recording contains only the supplied rows, not the backing offsets.
+    App replay;
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(replay.value("list.Key")==0 && replay.value("other.Key")==11);
+    CHECK(svg(replay.s.sample(0,true))==svg(a.s.sample(0,true)));
+}
+
+void sparseRetry() {
+    App a;
+    bool fail=true;
+    auto keys=a.g.fold<std::int64_t>("log",std::string{},[&](auto log,auto key) {
+        if (fail && key==0) throw std::overflow_error("retry");
+        return log+std::to_string(key)+" ";
+    });
+    a.g.wire(a.s.activated("list"),keys.in);
+    a.s.setItems("data",ListModel({{UINT32_MAX,"first"},{51,"second"},{0,"third"}}));
+    a.frame();
+    // Overflow the bounded hints without dropping or coalescing events.
+    CHECK(a.ui.invoke("list/4294967295"));
+    for (int i=0;i<9;++i) CHECK(a.ui.invoke("list/51"));
+    CHECK(a.ui.invoke("list/0"));
+    auto before=a.g.frame();
+    try { a.frame(); } catch (const std::overflow_error&) { fail=false; }
+    CHECK(!fail && a.g.frame()==before && a.g.pending());
+    CHECK(a.g.read(keys.value).empty() && a.value("list.NoSelection"));
+    // Retry the entire batch against a replacement with no key 51.
+    a.s.setItems("data",ListModel({{0,"new"},{UINT32_MAX,"moved"}})); a.frame();
+    CHECK(a.g.read(keys.value)=="4294967295 0 ");
+    CHECK(a.value("list.Key")==0 && a.row("name").text=="new");
+}
+
 void activationOrder() {
     App a(R"(view Test(500,320) {
         source data;
@@ -542,6 +593,8 @@ int main(int argc,char** argv) try {
     searchBatch(code);
     emptySearch();
     refreshActivation();
+    sparseActivation();
+    sparseRetry();
     activationOrder();
     std::cout<<"Fast data and Lemon passed\n";
 } catch (const std::exception& ex) {

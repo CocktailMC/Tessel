@@ -1,5 +1,6 @@
 #include "fast_data.hpp"
 #include "editor.hpp"
+#include "list_hints.hpp"
 #include <tessel/model_position.hpp>
 #include <variant>
 
@@ -39,11 +40,12 @@ struct Selection {
 Selection select(Selection s,const Change& change) {
     // Reconcile with the entire source. A filter never removes selection.
     if (auto rows=std::get_if<ListModel>(&change)) {
-        s.model=*rows;
-        if (s.key>=0) {
-            s.offset=s.model.indexOf(std::uint32_t(s.key),s.offset);
+        if (s.offset) {
+            auto hint=detail::ListHints::sourceIndex(s.model,*s.offset);
+            s.offset=rows->indexOf(std::uint32_t(s.key),hint);
             if (!s.offset) s.key=-1;
         }
+        s.model=*rows;
     } else {
         const auto& pick=std::get<Choice>(change);
         s.key=pick.key;
@@ -153,9 +155,10 @@ EventOut<Index> DataSource::bind(Column& view,const Widget& w,KeyedListPorts lis
     // A ready loader can be collected after a click on the last published
     // viewport. Deliver all replacements before validating any activation.
     auto accept=g.filterMapWith<ListModel,Index,Choice>(id+"/accept",
-        [](const ListModel& model,Index key)->std::optional<Choice> {
+        [hints=detail::ListHints::bind(view,id)](const ListModel& model,Index key)->std::optional<Choice> {
             if (key<0 || key>UINT32_MAX) return {};
-            if (auto pos=model.indexOf(std::uint32_t(key))) return Choice{key,*pos};
+            auto item=std::uint32_t(key);
+            if (auto pos=model.indexOf(item,hints->find(item))) return Choice{key,*pos};
             return {};
         });
     g.wire(rows,accept.left,Policy::Immediate);

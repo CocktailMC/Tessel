@@ -68,11 +68,13 @@ struct ListItem {
     std::string label;
     bool operator==(const ListItem&) const = default;
 };
+namespace detail { struct ListHints; }
 // An immutable value. Copies share the data. Filtering keeps just the selected
 // offsets into the original storage, even when applied to an existing filter.
 class ListModel {
     friend class Graph;
     friend class ListMatcher;
+    friend struct detail::ListHints;
     std::shared_ptr<const std::vector<ListItem>> data;
     std::shared_ptr<const std::vector<std::uint32_t>> order;
     // Two filtered slices of the same data may have different rows.
@@ -205,6 +207,7 @@ class Column {
     friend struct detail::TextDrag;
     friend struct detail::LayerRoutes;
     friend struct detail::SearchRoutes;
+    friend struct detail::ListHints;
     friend struct SearchPanel;
     // Recover the structure of a formatted label from its existing inputs.
     // This may only decorate the row's text: equal text reuses its drawing.

@@ -1,4 +1,5 @@
 #include <tessel/column.hpp>
+#include "list_hints.hpp"
 #include "two_way.hpp"
 #include <iostream>
 #include <random>
@@ -7,6 +8,36 @@ using namespace tessel;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(#x); } while(false)
 
 namespace {
+void activationHints() {
+    Graph g;
+    Column ui(g,{0,0});
+    auto list=ui.keyedList("rows",{20});
+    auto hints=detail::ListHints::bind(ui,"rows");
+    ListModel all({{9,"skip"},{0,"one"},{4,"skip"},{51,"two"},{UINT32_MAX,"three"}});
+    auto subset=all.filter([](const ListItem& item){return item.label!="skip";});
+    auto hits=subset.matching("t");
+    auto source=g.source("data",hits);
+    g.wire(source,list.items);
+    g.wire(g.source<std::int64_t>("first",0),list.first);
+    ui.update(300,100);
+    CHECK(!hints->find(0) && !hints->find(51));
+    // The graph can be ahead of the published viewport. Route using its
+    // original backing offsets, even through two different filters.
+    g.set(source,ListModel({{UINT32_MAX,"new"},{51,"moved"}}));
+    g.tick();
+    ui.route({InputKind::Down,10,10});
+    ui.route({InputKind::Up,10,10});
+    CHECK(hints->find(51)==3);
+    CHECK(ui.invoke("rows/4294967295") && hints->find(UINT32_MAX)==4);
+    CHECK(subset.indexOf(UINT32_MAX,hints->find(UINT32_MAX))==2);
+    ui.update(300,100);
+    CHECK(ui.focus(ui.snapshot().rows.front().id));
+    ui.route({InputKind::Enter});
+    CHECK(hints->find(UINT32_MAX)==0);
+    for (int i=0;i<8;++i) CHECK(ui.invoke("rows/51"));
+    CHECK(!hints->find(UINT32_MAX) && hints->find(51)==1);
+}
+
 void predicateOrder() {
     auto rows=ListModel::fromLines("a\nb\nc\nd\ne\nf\ng");
     auto odd=rows.filter([](const ListItem& row){return row.key%2;});
@@ -393,6 +424,7 @@ void releaseOnUnmount() {
 }
 
 int main() try {
+    activationHints();
     predicateOrder();
     substringSearch();
     shortComparisons();

@@ -6,6 +6,7 @@
 #include "drawing.hpp"
 #include "editor.hpp"
 #include "layers.hpp"
+#include "list_hints.hpp"
 #include "two_way.hpp"
 #include <cmath>
 #include <fstream>
@@ -328,6 +329,7 @@ struct Column::State {
         std::string emptyLabel{};
         std::optional<Search> search{};
         std::optional<ValueOut<std::int64_t>> selection{};
+        std::shared_ptr<detail::ListHints> hints{};
     };
     // A navigation command reads the published slice, even if a graph tick
     // has already changed the model. ListModel copies share immutable storage.
@@ -604,8 +606,13 @@ struct Column::State {
     void send(std::size_t i, Action a) {
         auto& r = target(i);
         if (r.list) {
-            if (a == Action::ReleaseInside || a == Action::Keyboard || a == Action::Invoke)
-                graph.internalSend(r.list->activate.erase(),std::int64_t(view.rows[i].id-r.id));
+            if (a == Action::ReleaseInside || a == Action::Keyboard || a == Action::Invoke) {
+                const auto& row=view.rows[i];
+                auto key=row.id-r.id;
+                if (r.list->hints)
+                    r.list->hints->remember(std::uint32_t(key),*viewports.at(r.id).items,row.position->index);
+                graph.internalSend(r.list->activate.erase(),std::int64_t(key));
+            }
         } else {
             graph.internalSend(r.route->erase(), a);
         }
@@ -875,6 +882,13 @@ void Column::bindSearch(ValueOut<std::string> query,EventOut<std::int64_t> activ
     if (!field || !list) throw std::invalid_argument("expected field value and list activation in this column");
     if (list->search && g.alive(list->search->scope)) throw std::invalid_argument("list already has a search field");
     list->search=State::Search{field->id,field->scope};
+}
+std::shared_ptr<const detail::ListHints> detail::ListHints::bind(Column& c,const std::string& key) {
+    auto& s=*c.state;
+    auto& list=s.rows.at(s.keys.at(key)).list.value();
+    if (!list.model) throw std::invalid_argument("list hints require stable keys");
+    if (!list.hints) list.hints=std::make_shared<ListHints>();
+    return list.hints;
 }
 void detail::SearchRoutes::watchSource(Column& c,const std::string& key,ValueOut<ListModel> source) {
     auto& s=*c.state;
