@@ -136,6 +136,7 @@ EventOut<Index> DataSource::bind(Column& view,const Widget& w,KeyedListPorts lis
         g.wire(rows,matches.left);
         g.wire(query,matches.right);
         view.bindSearch(query,list.activate);
+        detail::SearchRoutes::watchSource(view,id,rows);
         visible=matches.out;
     }
     auto position=g.mount("@scroll:"+id,ModelPosition{}).ports;

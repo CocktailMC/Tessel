@@ -128,11 +128,13 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
         case SDLK_PAGEUP: key.kind=PageUp; break;
         case SDLK_PAGEDOWN: key.kind=PageDown; break;
         case SDLK_HOME:
-            if (c.focusedField()) return c.editText({EditKind::Home,{},-1,0,key.shift});
+            if (c.focusedField() && !detail::SearchRoutes::enteringList(c))
+                return c.editText({EditKind::Home,{},-1,0,key.shift});
             key.kind=ListHome;
             break;
         case SDLK_END:
-            if (c.focusedField()) return c.editText({EditKind::End,{},-1,0,key.shift});
+            if (c.focusedField() && !detail::SearchRoutes::enteringList(c))
+                return c.editText({EditKind::End,{},-1,0,key.shift});
             key.kind=ListEnd;
             break;
         case SDLK_A: case SDLK_C: case SDLK_X: case SDLK_V: case SDLK_F:

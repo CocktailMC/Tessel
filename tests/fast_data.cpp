@@ -329,6 +329,67 @@ void lemonRefresh(const std::string& code) {
     CHECK(svg(a.s.sample(0,true))==svg(replay.s.sample(0,true)));
 }
 
+void searchBatch(const std::string& code) {
+    using enum InputKind;
+    std::atomic<bool> publish=false;
+    App a(code);
+    auto phone=[&]{a.frame(420,810);};
+    auto query=[&](std::string text) {
+        CHECK(a.ui.focusSearch() && a.ui.editText({EditKind::Insert,std::move(text)}));
+        a.ui.route({ArrowDown});
+    };
+    a.ui.record(true);
+    a.s.setItems("catalog",ListModel({{7,"雪山"},{3,"雪原"}}));
+    a.s.navigate("Library"); a.frame(1440,900);
+    a.s.loadAsync("catalog",[&](std::stop_token stop) {
+        while (!publish && !stop.stop_requested()) std::this_thread::sleep_for(1ms);
+        return ListModel({{9,"雪谷"},{3,"雪原"}});
+    });
+    a.frame(1440,900);
+    CHECK(a.value("catalog.Loading") && !a.g.pending());
+    publish=true;
+    until([&]{return a.g.pending();});
+    query("雪");
+    a.ui.route({Enter});
+    phone();
+    CHECK(a.value("catalog.Ready") && a.row("instances/9").focused);
+    // The entry was positional. An unseen replacement cannot inherit Enter.
+    CHECK(!a.ui.pending() && a.value("instances.NoSelection") && a.s.page()=="Library");
+    a.ui.route({Enter}); phone();
+    CHECK(a.s.page()=="Home" && a.row("chosen").name=="雪谷");
+    a.s.back(); a.s.setItems("catalog",numbers(40)); a.frame(1440,900);
+    CHECK(a.value("instances.Empty"));
+    // The query, navigation and confirmation all precede the next layout.
+    query("row 1");
+    a.ui.route({ArrowDown,0,0,false,true});
+    a.ui.route({Enter}); phone();
+    CHECK(a.row("instances/10").focused && a.ui.pending());
+    phone();
+    CHECK(a.s.page()=="Home" && a.row("chosen").name=="row 10");
+    a.s.back(); a.frame(1440,900);
+    query("row ");
+    a.ui.route({PageDown}); a.ui.route({Enter}); phone();
+    CHECK(a.ui.pending() && a.s.page()=="Library");
+    phone();
+    CHECK(a.row("instances/5").focused && a.ui.pending()); // four rows per page on Phone
+    phone();
+    CHECK(a.s.page()=="Home" && a.value("instances.Key")==5 && !a.ui.pending());
+    App replay(code);
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(replay.value("instances.Key")==5 && replay.s.page()=="Home");
+    CHECK(svg(replay.s.sample(0,true))==svg(a.s.sample(0,true)));
+}
+
+void emptySearch() {
+    App a;
+    a.s.setItems("data",numbers(4)); a.frame();
+    a.search("none");
+    CHECK(a.value("list.Empty") && a.row("query").focused);
+    a.ui.route({InputKind::ArrowDown});
+    a.ui.route({InputKind::Enter}); a.frame();
+    CHECK(a.row("query").focused && a.value("other.NoSelection"));
+}
+
 void workers() {
     std::atomic<bool> entered=false,stopped=false,release=false;
     std::atomic<int> attempt=0;
@@ -478,6 +539,8 @@ int main(int argc,char** argv) try {
     lemon(code);
     longLabels(code);
     lemonRefresh(code);
+    searchBatch(code);
+    emptySearch();
     refreshActivation();
     activationOrder();
     std::cout<<"Fast data and Lemon passed\n";

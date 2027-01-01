@@ -238,6 +238,48 @@ void typeAndNavigate() {
     }
 }
 
+void pendingEntry() {
+    for (auto policy:{Policy::Immediate,Policy::Batched,Policy::Deferred}) {
+        Graph g;
+        Column ui(g,{0,0});
+        auto field=ui.textField("query","Search");
+        auto list=ui.virtualList("results",20,[](Index i){return std::to_string(i);},{20},3);
+        auto first=g.fold<Index>("first",Index{0},std::plus<Index>{});
+        auto log=g.fold<Index>("log",Log{},[](Log a,Index i){a.push_back(i);return a;});
+        g.wire(list.scroll,first.in,policy);
+        g.wire(first.value,list.first,policy);
+        g.wire(list.activate,log.in);
+        ui.bindSearch(field.value,list.activate);
+        auto frame=[&]{return focused(ui.update(240,180));};
+        auto enter=[&] {
+            CHECK(ui.focusSearch() && ui.editText({EditKind::Insert,"山"}));
+            ui.route({ArrowDown});
+        };
+        frame();
+        enter();
+        ui.route({ArrowDown}); ui.route({ArrowUp}); ui.route({ArrowUp});
+        CHECK(frame()=="query" && !ui.pending());
+        enter();
+        ui.route({ListEnd}); ui.route({Enter}); ui.route({Cancel});
+        CHECK(frame()=="query" && !ui.pending() && g.read(log.value).empty());
+        enter();
+        ui.route({ListEnd}); ui.route({ListHome}); ui.route({ArrowDown});
+        ui.route({Space}); ui.route({ArrowDown}); ui.route({Enter});
+        ui.route({Enter,0,0,false,true});
+        CHECK(frame()=="results/2" && g.read(first.value)==0);
+        CHECK(frame()=="results/2" && (g.read(log.value)==Log{1,2}) && !ui.pending());
+        enter();
+        ui.route({Enter}); ui.route({ListEnd}); ui.route({ArrowUp}); ui.route({Enter});
+        CHECK(frame()=="results/0" && ui.pending());
+        if (policy==Policy::Deferred) {
+            CHECK(frame()=="results/0" && ui.pending());
+            CHECK(frame()=="results/0" && ui.pending());
+        }
+        CHECK(frame()=="results/18" && (g.read(log.value)==Log{1,2,0}));
+        CHECK(frame()=="results/18" && (g.read(log.value)==Log{1,2,0,18}) && !ui.pending());
+    }
+}
+
 void searchShortcut() {
     struct Search {
         Graph g;
@@ -363,6 +405,7 @@ int main() try {
     deferred();
     stableKeys();
     typeAndNavigate();
+    pendingEntry();
     searchShortcut();
     searchScopes();
     blockedAndUnmounted();

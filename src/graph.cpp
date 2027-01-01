@@ -487,6 +487,9 @@ const Graph::Any& Graph::internalRead(Slot s) const {
     if (!impl->sealed || impl->busy) throw std::logic_error("read requires an idle, validated graph");
     return impl->slots[id].committed;
 }
+std::uint64_t Graph::internalChangedAt(Slot s) const {
+    return impl->slots[check(s)].changedAt;
+}
 // For the column's private, pure editor fold only. Resolve commands like
 // SelectAll + Cut without running effects, committing a tick or keeping a
 // second selection that could outlive discarded inputs or an unmount.

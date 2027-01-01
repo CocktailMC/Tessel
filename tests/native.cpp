@@ -33,12 +33,15 @@ struct TextTest {
     Column ui{g,{0,0}};
     TextField query=ui.textField("search","搜索");
     Counter submit=g.counter("submit");
+    Fold<std::int64_t,std::int64_t> selected=g.fold<std::int64_t>(
+        "selected",std::int64_t{-1},[](auto,auto key){return key;});
     int step=0;
     int dragEnd=0, dragFirst=0;
     TextTest() {
         g.wire(query.submit,submit.inc);
         auto list=ui.virtualList("results",2,[](std::int64_t i){return std::to_string(i);});
         ui.bindSearch(query.value,list.activate);
+        g.wire(list.activate,selected.in);
         g.wire(g.source<std::int64_t>("first",0),list.first);
     }
 };
@@ -286,6 +289,33 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
     case 26:
         require(view.rows[1].focused && row.editor->anchor==3 && row.editor->caret==4,
                 "segment movement reached an unfocused field");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut);
+        break;
+    case 27:
+        if (!row.focused) return false;
+        sendText("雪原");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_END);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        break;
+    case 28:
+        if (t.ui.pending()) return false;
+        require(view.rows[2].focused && t.g.read(t.selected.value)==1 && row.text=="雪原",
+                "End did not reach the pending search results");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut);
+        break;
+    case 29:
+        if (!row.focused) return false;
+        sendText("高山");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_END);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_HOME);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RETURN);
+        break;
+    case 30:
+        if (t.ui.pending()) return false;
+        require(view.rows[1].focused && t.g.read(t.selected.value)==0 && row.editor->caret==2 && row.text=="高山",
+                "Home edited the field instead of navigating pending results");
         ++t.step;
         return true;
     }
@@ -480,7 +510,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==27 ? 0 : 1;
+    return text.step==31 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

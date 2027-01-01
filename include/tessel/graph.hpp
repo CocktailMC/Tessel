@@ -127,6 +127,7 @@ class Graph {
     void requireScope(Scope) const;
     void project(const std::function<void()>&);
     const Any& internalRead(Slot) const;
+    std::uint64_t internalChangedAt(Slot) const;
     Any previewFold(Slot source, Slot state) const;
     void internalSend(Slot, Any);
     bool deferredAt(Slot source, Slot receiver) const;

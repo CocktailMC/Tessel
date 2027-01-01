@@ -5,6 +5,10 @@
 #include <string_view>
 
 namespace tessel::detail {
+struct SearchRoutes {
+    static void watchSource(Column&, const std::string& key, ValueOut<ListModel>);
+    static bool enteringList(const Column&);
+};
 struct Editor {
     explicit Editor(std::string initial);
     std::string value;
