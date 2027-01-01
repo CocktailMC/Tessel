@@ -98,6 +98,7 @@ float scale(const Program&,const Layout*,int width,int height);
 void arrange(const Program&,int width,int height,std::span<ct_rect> bounds);
 float layerScale(const Program&,const Layer&,int width,int height);
 
+using Measure=std::function<int(int,char32_t,char32_t)>;
 struct Item {
     ct_rect bounds;
     std::string text, detail, note;
@@ -108,8 +109,8 @@ struct Item {
     float progress=0, phase=0;
     const RowSnapshot* row=nullptr;
     const detail::FieldLayout* drag=nullptr;
-    const std::function<int(int,char32_t,char32_t)>* measure=nullptr;
+    const Measure* measure=nullptr;
 };
-void renderList(Picture&,const Widget&,std::span<const RowSnapshot>,const Palette&);
+void renderList(Picture&,const Widget&,std::span<const RowSnapshot>,const Palette&,const Measure&);
 void render(Picture&, const Widget&, const Item&, float scale, const Palette&);
 }

@@ -31,6 +31,15 @@ struct FieldBrush final : Painter {
     }
 };
 
+// Elide only the paint command. Search, clipboard and accessibility keep the
+// exact source string. Passing the final box accounts for padding and icons.
+void line(Picture& pic,ct_rect b,const std::string& label,int px,Color c,Face face,
+          const Measure& measure,bool center=false) {
+    auto fitted=detail::fitLine(label,b.w,px,measure);
+    if (!fitted.empty())
+        pic.commands.push_back({Command::Kind::Text,b,c,0,std::move(fitted),px,face,center});
+}
+
 struct Brush {
     Picture& pic;
     const Palette& theme;
@@ -52,10 +61,15 @@ struct Brush {
         box(x,y,d,height,color); box(x+width-d,y,d,height,color);
     }
     void text(float x,float y,float width,float height,const std::string& label,float size,
-              Color c, Face face=Face::Normal, bool center=false) {
+              Color c, Face face, bool center=false, bool fit=false) {
         if (label.empty() || width<=0 || height<=0) return;
         int px=std::clamp(int(std::round(unit*size*item.pose.scale)),1,512);
-        pic.commands.push_back({Command::Kind::Text,rect(x,y,width,height),c,0,label,px,face,center});
+        auto b=rect(x,y,width,height);
+        if (fit) line(pic,b,label,px,c,face,*item.measure,center);
+        else pic.commands.push_back({Command::Kind::Text,b,c,0,label,px,face,center});
+    }
+    void caption(float x,float y,float width,float height,float size,Color c,Face face,bool center=false) {
+        text(x,y,width,height,item.text,size,c,face,center,w.text.state.ends_with(".Selected"));
     }
     void image(float x,float y,float width,float height) {
         if (width<=0 || height<=0 || item.image.atlas.empty()) return;
@@ -131,9 +145,9 @@ struct Brush {
         case Rule: box(0,0,width*item.pose.reveal,h,c,w.radius); break;
         case Panel: box(0,0,width*item.pose.reveal,h,w.paper,w.radius); break;
         case Image: image(0,0,width,h); break;
-        case Text: text(0,0,width,h,item.text,size,c,w.face,w.center); break;
+        case Text: caption(0,0,width,h,size,c,w.face,w.center); break;
         case Tab: {
-            text(0,0,width,h-5,item.text,size,active ? c : mix(c,w.paper,.14f),
+            caption(0,0,width,h-5,size,active ? c : mix(c,w.paper,.14f),
                  active ? Face::Bold : w.face,true);
             auto len=width*.56f*std::max(item.select,.5f*item.pose.underline);
             box((width-len)/2,h-8,len,8,w.accent);
@@ -143,14 +157,14 @@ struct Brush {
             if (w.foreground==Tone::Ink) c=theme[Tone::OnAccent];
             box(0,0,width,h,mix(w.accent,c,.09f*t),w.radius);
             icon(w.icon.empty() ? "Play" : w.icon,h*.38f,(h-mark)/2,mark,c);
-            text(h*.94f,0,width-1.7f*h,h,item.text,size,c,Face::Bold);
+            caption(h*.94f,0,width-1.7f*h,h,size,c,Face::Bold);
             box(width-h*.42f,h*.4f,2,h*.15f,c);
             box(width-h*.6f,h*.55f,h*.18f,2,c);
             icon("Left",width-h*.69f,h*.44f,h*.23f,c);
             break;
         case Button: case Badge:
             box(0,0,width,h,paper,w.radius);
-            text(0,0,width,h,item.text,size,c,w.face,true);
+            caption(0,0,width,h,size,c,w.face,true);
             break;
         case IconButton: case Marker:
             if (w.kind==IconButton) {
@@ -163,7 +177,7 @@ struct Brush {
         case Avatar:
             mark=std::min(h*.61f,width);
             image(0,(h-mark)/2,mark,mark);
-            text(mark+size*.78f,0,width-mark-2*size,h,item.text,size,c,Face::Bold);
+            caption(mark+size*.78f,0,width-mark-2*size,h,size,c,Face::Bold);
             icon("Down",width-size,(h-size)/2,size,c);
             break;
         case Choice: case Disclosure: case Link: case Status: {
@@ -176,7 +190,7 @@ struct Brush {
                 x=mark+size*.65f;
             }
             auto end=(w.kind==Choice || w.kind==Disclosure) ? size : 0.f;
-            text(x,0,width-x-end,h,item.text,size,c,w.face);
+            caption(x,0,width-x-end,h,size,c,w.face);
             if (end) {
                 if (w.kind==Disclosure && active) box(width-size*.8f,h*.5f-1,size*.6f,2,c);
                 else icon("Down",width-end,(h-end)/2,end,c);
@@ -190,7 +204,7 @@ struct Brush {
             auto edge=h*.60f;
             image(h*.21f,(h-edge)/2,edge,edge);
             auto x=h*1.05f;
-            text(x,h*.19f,width-x-h,h*.35f,item.text,size,c,Face::Bold);
+            caption(x,h*.19f,width-x-h,h*.35f,size,c,Face::Bold);
             text(x,h*.54f,width-x-h,h*.27f,item.detail,size*.73f,theme[Tone::Muted],Face::Mono);
             text(width-h*.92f,h*.30f,h*.8f,h*.4f,item.note,size*.73f,theme[Tone::Muted],Face::Normal,true);
             auto corner=h*.35f*item.select;
@@ -209,7 +223,7 @@ struct Brush {
             auto track=std::min(width,h*1.8f);
             box(0,0,track,h,mix(theme.name.empty() ? 0x999999 : theme[Tone::Border],w.accent,item.select),h/2);
             box(h*.1f+(track-h)*item.select,h*.1f,h*.8f,h*.8f,theme.name.empty() ? c : theme[Tone::OnAccent],h*.4f);
-            text(track+h*.5f,0,width-track-h*.5f,h,item.text,size,c,w.face);
+            caption(track+h*.5f,0,width-track-h*.5f,h,size,c,w.face);
             break;
         }
         case SearchBox: {
@@ -228,14 +242,14 @@ struct Brush {
             box(0,0,width,h,mix(paper,w.accent,item.select),round);
             auto fg=mix(c,theme[Tone::OnAccent],item.select);
             if (w.kind==MenuItem && active) icon("Check",width-mark-inset,(h-mark)/2,mark,fg);
-            text(inset,0,width-2*inset-(w.kind==MenuItem ? mark : 0),h,item.text,size,fg,w.face,w.kind==Chip);
+            caption(inset,0,width-2*inset-(w.kind==MenuItem ? mark : 0),h,size,fg,w.face,w.kind==Chip);
             break;
         }
         case Toast:
             box(0,0,width,h,w.paper,w.radius);
             box(0,0,size*.24f,h,w.accent,w.radius);
             icon("Check",size*.75f,(h-size)/2,size,w.accent);
-            text(size*2.25f,0,width-size*3,h,item.text,size,c,w.face);
+            caption(size*2.25f,0,width-size*3,h,size,c,w.face);
             break;
         case Spinner: {
             auto radius=std::min(h,width)*.35f;
@@ -268,7 +282,8 @@ struct Brush {
 };
 }
 
-void internal::renderList(Picture& pic,const Widget& w,std::span<const RowSnapshot> rows,const Palette& theme) {
+void internal::renderList(Picture& pic,const Widget& w,std::span<const RowSnapshot> rows,
+                          const Palette& theme,const Measure& measure) {
     if (rows.empty()) return;
     auto box=[&](ct_rect b,Color c,float radius=0) {
         pic.commands.push_back({Command::Kind::Box,b,c,radius});
@@ -291,8 +306,7 @@ void internal::renderList(Picture& pic,const Widget& w,std::span<const RowSnapsh
         float inset=std::min({16.f,b.w*.08f,b.h*.35f});
         if (selected) box({b.x+inset*.45f,b.y+b.h*.27f,inset*.18f,b.h*.46f},ink,1);
         auto size=std::clamp(int(b.h*.62f),1,w.size);
-        pic.commands.push_back({Command::Kind::Text,{b.x+inset,b.y,b.w-inset*2,b.h},
-                                ink,0,row.text,size,w.face});
+        line(pic,{b.x+inset,b.y,b.w-inset*2,b.h},row.text,size,ink,w.face,measure);
     }
     if (rail>0) {
         auto b=rows.front().bounds;

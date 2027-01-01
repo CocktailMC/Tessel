@@ -142,16 +142,19 @@ def verify_fast_catalog(window, rows, source):
     wait_for(lambda: state(rows["chosen"], Atspi.StateType.SHOWING))
     assert rows["chosen"].get_name() == "雪原" and not items()
     assert rows["library"].do_action(0)
-    wait_for(lambda: items().get("instances/51"))
-    assert state(items()["instances/51"], Atspi.StateType.SELECTED)
-    source.write_text("lemon-instances-v1\ninstance 雪原\nlabel Fabric\n", encoding="utf8")
+    target = wait_for(lambda: items().get("instances/51"))
+    assert state(target, Atspi.StateType.SELECTED)
+    # Only paint is shortened. The same accessible object must expose the
+    # complete refreshed name, including a suffix far outside the viewport.
+    label = "Fabric " + "W" * 4000 + " 版本 42"
+    source.write_text(f"lemon-instances-v1\ninstance 雪原\nlabel {label}\n", encoding="utf8")
     assert rows["refresh"].do_action(0)
-    wait_for(lambda: "Fabric" in items()["instances/51"].get_name())
-    assert state(items()["instances/51"], Atspi.StateType.SELECTED)
+    wait_for(lambda: target.get_name() == "雪原    /    " + label)
+    assert state(target, Atspi.StateType.SELECTED)
     assert rows["identity"].do_action(0)
-    wait_for(lambda: not state(items()["instances/51"], Atspi.StateType.FOCUSABLE))
-    assert not items()["instances/51"].do_action(0)
-    print("Fast virtual rows, selection across reload and modal isolation passed")
+    wait_for(lambda: not state(target, Atspi.StateType.FOCUSABLE))
+    assert not target.do_action(0)
+    print("Fast virtual rows, full labels, selection across reload and modal isolation passed")
 
 
 def verify_manager(window, rows):

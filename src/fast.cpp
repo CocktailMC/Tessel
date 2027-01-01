@@ -359,7 +359,7 @@ struct Scene::Impl {
         for (auto i:order) {
             const auto& w=styled[i];
             if (w.kind==Kind::ListView) {
-                renderList(pic,w,rows.subspan(offsets[i],offsets[i+1]-offsets[i]),colors);
+                renderList(pic,w,rows.subspan(offsets[i],offsets[i+1]-offsets[i]),colors,measure);
                 continue;
             }
             const auto& r=rows[lists.empty()?i:offsets[i]];

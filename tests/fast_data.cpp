@@ -141,6 +141,59 @@ void scale() {
     CHECK(svg(shot).find("row 1")!=std::string::npos);
 }
 
+void longLabels(const std::string& lemon) {
+    const std::string head="森林-",tail="-42.jar";
+    auto name=head+std::string(4096-head.size()-tail.size(),'W')+tail;
+    name.replace(1800,6,"雪原");
+    App a(lemon);
+    auto frame=[&]{a.frame(850,570);};
+    a.s.setItems("catalog",ListModel({{7,name},{8,"普通"}}));
+    a.s.navigate("Library"); frame();
+    auto checkPicture=[&] {
+        auto preview=svg(a.s.sample(0,true));
+        CHECK(preview.find(name)==std::string::npos && preview.find(head)!=std::string::npos);
+        CHECK(preview.find("…")!=std::string::npos && preview.find(tail)!=std::string::npos);
+        int measured=0;
+        auto picture=a.s.sampleMeasured(0,true,[&](int,char32_t,char32_t){
+            ++measured;
+            return 12;
+        });
+        auto item=std::ranges::find_if(picture.commands,[&](const Command& cmd){
+            return cmd.text.starts_with(head);
+        });
+        CHECK(item!=picture.commands.end() && item->text.ends_with(tail));
+        CHECK(item->text.find("…")!=std::string::npos && item->text.size()<60);
+        CHECK(measured>0 && measured<300);
+    };
+    checkPicture();
+    CHECK(a.ui.focusSearch() && a.ui.editText({EditKind::Insert,"雪原"}));
+    frame();
+    CHECK(a.value("instances.Count")==1 && a.row("instances/7").name==name);
+    a.ui.route({InputKind::ArrowDown}); frame();
+    struct Clipboard : TextClipboard {
+        std::string value;
+        std::string readText() override {return value;}
+        bool writeText(const std::string& text) override {value=text; return true;}
+    } clipboard;
+    CHECK(a.ui.clipboard(ClipboardAction::Copy,clipboard) && clipboard.value==name);
+    a.ui.route({InputKind::Enter}); frame();
+    CHECK(a.s.page()=="Home" && a.row("chosen").name==name);
+    CHECK(a.g.read(a.s.text("instances.Selected"))==name && a.value("instances.Key")==7);
+    checkPicture();
+    a.s.back(); frame();
+    CHECK(*a.row("instances/7").selected);
+    a.s.setItems("catalog",ListModel({{7,"短名"}})); frame();
+    CHECK(a.ui.focusSearch() && a.ui.editText({EditKind::Backspace}));
+    frame();
+    CHECK(svg(a.s.sample(1,true)).find("短名")!=std::string::npos);
+    // Do not submit an empty caption to the native text rasterizer when
+    // even a single ellipsis exceeds the available width.
+    App tiny("view A(5,40){source data; ListView rows=new(0,0,5,40){Items=data};}");
+    tiny.s.setItems("data",ListModel({{1,name}})); tiny.frame(5,40);
+    auto picture=tiny.s.sampleMeasured(0,true,[](int,char32_t,char32_t){return 14;});
+    CHECK(std::ranges::none_of(picture.commands,[](const Command& cmd){return cmd.kind==Command::Kind::Text;}));
+}
+
 void updates() {
     App a;
     a.s.setItems("data",ListModel({{UINT32_MAX,"<&>"},{0,"Zero"},{2,"Two"}}));
@@ -314,7 +367,9 @@ int main(int argc,char** argv) try {
     std::ifstream file(argv[1],std::ios::binary);
     CHECK(file);
     language(); scale(); updates(); workers(); adjacent();
-    lemon(std::string{std::istreambuf_iterator<char>(file),{}});
+    std::string code{std::istreambuf_iterator<char>(file),{}};
+    lemon(code);
+    longLabels(code);
     std::cout<<"Fast data and Lemon passed\n";
 } catch (const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

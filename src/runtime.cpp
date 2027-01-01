@@ -1,6 +1,8 @@
 #include "font.hpp"
 #include "renderer.hpp"
 #include "window.hpp"
+#include "utf8.hpp"
+#include <string>
 #include <tessel/layout.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -211,9 +213,22 @@ SDL_Surface* tessel::detail::typeset(const char* file,const char* fallback,int p
     TTF_SetFontStyle(face.get(),style);
     SDL_Color ink{Uint8(color>>16),Uint8(color>>8),Uint8(color),255};
     int w=0,h=0;
-    check(TTF_GetStringSize(face.get(),label,0,&w,&h));
-    if (w>16384 || h>2048 || int64_t(w)*h>4194304)
-        throw std::invalid_argument("text raster exceeds budget");
+    // Shaping, fallback and a custom face can exceed the width estimated by
+    // Fast. Keep the hard raster budget even for unusually wide viewports.
+    const std::string_view original(label);
+    std::string shortened;
+    auto keep=original.size()/2;
+    for (;;) {
+        check(TTF_GetStringSize(face.get(),label,0,&w,&h));
+        if (w<=16384 && h<=2048 && int64_t(w)*h<=4194304) break;
+        if (!keep) throw std::invalid_argument("text raster exceeds budget");
+        keep/=2;
+        auto left=keep,right=original.size()-keep;
+        while (left && continuationByte(original[left])) --left;
+        while (right<original.size() && continuationByte(original[right])) ++right;
+        shortened.assign(original.substr(0,left)).append("…").append(original.substr(right));
+        label=shortened.c_str();
+    }
     auto surface=own<SDL_DestroySurface>(TTF_RenderText_Blended(face.get(),label,0,ink));
     return SDL_ConvertSurface(surface.get(),SDL_PIXELFORMAT_RGBA32);
 }

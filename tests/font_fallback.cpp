@@ -1,5 +1,6 @@
 #include "editor.hpp"
 #include "font.hpp"
+#include "window.hpp"
 #include <iostream>
 
 using namespace tessel;
@@ -138,6 +139,16 @@ int main(int argc,char** argv) {
     if (!TTF_Init()) { std::cerr<<SDL_GetError()<<'\n'; return 1; }
     try {
         for (int px:{16,32}) verify(argv[1],argv[2],argv[3],px);
+        // A wide or differently shaped face can exceed the budget after
+        // estimation. Measure the actual fallback surface before upload.
+        std::string mixed;
+        for (int i=0;i<512;++i) mixed+="你WW界";
+        for (int px:{32,128}) {
+            std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> image(
+                detail::typeset(argv[1],argv[2],px,0,mixed.c_str(),0xffffff),SDL_DestroySurface);
+            CHECK(image && image->w>0 && image->w<=16384 && image->h>0 && image->h<=2048);
+            CHECK(std::int64_t(image->w)*image->h<=4194304);
+        }
     } catch (const std::exception& e) {
         std::cerr<<e.what()<<'\n';
         TTF_Quit();
