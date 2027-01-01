@@ -28,6 +28,13 @@ def verify(root):
     # A component install leaves the user's full install_manifest.txt intact.
     run(cmake, "--install", build, "--prefix", stage, "--component", component, *config_args)
     stage.rename(prefix)
+    share = prefix / datadir / "CocktailTessel"
+    crate = share / "rust"
+    for name in ("LICENSE", "NOTICE"):
+        expected = (repo / name).read_bytes()
+        for dest in (share, crate):
+            assert expected and (dest / name).read_bytes() == expected, dest / name
+    assert 'license = "Apache-2.0"' in (crate / "Cargo.toml").read_text(encoding="utf-8").splitlines()
     lib = prefix / libdir
     package = lib / "cmake" / "CocktailTessel"
     assert (package / "CocktailTesselConfig.cmake").is_file()
@@ -121,7 +128,10 @@ def verify(root):
             run(dest / "bin" / ("manager" + suffix), "--inspect", stdout=subprocess.PIPE)
 
     if cargo and not cargo.endswith("-NOTFOUND"):
-        crate = prefix / datadir / "CocktailTessel" / "rust"
+        files = run(cargo, "package", "--manifest-path", repo / "rust/Cargo.toml",
+                    "--list", "--offline", "--locked", "--allow-dirty",
+                    stdout=subprocess.PIPE).stdout.splitlines()
+        assert {b"LICENSE", b"NOTICE"}.issubset(files), files
         hint = (crate / "tessel-libdir.txt").read_text(encoding="utf-8").strip()
         assert not Path(hint).is_absolute() and (crate / hint).samefile(lib)
         (root / "src").mkdir()

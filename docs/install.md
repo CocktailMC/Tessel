@@ -40,6 +40,12 @@ git -c core.quotepath=false ls-files > build-sdk-gui/files.txt
 
 输入 `flow`，按 ↓ 进入结果，按回车选择。关闭窗口后标准输出保留最后选中的行号和文本。省略文件可搜索十万行内置示例。若要录制自有文件上的操作，请运行 [search_list](text-input.md#搜索应用)。
 
+## 许可与署名文件
+
+安装后在 `share/CocktailTessel/` 查看 `LICENSE` 和 `NOTICE`。如果设置了 `CMAKE_INSTALL_DATADIR`，用该目录替换 `share`。无窗口版和原生版都安装这两份文件。安装好的 `CocktailTessel/rust/` 目录也包含相同副本，方便单独交付绑定。
+
+从源码树运行 `cargo package --manifest-path rust/Cargo.toml` 也会包含 [LICENSE](../rust/LICENSE) 和 [NOTICE](../rust/NOTICE)。维护者更新仓库根目录的许可或署名时，请同步更新 `rust/` 下的副本。`installed_sdk` 测试会比对文件内容并在 Cargo 可用时检查打包清单。第三方库、字体和图像的授权需按实际交付的内容单独核对。
+
 ## CMake 组件
 
 | 组件 | 导入目标 | 用途 | 构建要求 |

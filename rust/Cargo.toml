@@ -1,6 +1,9 @@
 [package]
 name = "cocktail-tessel"
 version = "0.1.0"
+description = "Rust bindings for the Cocktail Tessel graph runtime and native GUI"
+repository = "https://github.com/CocktailMC/Tessel"
+license = "Apache-2.0"
 edition = "2024"
 rust-version = "1.85"
 links = "tessel"

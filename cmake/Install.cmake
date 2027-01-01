@@ -59,11 +59,13 @@ install(TARGETS ${tessel_targets} EXPORT CocktailTesselTargets
 install(TARGETS ${tessel_tools} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/tessel")
 install(DIRECTORY examples/fast/ DESTINATION "${tessel_data_dir}/fast" FILES_MATCHING PATTERN "*.fast")
 install(FILES ${tessel_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/tessel")
+# Cargo packages only files under rust/. Ship the same notices in both layouts.
+install(FILES LICENSE NOTICE DESTINATION "${tessel_data_dir}")
 # The installed Cargo crate follows the moved prefix, including lib64 layouts.
 file(RELATIVE_PATH tessel_lib_from_crate "${CMAKE_INSTALL_FULL_DATADIR}/CocktailTessel/rust" "${CMAKE_INSTALL_FULL_LIBDIR}")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tessel-libdir.txt" CONTENT "${tessel_lib_from_crate}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tessel-libdir.txt" DESTINATION "${tessel_data_dir}/rust")
-install(FILES rust/Cargo.toml rust/Cargo.lock rust/build.rs DESTINATION "${tessel_data_dir}/rust")
+install(FILES rust/Cargo.toml rust/Cargo.lock rust/build.rs rust/LICENSE rust/NOTICE DESTINATION "${tessel_data_dir}/rust")
 install(DIRECTORY rust/src rust/examples DESTINATION "${tessel_data_dir}/rust" FILES_MATCHING PATTERN "*.rs")
 
 configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/CocktailTesselConfig.cmake.in"
