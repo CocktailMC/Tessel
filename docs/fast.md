@@ -220,7 +220,7 @@ Primary playLocal = new(84, 773, 516, 114) {
     Text = "启动游戏", Visible = page == Home, RequiresSelection = instances
 };
 wire playLocal.Click => Launch;
-wire playLocal.Click => inbox.Post("启动请求已发出");
+wire playLocal.Click => inbox.Post("启动请求已发出 · " + instances.Selected);
 ```
 
 没有选择时，按钮隐藏并退出焦点和命中顺序。其他 `Visible` 条件仍须满足。点击时，前端发送已显示的业务键，图在处理本批刷新和排在点击之前的列表操作后核对选中键。如果目标已失效或选中了另一行，所有从该按钮发出的 `Click` 连线都不会触发。指针按下后选中键改变，按钮会解除捕获。同键改名、重排和搜索隐藏选中行仍允许操作。仅设置 `Visible = instances.HasSelection` 可以控制显示，无法校验尚未提交的刷新。
@@ -231,7 +231,7 @@ wire playLocal.Click => inbox.Post("启动请求已发出");
 
 首次按 ↓ 时如果查询尚未提交，框架还没有拿到目标键。此时若完整数据源也发生变化，Fast 只移动焦点，等用户看到新结果后重新确认。单纯改变查询或窗口大小不会取消确认。无窗口宿主在跨页操作后可用 `while (scene.column().pending()) scene.column().update(width, height);` 处理待提交的滚动和确认。后台加载的等待方式见上面的加载示例。
 
-回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。为按钮添加 `RequiresSelection` 或为整数状态接入 `Reset` 也会改变该视图的图结构，包括本版 Lemon 启动台。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
+回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。为按钮添加 `RequiresSelection`、为整数状态接入 `Reset` 或让通知引用实例名称也会改变该视图的图结构，包括本版 Lemon 启动台。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
 
 `ListView` 和绑定 `Text = matches.Selected` 的控件在文字放不下时保留首尾，中间显示省略号。窄到无法容纳一个省略号时，只画行背景。搜索、`scene.text("matches.Selected")`、焦点行复制和读屏仍使用完整名称。原生预览按字形宽度估算可用空间，SVG 使用估算字宽，省略位置可能不同。原生后端会在分配位图前复核实际排版尺寸，超出单张位图预算时继续缩短显示文本。
 
@@ -323,6 +323,20 @@ view Demo(480, 300) {
 | `inbox.Dismiss()` | 收起当前提示，保留历史和未读状态 |
 | `inbox.ReadAll()`、`inbox.Clear()` | 将历史标为已读，或清空历史与提示队列 |
 
+**在通知里保留当时的目标。** `Post` 可以直接引用选中行或字符串表，也可以在引用前加一段固定文字。下列每条线都生成一条独立消息。
+
+```csharp
+wire instances.Activate => inbox.Post(instances.Selected);
+wire playLocal.Click => inbox.Post("启动请求已发出 · " + instances.Selected);
+wire launch.Click => inbox.Post("启动请求已发出 · " + names[profile]);
+```
+
+- `instances.Selected` 只接受同一列表的 `Activate` 或声明了 `RequiresSelection = instances` 的按钮的 `Click`。框架按通过校验的键取名。同批刷新改了标签时使用新名称，目标失效时整条消息取消。之后切换实例、改名或删除都不会改写历史。
+- `names[profile]` 使用本批输入前界面显示的索引。即使同一次点击也会翻页或切换状态，消息仍记录原先的目标。建图时会检查所有可能的索引。
+- 动态消息的固定前缀最多 1013 字节。空标签显示为 `—`。总长超过 1024 字节时，框架保留前缀，在 UTF-8 字符边界缩短标签中段并插入 `…`。固定消息和宿主的 `scene.notify` 仍会拒绝超过 1024 字节的输入。
+
+窄窗口绘制 `inbox.Message` 和 `inbox.Item(i)` 时会根据可用宽度再次省略中间文字。读屏、文本槽和 `scene.notifications()` 能读取入队时保存的整条消息。只在用户可查看的历史中引用适合展示的名称。
+
 Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提示的时钟继续运行，历史仍能从铃铛查看。新消息与关闭、到期事件都通过图排队。过期事件带有对应消息的序号，延迟送达时不会关闭别的提示。
 
 原生窗口自动安排下一次唤醒。无窗口宿主先提交输入，再调用 `scene.advanceTime(elapsedMs)`。它使用单调毫秒时钟，返回下次到期还需等待的毫秒数。返回 -1 表示没有定时任务，返回 0 表示已排入到期事件，调用 `column().update` 后重新安排计时。单独调用 `sample` 只做视觉采样。录制文件保存到期事件，回放时无需实时时钟。
@@ -332,6 +346,7 @@ Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提
 ./build-graph/tessel-fast examples/fast/lemon.fast --size 420 810 --click identity --key Enter --key Tab --key Enter --advance 3200 --click notices --svg > build-graph/inbox.svg
 ./build-graph/tessel-fast examples/fast/lemon.fast --go Library --query search forge --go Resources --key Back --inspect
 ./build-graph/tessel-fast examples/fast/lemon.fast --size 850 570 --notify "资源已就绪" --tap 650 30 --inspect
+./build-graph/tessel-fast examples/fast/lemon.fast --size 850 570 --click launch --click cherry --click launch --advance 6500 --click notices --inspect
 ```
 
 `--tap X Y` 依次发送按下和释放。`--key` 可用 Esc、Tab、ShiftTab、Enter、Space、Up、Down、Home、End、Back、Forward。`--advance` 仅在无窗口模式推进通知时钟，`--time` 选择动画采样时刻。C++20 宿主可用 `navigate`、`back`、`forward` 和 `notify` 排入事件，用 `page()`、`activeLayer()`、`notifications()` 读取提交后的结果。

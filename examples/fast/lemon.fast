@@ -247,7 +247,7 @@ view CocktailLemon(2160, 1350) {
     wire readInbox.Click => inbox.ReadAll();
     wire clearInbox.Click => inbox.Clear();
     wire dismissNotice.Click => inbox.Dismiss();
-    wire launch.Click => inbox.Post("启动请求已发出");
+    wire launch.Click => inbox.Post("启动请求已发出 · " + names[profile]);
     wire (profile, catalog.Bound, instances.Key) => requested.Reset;
     wire current.Click => profile.Next(3);
     wire previous.Click => slide.Previous(3);
@@ -267,7 +267,7 @@ view CocktailLemon(2160, 1350) {
     wire browse.Click => page.Go(Library);
     wire playLocal.Click => Launch;
     wire playLocal.Click => requested.Set(1);
-    wire playLocal.Click => inbox.Post("启动请求已发出");
+    wire playLocal.Click => inbox.Post("启动请求已发出 · " + instances.Selected);
     wire search.Submit => Search;
     wire pickAlpine.Click => profile.Set(0);
     wire pickCherry.Click => profile.Set(1);

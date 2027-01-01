@@ -1,4 +1,5 @@
 #include "fast_navigation.hpp"
+#include "utf8.hpp"
 #include <algorithm>
 
 namespace tessel::fast::internal {
@@ -126,7 +127,24 @@ void Navigation::build(const Program& p,Column& view,States& values,EventOut<Ind
     std::move(routes).bind(view,membership,triggersByKey);
 }
 
-void Notifications::build(const Program& p,Graph& g,States& values,Captions& labels,EventOut<Index> triggers) {
+std::string noticeText(const std::string& prefix,std::string_view caption) {
+    if (prefix.size()>noticePrefixBytes) throw std::invalid_argument("notification prefix too long");
+    if (caption.empty()) caption="—";
+    auto room=noticeBytes-prefix.size();
+    if (caption.size()<=room) return std::string(prefix).append(caption);
+    // Input is validated, single-line UTF-8. Keep the identifying suffix
+    // even for very long labels, without cutting through a scalar.
+    constexpr std::string_view dots="…";
+    room-=dots.size();
+    auto left=room/2;
+    while (detail::continuationByte(caption[left])) --left;
+    auto right=caption.size()-(room-left);
+    while (detail::continuationByte(caption[right])) ++right;
+    return std::string(prefix).append(caption.substr(0,left)).append(dots).append(caption.substr(right));
+}
+
+void Notifications::build(const Program& p,Graph& g,States& values,Captions& labels,EventOut<Index> triggers,
+                          std::optional<EventOut<std::string>> captions) {
     const auto prefix="fast/notifications/";
     post=g.events<std::string>("fast/notifications/post");
     expire=g.events<Index>("fast/notifications/expire");
@@ -136,7 +154,7 @@ void Notifications::build(const Program& p,Graph& g,States& values,Captions& lab
         [](Index id){return NoticeChange{NoticeChange::Expire,{},id};});
     auto click=g.filterMap<Index,NoticeChange>("fast/notifications/action",[&p](Index i){
         const auto& w=p.wires.at(i);
-        if (w.action=="Post") return NoticeChange{NoticeChange::Post,w.message};
+        if (w.action=="Post") return NoticeChange{NoticeChange::Post,w.message.literal};
         if (w.action=="Dismiss") return NoticeChange{NoticeChange::Dismiss};
         if (w.action=="ReadAll") return NoticeChange{NoticeChange::ReadAll};
         return NoticeChange{NoticeChange::Clear};
@@ -145,7 +163,12 @@ void Notifications::build(const Program& p,Graph& g,States& values,Captions& lab
     auto inputs=g.merge<NoticeChange>("fast/notifications/input");
     auto state=g.fold<NoticeChange>("fast/notifications/history",Inbox{},
         [limit=p.capacity](const Inbox& old,const NoticeChange& e){return change(old,e,limit);});
-    g.wire(*post,posted.in,Policy::Immediate);
+    if (captions) {
+        auto messages=g.merge<std::string>("fast/notifications/messages");
+        g.wire(*post,messages.left,Policy::Immediate);
+        g.wire(*captions,messages.right,Policy::Immediate);
+        g.wire(messages.out,posted.in,Policy::Immediate);
+    } else g.wire(*post,posted.in,Policy::Immediate);
     g.wire(*expire,expired.in,Policy::Immediate);
     g.wire(triggers,click.in,Policy::Immediate);
     g.wire(posted.out,host.left,Policy::Immediate);

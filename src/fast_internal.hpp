@@ -69,11 +69,17 @@ struct Layer {
     std::size_t panel, end;
 };
 struct Wire {
-    std::string source, output, target, action, message;
+    std::string source, output, target, action;
+    // Post appends an optional table lookup or confirmed list label to the literal.
+    Binding message;
     enum class Target { Ordinary, Navigation, Layer, Notices, Data } type=Target::Ordinary;
     Index value=0;
     int line=0, column=0;
 };
+constexpr std::size_t noticeBytes=1024;
+// Keep space for one UTF-8 scalar at each end of the label and an ellipsis.
+constexpr std::size_t noticePrefixBytes=noticeBytes-2*4-std::string_view("…").size();
+std::string noticeText(const std::string& prefix,std::string_view caption);
 struct Program {
     std::string name;
     int width=0,height=0;

@@ -25,6 +25,20 @@ EventOut<Index> ListBinding::guard(Graph& g,const std::string& button,EventOut<I
     return accept.out;
 }
 
+EventOut<std::string> ListBinding::notice(Graph& g,const std::string& name,EventOut<Index> accepted,
+                                         const std::string& prefix) const {
+    // Let the current activation reach the selection fold before sampling it.
+    // A later input in the batch must not rewrite this event's caption.
+    auto text=g.filterMapWith<Selection,Index,std::string>(name,
+        [prefix](const Selection& selected,Index key)->std::optional<std::string> {
+            if (!selected.offset || selected.key!=key) return {};
+            return noticeText(prefix,selected.model.at(*selected.offset).label);
+        });
+    g.wire(current,text.left,Policy::Immediate);
+    g.wire(accepted,text.right,Policy::Batched);
+    return text.out;
+}
+
 namespace {
 enum Status : Index { Unbound, Loading, Ready, Failed, Cancelled };
 

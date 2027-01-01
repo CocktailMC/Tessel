@@ -69,7 +69,9 @@ struct Brush {
         else pic.commands.push_back({Command::Kind::Text,b,c,0,label,px,face,center});
     }
     void caption(float x,float y,float width,float height,float size,Color c,Face face,bool center=false) {
-        text(x,y,width,height,item.text,size,c,face,center,w.text.state.ends_with(".Selected"));
+        const auto& state=w.text.state;
+        bool fit=state.ends_with(".Selected") || state.ends_with(".Message") || state.find(".Item")!=std::string::npos;
+        text(x,y,width,height,item.text,size,c,face,center,fit);
     }
     void image(float x,float y,float width,float height) {
         if (width<=0 || height<=0 || item.image.atlas.empty()) return;

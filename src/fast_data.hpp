@@ -7,6 +7,8 @@ struct ListBinding {
     EventOut<Index> activated;
     ValueOut<Selection> current;
     EventOut<Index> guard(Graph&,const std::string& button,EventOut<Index> request) const;
+    EventOut<std::string> notice(Graph&,const std::string& name,EventOut<Index> accepted,
+                                 const std::string& prefix) const;
 };
 
 struct DataSource {

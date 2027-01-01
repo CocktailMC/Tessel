@@ -271,9 +271,14 @@ struct Scene::Impl {
         std::map<std::string,std::vector<EventOut<Unit>>> events;
         std::map<std::string,std::vector<EventOut<Index>>> actions;
         std::vector<EventOut<Index>> nav,alerts;
+        std::vector<std::size_t> messages;
         for (std::size_t i=0;i<p.wires.size();++i) {
             auto& w=p.wires[i];
             if (w.action.empty()) { events[w.target].push_back(clicks.at(w.source)); continue; }
+            if (!w.message.state.empty()) {
+                messages.push_back(i); // bind after the table indices exist
+                continue;
+            }
             if (w.type==Wire::Target::Data) {
                 auto effect=g.effect<Unit>("fast/load/"+std::to_string(i),
                     [this,&source=sources.at(w.target),reload=w.action=="Reload"](Unit) {
@@ -340,8 +345,31 @@ struct Scene::Impl {
         }
         if (!p.navigator.empty() || !p.layers.empty())
             navigation.build(p,view,values,join(g,"fast/nav/triggers",nav));
-        if (!p.inbox.empty())
-            notices.build(p,g,values,strings,join(g,"fast/notifications/triggers",alerts));
+        if (!p.inbox.empty()) {
+            std::vector<EventOut<std::string>> posts;
+            for (auto i:messages) {
+                const auto& w=p.wires[i];
+                const auto& b=w.message;
+                auto name="fast/wire"+std::to_string(i);
+                if (b.table.empty()) {
+                    const auto& list=lists.at(b.state);
+                    auto accepted=w.source==b.state ? list.activated : selectionClicks.at(w.source);
+                    posts.push_back(list.notice(g,name,accepted,b.literal));
+                } else {
+                    // A table caption uses the index from the displayed batch.
+                    auto text=g.filterMapWith<Index,Unit,std::string>(name,
+                        [prefix=b.literal,&table=p.tables.at(b.table)](Index n,Unit) {
+                            return noticeText(prefix,table.at(n));
+                        });
+                    g.wire(values.at(b.state),text.left,Policy::Batched);
+                    g.wire(clicks.at(w.source),text.right,Policy::Immediate);
+                    posts.push_back(text.out);
+                }
+            }
+            std::optional<EventOut<std::string>> boundPosts;
+            if (!posts.empty()) boundPosts=join(g,"fast/notifications/captions",std::move(posts));
+            notices.build(p,g,values,strings,join(g,"fast/notifications/triggers",alerts),boundPosts);
+        }
         visibility();
         for (const auto& w:p.widgets) {
             if (!w.selected.state.empty()) {
@@ -559,7 +587,7 @@ std::string Scene::activeLayer() const {
     return id ? impl->p.layers.at(id-1).name : std::string{};
 }
 void Scene::notify(std::string message) {
-    if (!impl->notices.post || message.empty() || message.size()>1024)
+    if (!impl->notices.post || message.empty() || message.size()>noticeBytes)
         throw std::invalid_argument("expected a notification center and 1..1024 bytes");
     detail::validateText(message);
     graph().emit(*impl->notices.post,std::move(message));

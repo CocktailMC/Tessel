@@ -394,6 +394,119 @@ void selectionButtons() {
     CHECK(a.value("rows.NoSelection") && !a.ui.invoke("run") && a.g.read(count.value)==2);
 }
 
+void noticeCaptions() {
+    constexpr auto code=R"(view Test(500,320){
+        source data;
+        notifications inbox(8,100);
+        int profile=0;
+        string[] names=["A","B"];
+        ListView rows=new(0,0,180,160){Items=data,RowHeight=40};
+        Button run=new(200,0,120,50){Text="Go",RequiresSelection=rows};
+        Button swap=new(330,0,120,50){Text="Swap"};
+        Button send=new(200,60,120,50){Text="Send"};
+        Button plain=new(330,60,120,50){Text="Plain"};
+        Toast toast=new(0,180,300,50){Text=inbox.Message};
+        Text latest=new(0,240,240,50){Text=inbox.Item(0)};
+        wire rows.Activate=>inbox.Post(rows.Selected);
+        wire run.Click=>inbox.Post("go " + rows.Selected);
+        wire send.Click=>inbox.Post(names[profile]);
+        wire swap.Click=>profile.Next(2);
+        wire plain.Click=>inbox.Post("plain");
+    })";
+    App a(code);
+    a.ui.record(true);
+    a.s.setItems("data",ListModel({{0,"zero"},{UINT32_MAX,"high"},{51,""}}));
+    a.frame();
+    CHECK(a.ui.invoke("rows/0"));
+    a.s.notify("host");
+    CHECK(a.ui.invoke("rows/4294967295") && a.ui.invoke("plain"));
+    a.frame();
+    auto history=a.s.notifications();
+    CHECK(history.size()==4 && history[0].text=="plain" && history[1].text=="high");
+    CHECK(history[2].text=="host" && history[3].text=="zero");
+    CHECK(a.row("toast").name=="zero" && a.row("latest").name=="plain");
+    CHECK(a.s.advanceTime(0)==100 && a.s.advanceTime(100)==0);
+    a.frame();
+    CHECK(a.row("toast").name=="host");
+    CHECK(a.ui.invoke("run") && a.ui.invoke("rows/0"));
+    a.frame();
+    history=a.s.notifications();
+    CHECK(history[0].text=="zero" && history[1].text=="go high");
+    CHECK(a.ui.invoke("swap") && a.ui.invoke("send"));
+    a.frame();
+    CHECK(a.value("profile")==1 && a.row("latest").name=="A");
+    a.click("send");
+    CHECK(a.row("latest").name=="B");
+    a.click("rows/51");
+    CHECK(a.row("latest").name=="—" && a.s.notifications().size()==8);
+    App replay(code);
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(replay.s.notifications()==a.s.notifications());
+
+    std::string label="首";
+    for (int i=0;i<500;++i) label+="🍋雪";
+    label+="尾42";
+    a.s.setItems("data",ListModel({{7,label},{8,std::string(1024,'a')}}));
+    a.frame();
+    a.click("rows/8");
+    CHECK(a.row("latest").name==std::string(1024,'a'));
+    a.click("rows/7");
+    a.click("run");
+    auto message=a.s.notifications().front().text;
+    CHECK(message.starts_with("go 首") && message.ends_with("尾42") && message.size()<=1024);
+    CHECK(message.find("…")!=std::string::npos && a.row("latest").name==message);
+    auto picture=a.s.sampleMeasured(0,true,[](int,char32_t,char32_t){return 12;});
+    auto cmd=std::ranges::find_if(picture.commands,[](const Command& cmd){return cmd.text.starts_with("go 首");});
+    CHECK(cmd!=picture.commands.end() && cmd->text.size()<80 && cmd->text.ends_with("尾42"));
+    a.s.notify(message); // validate both UTF-8 boundaries via the public API
+    a.frame();
+}
+
+void noticeValidation() {
+    const std::string start=R"(view Test(500,320){
+        source data;
+        notifications inbox(8,100);
+        int profile=0;
+        string[] names=["A","B"];
+        ListView rows=new(0,0,180,160){Items=data};
+        ListView other=new(0,160,180,160){Items=data};
+        Button run=new(200,0,120,50){Text="Go",RequiresSelection=rows};
+        Button send=new(200,60,120,50){Text="Send"};
+        wire )";
+    for (auto wire:{"send.Click=>inbox.Post(rows.Selected)",
+                    "run.Click=>inbox.Post(other.Selected)",
+                    "rows.Activate=>inbox.Post(other.Selected)",
+                    "rows.Activate=>inbox.Post(rows.Key)",
+                    "run.Click=>inbox.Post(rows.Count)",
+                    "send.Click=>inbox.Post(\"a\" + \"b\")",
+                    "send.Click=>inbox.Post(unknown)",
+                    "send.Click=>inbox.Post(names[profile]); wire run.Click=>profile.Set(2)"})
+        reject([&]{ Scene s(start+wire+";}"); });
+    const auto prefix=start+"rows.Activate=>inbox.Post(\"";
+    const auto suffix="\" + rows.Selected);}";
+    reject([&]{ Scene s(prefix+std::string(1014,'a')+suffix); });
+    App a(prefix+std::string(1013,'a')+suffix);
+    a.s.setItems("data",ListModel({{1,"🍋🍋🍋"}}));
+    a.frame();
+    a.click("rows/1");
+    CHECK(a.s.notifications().front().text==std::string(1013,'a')+"🍋…🍋");
+    Scene literal(prefix+std::string(1024,'a')+"\");}");
+    // The immediate action path (no source) also samples the displayed page.
+    App pages(R"(view Pages(500,320){
+        navigator page=[Home,Next];
+        notifications inbox(2,0);
+        string[] titles=["Home","Next"];
+        Button go=new(0,0,120,50){Text="Next"};
+        wire go.Click=>page.Go(Next);
+        wire go.Click=>inbox.Post("From " + titles[page]);
+    })");
+    pages.frame();
+    pages.click("go");
+    CHECK(pages.s.page()=="Next" && pages.s.notifications().front().text=="From Home");
+    pages.click("go");
+    CHECK(pages.s.notifications().front().text=="From Next");
+}
+
 void lemonLaunch(const std::string& code) {
     std::atomic<bool> release=false;
     auto monitor=[](App& app) {
@@ -429,6 +542,7 @@ void lemonLaunch(const std::string& code) {
     a.s.setItems("catalog",ListModel({{65537,"雪原"},{81,"新山谷"}})); frame();
     CHECK(a.row("chosen").name=="新山谷" && a.g.read(count)==1 && a.g.read(key)==81);
     CHECK(a.value("requested")==1 && a.s.notifications().size()==1);
+    CHECK(a.s.notifications().front().text=="启动请求已发出 · 新山谷");
     // Reselecting the same instance or refreshing its label keeps its status.
     CHECK(a.ui.invoke("chosen")); frame();
     CHECK(a.ui.invoke("instances/81")); frame();
@@ -446,6 +560,8 @@ void lemonLaunch(const std::string& code) {
     until([&]{if (a.g.pending()) frame(); return !a.g.runningTasks() && !a.g.pending();});
     CHECK(a.value("instances.NoSelection") && a.row("choose").canFocus());
     CHECK(a.row("ready").name=="准备就绪" && !a.value("requested") && a.s.notifications().size()==2);
+    auto history=a.s.notifications();
+    CHECK(history[0].text=="启动请求已发出 · 雪原" && history[1].text=="启动请求已发出 · 新山谷");
     App replay(code);
     auto [calls,launched]=monitor(replay);
     replay.ui.replay(a.g.stopRecording());
@@ -471,7 +587,9 @@ void demoStatus(const std::string& code) {
     a.s.setItems("catalog",numbers(2)); a.frame(420,810);
     CHECK(a.value("catalog.Bound") && a.value("instances.NoSelection"));
     CHECK(!a.value("requested") && a.row("ready").name=="准备就绪");
-    CHECK(a.s.notifications().size()==3);
+    auto history=a.s.notifications();
+    CHECK(history.size()==3 && history[0].text=="启动请求已发出 · 机械工坊");
+    CHECK(history[1].text=="启动请求已发出 · 樱庭物语" && history[2].text=="启动请求已发出 · 高山生存");
 }
 
 void lemonRefresh(const std::string& code) {
@@ -726,6 +844,8 @@ int main(int argc,char** argv) try {
     longLabels(code);
     lemonRefresh(code);
     lemonLaunch(code);
+    noticeCaptions();
+    noticeValidation();
     demoStatus(code);
     selectionButtons();
     searchBatch(code);

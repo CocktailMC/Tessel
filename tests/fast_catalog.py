@@ -45,7 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
     picked = run(*catalog, "--click", "refresh", "--query", "search", "雪原", "--key", "Down", "--key", "Enter")
     assert picked["chosen"]["text"] == "雪原 工坊    /    1.21.4 Fabric" and not names(picked)
     sent = run(*catalog, "--click", "instances/1", "--click", "playLocal")
-    assert sent["ready"]["text"] == "请求已发" and sent["notification"]["text"] == "启动请求已发出"
+    assert sent["ready"]["text"] == "请求已发" and sent["notification"]["text"] == "启动请求已发出 · demo 0"
+    history = run(*catalog, "--click", "instances/1", "--click", "playLocal", "--click", "chosen",
+                  "--click", "instances/2", "--click", "playLocal", "--advance", "6500", "--click", "notices")
+    assert history["msg0"]["text"] == "启动请求已发出 · demo 1"
+    assert history["msg1"]["text"] == sent["notification"]["text"]
     switched = run(*catalog, "--click", "instances/1", "--click", "playLocal",
                    "--advance", "3300", "--click", "chosen", "--click", "instances/2")
     assert switched["chosen"]["text"] == "demo 1" and switched["ready"]["text"] == "准备就绪"
@@ -59,6 +63,7 @@ with tempfile.TemporaryDirectory() as temp:
     other.write_text("lemon-instances-v1\ninstance new\ninstance demo 0\nlabel renamed\n", encoding="utf8")
     moved = run(*catalog, "--click", "instances/1", *updated, "--click", "playLocal")
     assert moved["chosen"]["text"] == "demo 0    /    renamed"
+    assert moved["notification"]["text"] == "启动请求已发出 · " + moved["chosen"]["text"]
     removed = run(*catalog, "--click", "instances/2", *updated)
     assert removed["choose"]["bounds"][3] > 0 and removed["playLocal"]["bounds"][3] == 0
     run(*catalog, "--click", "instances/2", *updated, "--click", "playLocal", success=False)

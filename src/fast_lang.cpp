@@ -422,6 +422,27 @@ class Parser {
         }
         p.resets.emplace(target,std::move(inputs));
     }
+    Binding notification() {
+        Binding text;
+        if (kind==Token::String) {
+            text.literal=literal();
+            if (!accept("+")) {
+                if (text.literal.empty()) fail("empty notification");
+                return text;
+            }
+            if (text.literal.size()>noticePrefixBytes) fail("notification prefix too long");
+        }
+        if (kind!=Token::Word) fail("expected notification binding");
+        if (list(token)) {
+            text.state=word(); want("."); want("Selected");
+        } else {
+            if (!p.tables.contains(token)) fail("expected notification text, table lookup or ListView.Selected");
+            auto lookup=binding();
+            text.table=std::move(lookup.table);
+            text.state=std::move(lookup.state);
+        }
+        return text;
+    }
     void wire() {
         Wire w;
         w.line=row; w.column=column;
@@ -452,10 +473,8 @@ class Parser {
                 else if (w.action!="Back" && w.action!="Forward") fail("unknown navigation operation");
             } else if (w.target==p.inbox) {
                 w.type=Wire::Target::Notices;
-                if (w.action=="Post") {
-                    w.message=literal();
-                    if (w.message.empty()) fail("empty notification");
-                } else if (w.action!="ReadAll" && w.action!="Dismiss" && w.action!="Clear")
+                if (w.action=="Post") w.message=notification();
+                else if (w.action!="ReadAll" && w.action!="Dismiss" && w.action!="Clear")
                     fail("unknown notification operation");
             } else {
                 if (w.action!="Set" && w.action!="Next" && w.action!="Previous") fail("expected Set, Next or Previous");
@@ -605,6 +624,9 @@ class Parser {
             if (src==p.widgets.end() || (!src->button() && src->kind!=Kind::SearchBox && src->kind!=Kind::ListView)) fail("no Click output on '"+w.source+"'");
             auto expected=src->kind==Kind::ListView ? "Activate" : src->kind==Kind::SearchBox ? "Submit" : "Click";
             if (w.output!=expected) fail("expected "+w.source+"."+expected);
+            if (!w.message.state.empty() && w.message.table.empty() &&
+                w.source!=w.message.state && src->requiresSelection!=w.message.state)
+                fail("Post requires activation of the same list or a matching RequiresSelection button");
             if (!edges.emplace(w.source,w.target).second) fail("duplicate wire");
             if (w.type!=Wire::Target::Ordinary) {
                 if ((w.type==Wire::Target::Navigation || w.type==Wire::Target::Layer) && !transitions.insert(w.source).second)
@@ -618,6 +640,13 @@ class Parser {
                 auto& max=maximum[w.target];
                 max=std::max(max,w.action=="Set" ? w.value : w.value-1);
             }
+        }
+        // Later Set/Next wires can extend the range of a notification lookup.
+        for (const auto& w:p.wires) {
+            if (w.message.table.empty()) continue;
+            row=w.line; column=w.column;
+            if (std::size_t(maximum.at(w.message.state))>=p.tables.at(w.message.table).size())
+                fail("Post: possible index outside '"+w.message.table+"'");
         }
         for (const auto& w:p.widgets) {
             row=w.line; column=w.column;

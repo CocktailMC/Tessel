@@ -167,6 +167,11 @@ def verify_fast_catalog(window, rows, source):
     wait_for(lambda: rows["ready"].get_name() == "准备就绪")
     assert not state(rows["playLocal"], Atspi.StateType.FOCUSABLE)
     assert not rows["playLocal"].do_action(0)
+    assert rows["notices"].do_action(0)
+    wait_for(lambda: state(rows["msg0"], Atspi.StateType.SHOWING))
+    assert rows["msg0"].get_name() == "启动请求已发出 · 雪原"
+    assert rows["closeInbox"].do_action(0)
+    wait_for(lambda: state(rows["choose"], Atspi.StateType.FOCUSABLE))
     assert rows["choose"].do_action(0)
     replacement = wait_for(lambda: items().get("instances/52"))
     assert rows["identity"].do_action(0)

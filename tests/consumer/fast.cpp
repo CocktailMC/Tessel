@@ -2,6 +2,7 @@
 int main() {
     tessel::fast::Scene scene(R"(view App(240,80) {
         source data;
+        notifications inbox(2,0);
         int openedFlag=0;
         string caption="Ready";
         Button test=new(0,0,240,80){Text=caption, Hover=Lift(120), Visible=data.Unbound};
@@ -10,6 +11,7 @@ int main() {
         event Submit;
         wire test.Click => Submit;
         wire open.Click => openedFlag.Set(1);
+        wire open.Click => inbox.Post("Opened " + list.Selected);
         wire list.Key => openedFlag.Reset;
     })");
     auto& g=scene.graph();
@@ -33,5 +35,7 @@ int main() {
     if (!g.read(scene.state("openedFlag"))) return 6;
     scene.setItems("data",{});
     view.update(240,80);
+    auto history=scene.notifications();
+    if (history.size()!=1 || history.front().text!="Opened Example") return 7;
     return g.read(scene.state("openedFlag"))!=0;
 }
