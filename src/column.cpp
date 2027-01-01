@@ -22,7 +22,8 @@ bool sameVisual(const RowSnapshot& a, const RowSnapshot& b) {
     auto x = a.bounds, y = b.bounds;
     return x.x==y.x && x.y==y.y && x.w==y.w && x.h==y.h && a.text==b.text &&
            a.name==b.name && a.pixels==b.pixels && a.color==b.color && a.enabled==b.enabled &&
-           a.hovered==b.hovered && a.pressed==b.pressed && a.focused==b.focused && a.editor==b.editor;
+           a.hovered==b.hovered && a.pressed==b.pressed && a.focused==b.focused && a.editor==b.editor &&
+           a.selected==b.selected;
 }
 bool contains(ct_rect r, float x, float y) {
     if (x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h) return false;
@@ -348,6 +349,7 @@ struct Column::State {
         RowPaint custom{};
         std::optional<Field> field{};
         std::function<RowPaint()> labelPaint{};
+        std::optional<ValueOut<bool>> selected{};
     };
     Graph& graph;
     ColumnStyle style;
@@ -756,6 +758,33 @@ void Column::setPaint(const std::string& key, RowPaint paint) {
     s.paintDirty = true;
 }
 ViewStats Column::stats() const { return state->stats; }
+void Column::bindLabel(const std::string& key, ValueOut<std::string> source) {
+    auto& s=*state;
+    if (s.building || s.graph.editing()!=s.editing || (s.initialized && !s.editing))
+        throw std::logic_error("column already initialized");
+    for (auto& row:s.rows) if (row.key==s.graph.qualify(key) && s.graph.alive(row.scope)) {
+        if (row.role!=Role::Button || row.list || row.formatted)
+            throw std::invalid_argument("expected unbound button");
+        auto label=s.graph.map<std::string,std::string>(key+"/caption",[](const auto& text){return text;});
+        s.graph.wire(source,label.in);
+        row.formatted=label.out;
+        return;
+    }
+    throw std::invalid_argument("unknown row: "+key);
+}
+void Column::bindSelected(const std::string& key, ValueOut<bool> source) {
+    auto& s=*state;
+    if (s.building || s.graph.editing()!=s.editing || (s.initialized && !s.editing))
+        throw std::logic_error("column already initialized");
+    auto it=s.keys.find(s.graph.qualify(key));
+    if (it==s.keys.end()) throw std::invalid_argument("unknown row: "+key);
+    auto& row=s.rows.at(it->second);
+    if (!s.graph.alive(row.scope) || row.role!=Role::Button || row.list || row.selected)
+        throw std::invalid_argument("expected button without selection binding");
+    auto selected=s.graph.map<bool,bool>(key+"/selected",[](bool value){return value;});
+    s.graph.wire(source,selected.in);
+    row.selected=selected.out;
+}
 void Column::bindHeight(const std::string& key, ValueOut<float> source) {
     auto& s = *state;
     if (s.building || s.graph.editing() != s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
@@ -1229,11 +1258,12 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 }
             } else name = r.backend ? backend : r.name;
             auto text = r.formatted ? std::any_cast<std::string>(s.graph.internalRead(r.formatted->erase())) : name;
-            if (r.role==Role::Text && r.formatted) name=text;
+            if ((r.role==Role::Text || r.role==Role::Button) && r.formatted) name=text;
             auto key = r.list ? r.key+"/"+std::to_string(index) : r.key;
             RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
                             r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};
             row.position=position;
+            if (r.selected) row.selected=std::any_cast<bool>(s.graph.internalRead(r.selected->erase()));
             if (r.field) {
                 const auto& editor=std::any_cast<const detail::Editor&>(s.graph.internalRead(r.field->state.erase()));
                 row.text=editor.value;
@@ -1370,6 +1400,7 @@ void Column::writeRows(detail::JsonOutput& out,bool values) const {
             << ",\"bounds\":[" << b.x << ',' << b.y << ',' << b.w << ',' << b.h << ']'
             << ",\"focus\":" << int(row.focused) << ",\"invoke\":" << int(row.canInvoke());
         if (values) out << ",\"text\":" << quote(row.text);
+        if (values && row.selected) out << ",\"selected\":" << int(*row.selected);
         if (values && row.editor) {
             auto& e=*row.editor;
             out << ",\"caret\":" << e.caret << ",\"anchor\":" << e.anchor

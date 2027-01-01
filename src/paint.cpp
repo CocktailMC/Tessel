@@ -138,7 +138,7 @@ static void standard(Painter& f, const RowSnapshot& row) {
     }
     if (row.focused)
         f.rounded({r.x-2,r.y-2,r.w+4,r.h+4},0x2b86c5,11);
-    f.rounded(r,row.pressed ? 0x164c48 : row.hovered ? 0x117c70 : 0x11665f,9);
+    f.rounded(r,row.pressed ? 0x164c48 : row.hovered ? 0x117c70 : row.selected.value_or(false) ? 0x164c48 : 0x11665f,9);
     float offset = std::max(0.f,(r.h-row.pixels*1.4f)/2);
     ct_rect box{r.x,r.y+offset,r.w,r.h-offset};
     if (row.position) f.singleLine(box,row.text,row.pixels,0xffffff,true);

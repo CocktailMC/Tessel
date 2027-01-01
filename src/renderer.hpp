@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <tessel/tessel.h>
 #include <memory>
+#include <stdexcept>
 
 namespace tessel {
 struct Texture {
@@ -20,6 +21,9 @@ struct Renderer {
     virtual void begin(int w, int h) = 0;
     virtual void fill(ct_rect, uint32_t, float radius=0) = 0;
     virtual void glyph(ct_rect dst, ct_rect clip, uint32_t, std::shared_ptr<Texture>) = 0;
+    // RGBA32, straight alpha. Consume or copy the surface during this call.
+    virtual void raster(ct_rect, SDL_Surface*, float) { throw std::logic_error("raster unsupported"); }
+    virtual void translucent(ct_rect r,uint32_t c,float radius,float) { fill(r,c,radius); }
     virtual void present() = 0;
     // Optional pixel probe for integration tests. Coordinates are physical pixels.
     virtual void probe(SDL_Rect, int*) = 0;

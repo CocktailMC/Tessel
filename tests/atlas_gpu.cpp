@@ -81,6 +81,23 @@ void run() {
     if (ink!=1536 || gpu->batches!=3)
         throw std::runtime_error("Instance splitting changed paint order");
 
+    // Force different command offsets across two batches. The raster payload
+    // must survive source destruction and retain alpha and command order.
+    std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> patch(
+        SDL_CreateSurface(2,2,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
+    check(bool(patch));
+    check(SDL_FillSurfaceRect(patch.get(),nullptr,SDL_MapSurfaceRGBA(patch.get(),0,20,240,255)));
+    gpu->begin(128,96);
+    gpu->raster({0,0,32,32},patch.get(),1);
+    for (int i=1;i<32768;++i) gpu->fill({0,33,1,1},0xffffff);
+    gpu->raster({32,0,32,32},patch.get(),1);
+    patch.reset();
+    gpu->translucent({0,0,16,32},0xffffff,0,0.95f);
+    gpu->probe({0,0,64,32},&ink);
+    gpu->present();
+    if (gpu->batches!=2 || ink!=1536)
+        throw std::runtime_error("RGBA batch offsets or alpha blending incorrect");
+
     // Keep the layer limit high and constrain only the actual memory budget.
     gpu.reset();
     constexpr uint64_t budget=1u<<20;

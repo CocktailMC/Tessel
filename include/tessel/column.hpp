@@ -179,6 +179,8 @@ struct RowSnapshot {
     std::shared_ptr<const detail::Drawing> drawing{};
     std::optional<TextView> editor{};
     std::optional<ListPosition> position{};
+    // Absent on ordinary rows. Focus changes never update this bound value.
+    std::optional<bool> selected{};
     bool canInvoke() const { return enabled && role == Role::Button && bounds.w > 0 && bounds.h > 0; }
     bool canFocus() const { return canInvoke() || (enabled && role==Role::TextField && bounds.w>0 && bounds.h>0); }
 };
@@ -262,6 +264,9 @@ public:
     void setBoxes(Box);
     void setPaint(const std::string& key, RowPaint);
     ViewStats stats() const;
+    // Keep the visible button caption and accessible name in sync.
+    void bindLabel(const std::string& key, ValueOut<std::string> source);
+    void bindSelected(const std::string& key, ValueOut<bool> source);
     void bindHeight(const std::string& key, ValueOut<float>);
     void route(Input);
     bool invoke(const std::string& key);

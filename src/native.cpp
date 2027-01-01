@@ -1,6 +1,7 @@
 #include <tessel/native.hpp>
 #include <tessel/paint.hpp>
 #include "window.hpp"
+#include "animated.hpp"
 #include "access.hpp"
 #include "editor.hpp"
 #ifdef TESSEL_TESTING
@@ -51,6 +52,7 @@ struct NativeClipboard final : TextClipboard {
 };
 struct Client {
     Column& column;
+    detail::Animator* animation=nullptr;
 #ifdef TESSEL_TESTING
     detail::FrameProbe probe = nullptr;
     void* data = nullptr;
@@ -173,7 +175,9 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
     auto& c = client.column;
     Frame f{raw};
     auto bridge = detail::accessibility(c,win,SDL_GetWindowTitle(win));
-    bool redraw = true;
+    bool redraw = true, animating=false;
+    const auto start=SDL_GetTicks();
+    auto paintedAt=start;
     bool captured = false;
     struct TextSession {
         SDL_Window* window;
@@ -200,7 +204,7 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
         }
     };
     for (;;) {
-        if (redraw || c.pending()) {
+        if (redraw || animating || c.pending()) {
             int w,h;
             if (!SDL_GetWindowSize(win,&w,&h)) throw std::runtime_error(SDL_GetError());
             const auto& view = c.update(w,h,ct_backend(raw));
@@ -216,7 +220,10 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
                 SDL_SetTextInputArea(win,&area,int(layout->x(layout->caret)-box.x));
             }
             detail::beginFrame(raw,w,h);
-            paintFrame(f,view,layout);
+            if (client.animation) {
+                paintedAt=SDL_GetTicks();
+                animating=client.animation->draw(f,view,paintedAt-start);
+            } else paintFrame(f,view,layout);
 #ifdef TESSEL_TESTING
             bool stop = client.probe && client.probe(f,view,client.data);
 #endif
@@ -233,6 +240,10 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
         int timeout=dragWait;
         if (c.pending()) timeout=0;
         else if (bridge || c.graph().runningTasks()) timeout=timeout<0 ? 16 : std::min(timeout,16);
+        if (animating) {
+            auto wait=16-int(std::min<Uint64>(16,SDL_GetTicks()-paintedAt));
+            timeout=timeout<0 ? wait : std::min(wait,timeout);
+        }
         bool ready=timeout<0 ? SDL_WaitEvent(&e) :
                    timeout==0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e,timeout);
         if (!ready && timeout<0) throw std::runtime_error(SDL_GetError());
@@ -260,12 +271,15 @@ void launch(const char* title,int w,int h,const char* font,Client client) {
         throw std::runtime_error(ct_error());
 }
 }
+void detail::runAnimated(const char* title,int w,int h,const char* font,Column& c,Animator& player) {
+    launch(title,w,h,font,{c,&player});
+}
 void run(const char* title,int w,int h,const char* font,Column& c) {
     launch(title,w,h,font,{c});
 }
 #ifdef TESSEL_TESTING
 void detail::runProbed(const char* title,int w,int h,const char* font,Column& c,FrameProbe probe,void* data) {
-    launch(title,w,h,font,{c,probe,data});
+    launch(title,w,h,font,{c,nullptr,probe,data});
 }
 #endif
 }

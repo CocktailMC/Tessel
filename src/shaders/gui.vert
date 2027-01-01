@@ -12,6 +12,6 @@ void main() {
     vec4 clip = rect(base+4);
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
     position = clamp(r.xy + corner*r.zw, clip.xy, clip.xy+clip.zw);
-    if (words[base+10] != 0u) position += corner*2.0-1.0;
+    if (uintBitsToFloat(words[base+10]) > 0.0) position += corner*2.0-1.0;
     gl_Position = vec4(position * 2.0 / size - 1.0, 0, 1);
 }

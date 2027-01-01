@@ -64,7 +64,8 @@ struct D3DRenderer : tessel::Renderer {
         check(SDL_SetRenderDrawColor(handle.get(),245,246,242,255));
         check(SDL_RenderClear(handle.get()));
     }
-    void fill(ct_rect r,uint32_t rgb,float radius) override {
+    void fill(ct_rect r,uint32_t rgb,float radius) override { translucent(r,rgb,radius,1.f); }
+    void translucent(ct_rect r,uint32_t rgb,float radius,float opacity) override {
         if (radius>0) {
             int width,height;
             check(SDL_GetRenderOutputSize(handle.get(),&width,&height));
@@ -77,21 +78,22 @@ struct D3DRenderer : tessel::Renderer {
                 int lo=int(std::floor(left)),hi=int(std::floor(right));
                 auto edge=[&](int x,float coverage) {
                     check(SDL_SetRenderDrawColor(handle.get(),rgb>>16,rgb>>8,rgb,
-                        Uint8(255*std::clamp(coverage,0.f,1.f))));
+                        Uint8(255*opacity*std::clamp(coverage,0.f,1.f))));
                     check(SDL_RenderPoint(handle.get(),float(x),float(y)));
                 };
                 edge(lo,std::min(float(lo+1),right)-left);
                 if (hi>lo) edge(hi,right-hi);
                 if (hi>lo+1) {
-                    check(SDL_SetRenderDrawColor(handle.get(),rgb>>16,rgb>>8,rgb,255));
+                    check(SDL_SetRenderDrawColor(handle.get(),rgb>>16,rgb>>8,rgb,Uint8(255*opacity)));
                     SDL_FRect span{float(lo+1),float(y),float(hi-lo-1),1};
                     check(SDL_RenderFillRect(handle.get(),&span));
                 }
             }
             return;
         }
+        check(SDL_SetRenderDrawBlendMode(handle.get(),SDL_BLENDMODE_BLEND));
         SDL_FRect rect{r.x,r.y,r.w,r.h};
-        check(SDL_SetRenderDrawColor(handle.get(),rgb>>16,rgb>>8,rgb,255));
+        check(SDL_SetRenderDrawColor(handle.get(),rgb>>16,rgb>>8,rgb,Uint8(255*opacity)));
         check(SDL_RenderFillRect(handle.get(),&rect));
     }
     void glyph(ct_rect dst,ct_rect clip,uint32_t rgb,std::shared_ptr<tessel::Texture> t) override {
@@ -102,6 +104,13 @@ struct D3DRenderer : tessel::Renderer {
         check(SDL_SetTextureColorMod(tex,rgb>>16,rgb>>8,rgb));
         check(SDL_RenderTexture(handle.get(),tex,nullptr,&rect));
         check(SDL_SetRenderClipRect(handle.get(),nullptr));
+    }
+    void raster(ct_rect r,SDL_Surface* source,float opacity) override {
+        auto tex=own<SDL_DestroyTexture>(SDL_CreateTextureFromSurface(handle.get(),source));
+        check(SDL_SetTextureBlendMode(tex.get(),SDL_BLENDMODE_BLEND));
+        check(SDL_SetTextureAlphaModFloat(tex.get(),opacity));
+        SDL_FRect dst{r.x,r.y,r.w,r.h};
+        check(SDL_RenderTexture(handle.get(),tex.get(),nullptr,&dst));
     }
     void present() override { check(SDL_RenderPresent(handle.get())); }
     void probe(SDL_Rect area,int* ink) override {
@@ -170,6 +179,34 @@ void probeInk(ct_frame* f, SDL_Rect area, int* ink) {
     f->renderer->probe(area,ink);
 }
 #endif
+
+void tessel::detail::raster(ct_frame* f,ct_rect r,SDL_Surface* source,float opacity) {
+    if (!visible(r) || !(opacity>0)) return;
+    if (!source || source->format!=SDL_PIXELFORMAT_RGBA32 || source->w<=0 || source->h<=0 ||
+        source->w>65535 || source->h>65535 || source->pitch<source->w*4)
+        throw std::invalid_argument("expected a valid RGBA32 raster");
+    f->renderer->raster(r,source,std::min(opacity,1.f));
+}
+void tessel::detail::translucent(ct_frame* f,ct_rect r,Uint32 c,float radius,float opacity) {
+    if (visible(r) && opacity>0)
+        f->renderer->translucent(r,c,std::clamp(radius,0.f,std::min(r.w,r.h)/2),std::min(1.f,opacity));
+}
+SDL_Surface* tessel::detail::typeset(const char* file,const char* fallback,int px,int style,const char* label,Uint32 color) {
+    std::unique_ptr<TTF_Font,decltype(&TTF_CloseFont)> extra(nullptr,TTF_CloseFont);
+    auto face=own<TTF_CloseFont>(TTF_OpenFont(file,float(px)));
+    if (fallback && std::string_view(fallback)!=file) {
+        extra=own<TTF_CloseFont>(TTF_OpenFont(fallback,float(px)));
+        check(TTF_AddFallbackFont(face.get(),extra.get()));
+    }
+    TTF_SetFontStyle(face.get(),style);
+    SDL_Color ink{Uint8(color>>16),Uint8(color>>8),Uint8(color),255};
+    int w=0,h=0;
+    check(TTF_GetStringSize(face.get(),label,0,&w,&h));
+    if (w>16384 || h>2048 || int64_t(w)*h>4194304)
+        throw std::invalid_argument("text raster exceeds budget");
+    auto surface=own<SDL_DestroySurface>(TTF_RenderText_Blended(face.get(),label,0,ink));
+    return SDL_ConvertSurface(surface.get(),SDL_PIXELFORMAT_RGBA32);
+}
 
 int tessel::detail::glyphAdvance(ct_frame* f,int px,char32_t before,char32_t current) {
     return f->font(px).measure(before,current).advance;

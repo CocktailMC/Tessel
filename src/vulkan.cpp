@@ -73,7 +73,9 @@ class Vulkan final : public Renderer {
     Atlas cache;
     uint32_t maxLayers;
     const uint64_t budget;
-    size_t batchLimit=0;
+    size_t batchLimit=0, maxSceneBytes=0;
+    // Inline RGBA payload for rich text and pictures, outside the R8 glyph atlas.
+    std::vector<uint32_t> rgba;
     vk::ImageSubresourceRange atlasRange;
     vk::UniqueDeviceMemory atlasMemory;
     vk::UniqueImage atlas;
@@ -312,10 +314,20 @@ class Vulkan final : public Renderer {
         size_t bytes=(end-start)*sizeof(Quad);
         if (!bytes) return end;
         auto& scene=frame.scene;
-        reserve(scene,bytes,vk::BufferUsageFlagBits::eStorageBuffer);
-        std::memcpy(device->mapMemory(*scene.memory,0,bytes),quads.data()+start,bytes);
+        const size_t total=bytes+rgba.size()*4;
+        if (total>maxSceneBytes) throw std::runtime_error("Vulkan scene exceeds storage buffer limit");
+        reserve(scene,total,vk::BufferUsageFlagBits::eStorageBuffer);
+        auto dst=static_cast<uint32_t*>(device->mapMemory(*scene.memory,0,total));
+        std::memcpy(dst,quads.data()+start,bytes);
+        if (!rgba.empty()) {
+            // Each submitted batch has a different command count. Patch only the
+            // mapped copy, leaving the source offsets stable for swapchain retries.
+            for (size_t i=start;i<end;++i)
+                if (quads[i].radius<0) dst[(i-start)*12+9]+=uint32_t(bytes/4);
+            std::memcpy(dst+bytes/4,rgba.data(),rgba.size()*4);
+        }
         device->unmapMemory(*scene.memory);
-        vk::DescriptorBufferInfo buffer(*scene.handle,0,bytes);
+        vk::DescriptorBufferInfo buffer(*scene.handle,0,total);
         vk::DescriptorImageInfo image(*sampler,*atlasView,vk::ImageLayout::eShaderReadOnlyOptimal);
         vk::WriteDescriptorSet writes[]={
             {frame.set,0,0,1,vk::DescriptorType::eStorageBuffer,nullptr,&buffer},
@@ -426,6 +438,7 @@ public:
         queue=device->getQueue(family,0);
         pool=device->createCommandPoolUnique({vk::CommandPoolCreateFlagBits::eResetCommandBuffer,family});
         auto limits=gpu.getProperties().limits;
+        maxSceneBytes=limits.maxStorageBufferRange;
         batchLimit=std::min<size_t>(32768,limits.maxStorageBufferRange/sizeof(Quad));
         maxLayers=std::min(maxLayers,limits.maxImageArrayLayers);
         maxLayers=uint32_t(std::min<uint64_t>(maxLayers,budget/(uint64_t(side)*side)));
@@ -452,7 +465,7 @@ public:
     std::shared_ptr<Texture> upload(SDL_Surface* s) override { return std::make_shared<Mask>(s); }
     void begin(int w,int h) override {
         size[0]=float(w); size[1]=float(h);
-        quads.clear(); glyphs.clear();
+        quads.clear(); glyphs.clear(); rgba.clear();
         ink=nullptr;
     }
     void fill(ct_rect r,uint32_t rgb,float radius) override {
@@ -461,6 +474,21 @@ public:
     void glyph(ct_rect dst,ct_rect clip,uint32_t rgb,std::shared_ptr<Texture> t) override {
         glyphs.push_back({quads.size(),std::static_pointer_cast<Mask>(t)});
         quads.push_back({dst,clip,rgb,0,0});
+    }
+    void translucent(ct_rect r,uint32_t rgb,float radius,float opacity) override {
+        quads.push_back({r,r,rgb,0,radius,1+uint32_t(opacity*255+.5f)});
+    }
+    void raster(ct_rect dst,SDL_Surface* s,float opacity) override {
+        const size_t begin=rgba.size(), count=size_t(s->w)*s->h;
+        if (begin+count>16*1024*1024 || (begin+count)*4+batchLimit*sizeof(Quad)>maxSceneBytes)
+            throw std::length_error("RGBA frame exceeds budget");
+        rgba.resize(begin+count);
+        auto pixels=static_cast<const uint8_t*>(s->pixels);
+        for (int y=0;y<s->h;++y)
+            std::memcpy(rgba.data()+begin+size_t(y)*s->w,pixels+size_t(y)*s->pitch,size_t(s->w)*4);
+        // A negative radius denotes an RGBA quad. The final word packs its source size.
+        quads.push_back({dst,dst,uint32_t(opacity*255+.5f),uint32_t(begin),-1,
+                         uint32_t(s->w)|(uint32_t(s->h)<<16)});
     }
     void probe(SDL_Rect r,int* result) override { area=r; ink=result; }
 

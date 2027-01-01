@@ -263,6 +263,10 @@ public:
             if (r.canFocus()) states |= 1u<<11;
             if (r.editor) states |= (1u<<7)|(1u<<26); // editable, single-line
             if (r.focused) states |= 1u<<12;
+            if (r.selected) {
+                states |= 1u<<22; // ATSPI_STATE_SELECTABLE
+                if (*r.selected) states |= 1u<<23; // ATSPI_STATE_SELECTED
+            }
             if (r.pressed) states |= 1u<<20;
             auto label = r.role==Role::Number ? r.name+" "+r.text : r.name;
             next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
@@ -302,7 +306,7 @@ public:
                 sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"PropertyChange","siiva{sv}",
                                    "accessible-name",0,0,"s",o.name.c_str(),0);
             if (o.field && prev->field) textChanges(o,*prev->field);
-            for (auto [bit,state] : {std::pair{12,"focused"},{8,"enabled"},{20,"pressed"},{25,"showing"}})
+            for (auto [bit,state] : {std::pair{12,"focused"},{8,"enabled"},{20,"pressed"},{23,"selected"},{25,"showing"}})
                 if ((o.states^prev->states)&(1u<<bit))
                     sd_bus_emit_signal(bus.ptr,o.path.c_str(),objectEvent,"StateChanged","siiva{sv}",
                                        state,int(bool(o.states&(1u<<bit))),0,"i",0,0);
