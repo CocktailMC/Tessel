@@ -168,6 +168,12 @@ void tasks() {
     auto input = g.events<int>("input");
     auto sum = g.fold<int>("sum",0,std::plus<int>{});
     g.wire(input,sum.in);
+    auto failed=g.events("failed");
+    auto errors=g.counter("errors");
+    g.wire(failed,errors.inc);
+    Graph foreign;
+    auto other=foreign.events("foreign");
+    fails([&]{ g.async(g.scope(),input,other,[](std::stop_token){return 42;}); });
     std::promise<void> stopped;
     auto observed = stopped.get_future();
     g.async(mod.scope,input,[&](std::stop_token stop) {
@@ -181,12 +187,13 @@ void tasks() {
     CHECK(observed.wait_for(2s)==std::future_status::ready);
     auto cancel = g.async(g.scope(),input,[](std::stop_token){ return 500; });
     cancel.request_stop();
+    g.async(g.scope(),input,failed,[](std::stop_token)->int {throw std::runtime_error("expected failure");});
     g.async(g.scope(),input,[](std::stop_token){ return 7; });
     for (int i=0; g.runningTasks() && i<2000; ++i) {
         if (g.pending()) g.tick();
         std::this_thread::sleep_for(1ms);
     }
-    CHECK(!g.runningTasks() && g.read(sum.value)==7);
+    CHECK(!g.runningTasks() && g.read(sum.value)==7 && g.read(errors.value)==1);
 }
 int main() try {
     panels(); transactions(); scoped(); liveEdit(); reuse(); tasks();

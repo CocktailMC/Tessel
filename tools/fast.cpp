@@ -2,13 +2,37 @@
 #ifdef TESSEL_FAST_GUI
 #include <tessel/fast_native.hpp>
 #endif
+#include "../examples/lemon_catalog.hpp"
 #include <algorithm>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <charconv>
 #include <fstream>
 #include <iostream>
 
 using namespace tessel;
 namespace {
+// A file path is a host capability, never a Fast Lang expression. Catalog
+// positions change when Lemon adds an instance. Retain IDs by exact name.
+struct CatalogKeys {
+    std::mutex mutex;
+    std::map<std::string,std::uint32_t> ids;
+    ListModel read(const std::filesystem::path& path,std::stop_token stop) {
+        lemon::Catalog data(ListModel::fromFile(path,stop),stop);
+        std::vector<ListItem> items;
+        items.reserve(data.instances.size());
+        std::lock_guard guard(mutex);
+        for (auto& entry:data.instances) {
+            if (stop.stop_requested()) return {};
+            if (ids.size()>=UINT32_MAX) throw std::length_error("too many catalog keys");
+            auto key=ids.try_emplace(entry.name,std::uint32_t(ids.size()+1)).first->second;
+            if (!entry.label.empty() && entry.label!=entry.name) entry.name+="    /    "+entry.label;
+            items.push_back({key,std::move(entry.name)});
+        }
+        return ListModel(std::move(items));
+    }
+};
 int integer(std::string_view s,int min,int max) {
     int value;
     auto [ptr,ec]=std::from_chars(s.data(),s.data()+s.size(),value);
@@ -23,6 +47,7 @@ int main(int argc,char** argv) try {
                    "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
                    "    [--go PAGE] [--key NAME] [--notify TEXT] [--advance MS] [--tap X Y]\n"
                    "    [--theme NAME] [--progress FIELD 0..100] [--query SEARCHBOX TEXT]\n"
+                   "    [--catalog SOURCE PATH] [--lines SOURCE PATH] [--wait] [--scroll LIST LINES]\\n"
                    "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n";
         return argc<2 ? 2 : 0;
     }
@@ -51,7 +76,9 @@ int main(int argc,char** argv) try {
         else if (opt=="--display") display=next();
         else if (opt=="--serif") serif=next();
         else if (opt=="--mono") mono=next();
-        else if (opt=="--progress" || opt=="--query" || opt=="--tap") actions.push_back({opt,next(),next()});
+        else if (opt=="--wait") actions.push_back({opt,{},{}});
+        else if (opt=="--catalog" || opt=="--lines" || opt=="--scroll" ||
+                 opt=="--progress" || opt=="--query" || opt=="--tap") actions.push_back({opt,next(),next()});
         else if (opt=="--set") { auto id=next(); scene.graph().set(scene.text(id),next()); }
         else if (opt=="--asset") { auto id=next(); files[id]=next(); }
         else if (opt=="--reduce-motion") reduce=true;
@@ -65,9 +92,23 @@ int main(int argc,char** argv) try {
         {"Esc",InputKind::Cancel},{"Tab",InputKind::Tab},{"ShiftTab",InputKind::Tab},
         {"Enter",InputKind::Enter},{"Space",InputKind::Space},{"Up",InputKind::ArrowUp},
         {"Down",InputKind::ArrowDown},{"Home",InputKind::ListHome},{"End",InputKind::ListEnd},
+        {"PageUp",InputKind::PageUp},{"PageDown",InputKind::PageDown},
         {"Back",InputKind::Back},{"Forward",InputKind::Forward}};
     for (const auto& [op,key,value]:actions) {
-        if (op=="--theme") scene.setTheme(key);
+        if (op=="--catalog" || op=="--lines") {
+            auto catalog=op=="--catalog" ? std::make_shared<CatalogKeys>() : nullptr;
+            scene.loadAsync(key,[path=std::filesystem::path(value),catalog](std::stop_token stop) {
+                return catalog ? catalog->read(path,stop) : ListModel::fromFile(path,stop);
+            });
+        } else if (op=="--scroll") {
+            const auto& rows=view.snapshot().rows;
+            auto row=std::ranges::find_if(rows,[&](const auto& r){
+                return r.position && r.canInvoke() && r.key.starts_with(key+"/");
+            });
+            if (row==rows.end()) throw std::invalid_argument("unavailable ListView: "+key);
+            auto b=row->bounds;
+            view.route({InputKind::Scroll,b.x+b.w/2,b.y+b.h/2,false,false,integer(value,INT32_MIN,INT32_MAX)});
+        } else if (op=="--theme") scene.setTheme(key);
         else if (op=="--progress") scene.setProgress(key,integer(value,0,100));
         else if (op=="--go") scene.navigate(key);
         else if (op=="--notify") scene.notify(key);
@@ -95,8 +136,16 @@ int main(int argc,char** argv) try {
                 throw std::invalid_argument("unavailable SearchBox: "+key);
             view.editText({EditKind::SelectAll});
             view.editText({value.empty() ? EditKind::Backspace : EditKind::Insert,value});
-        } else if (!view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
+        } else if (op!="--wait" && !view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
         view.update(width,height);
+        if (mode!="--run" || op=="--wait") {
+            while (scene.graph().runningTasks() || scene.graph().pending()) {
+                if (scene.graph().pending()) view.update(width,height);
+                else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if ((op=="--catalog" || op=="--lines") && scene.graph().read(scene.state(key+".Failed")))
+                throw std::runtime_error("failed to load source: "+key);
+        }
     }
     if (mode=="--run") {
 #ifdef TESSEL_FAST_GUI

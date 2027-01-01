@@ -87,6 +87,8 @@ public:
     static ListModel fromLines(std::string_view text);
     // Read a stable regular file (up to INT32_MAX bytes) without a whole-file buffer.
     static ListModel fromFile(const std::filesystem::path& path);
+    // Cancellation interrupts either pass between blocks.
+    static ListModel fromFile(const std::filesystem::path& path, std::stop_token);
     std::size_t size() const { return order ? order->size() : data ? data->size() : 0; }
     // Total rows in the shared backing store, including non-matches.
     std::size_t retainedRows() const { return data ? data->size() : 0; }
@@ -270,6 +272,10 @@ public:
     // Keep the visible button caption and accessible name in sync.
     void bindLabel(const std::string& key, ValueOut<std::string> source);
     void bindSelected(const std::string& key, ValueOut<bool> source);
+    // Each visible keyed row gets an independent selected flag. A negative
+    // key clears selection. Binding a keyed list's height sets its viewport,
+    // leaving its fixed row pitch intact.
+    void bindListSelection(const std::string& key, ValueOut<std::int64_t> selectedKey);
     void bindHeight(const std::string& key, ValueOut<float>);
     void route(Input);
     bool invoke(const std::string& key);

@@ -124,6 +124,36 @@ def verify_fast(rows):
     print("Fast search, selection, nested focus, dialog isolation and notifications passed")
 
 
+def verify_fast_catalog(window, rows, source):
+    def items():
+        return {row.get_accessible_id(): row for row in children(window)
+                if row.get_accessible_id().startswith("instances/")}
+
+    def state(row, kind):
+        return row.get_state_set().contains(kind)
+
+    wait_for(lambda: len(items()) == 6)
+    assert "instances/51" not in items()
+    query = rows["search"]
+    assert query.grab_focus() and query.set_text_contents("雪原")
+    target = wait_for(lambda: items().get("instances/51"))
+    assert target.get_name() == "雪原" and state(target, Atspi.StateType.SELECTABLE)
+    assert target.do_action(0)
+    wait_for(lambda: state(rows["chosen"], Atspi.StateType.SHOWING))
+    assert rows["chosen"].get_name() == "雪原" and not items()
+    assert rows["library"].do_action(0)
+    wait_for(lambda: items().get("instances/51"))
+    assert state(items()["instances/51"], Atspi.StateType.SELECTED)
+    source.write_text("lemon-instances-v1\ninstance 雪原\nlabel Fabric\n", encoding="utf8")
+    assert rows["refresh"].do_action(0)
+    wait_for(lambda: "Fabric" in items()["instances/51"].get_name())
+    assert state(items()["instances/51"], Atspi.StateType.SELECTED)
+    assert rows["identity"].do_action(0)
+    wait_for(lambda: not state(items()["instances/51"], Atspi.StateType.FOCUSABLE))
+    assert not items()["instances/51"].do_action(0)
+    print("Fast virtual rows, selection across reload and modal isolation passed")
+
+
 def verify_manager(window, rows):
     def contents():
         return [r.get_name() for r in children(window) if r.get_accessible_id().startswith("contents/")]
@@ -378,6 +408,7 @@ is_file = overflow or collision or sys.argv[2:3] == ["--search-file"]
 is_search = Path(sys.argv[1]).name == "search_list"
 is_fast = Path(sys.argv[1]).name == "tessel-fast"
 is_manager = Path(sys.argv[1]).name == "lemon_manager"
+is_fast_catalog = is_fast and sys.argv[-1] == "--test-catalog"
 is_flow_search = not is_search and (is_file or sys.argv[2:3] == ["--search"])
 if is_file:
     tmp = tempfile.TemporaryDirectory()
@@ -393,6 +424,13 @@ if is_file:
             ["--search", sys.argv[3], source, "--record", tape])
     process = subprocess.Popen([sys.argv[1], *args], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE if overflow or collision else None)
+elif is_fast_catalog:
+    tmp = tempfile.TemporaryDirectory()
+    source = Path(tmp.name) / "instances.txt"
+    source.write_text("lemon-instances-v1\n" + "".join(f"instance item {i}\n" for i in range(50))
+                      + "instance 雪原\n", encoding="utf8")
+    process = subprocess.Popen([*sys.argv[1:-1], "--size", "850", "570", "--go", "Library",
+                                "--catalog", "catalog", source])
 else:
     process = subprocess.Popen(sys.argv[1:])
 try:
@@ -411,6 +449,8 @@ try:
         if collision:
             # A different writer acquires the path while the window is open.
             tape.write_bytes(b"other session")
+    elif is_fast_catalog:
+        verify_fast_catalog(window, rows, source)
     elif is_fast:
         verify_fast(rows)
     elif is_manager:
@@ -429,6 +469,8 @@ finally:
     if process.poll() is None:
         process.terminate()
     output, error = process.communicate(timeout=5)
+    if is_fast_catalog:
+        tmp.cleanup()
 if is_file:
     with tmp:
         assert not list(tape.parent.glob(".tessel-*.tmp"))

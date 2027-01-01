@@ -1,8 +1,10 @@
 #include <tessel/fast.hpp>
 int main() {
     tessel::fast::Scene scene(R"(view App(240,80) {
+        source data;
         string caption="Ready";
-        Button test=new(0,0,240,80){Text=caption, Hover=Lift(120)};
+        Button test=new(0,0,240,80){Text=caption, Hover=Lift(120), Visible=data.Unbound};
+        ListView list=new(0,0,120,80){Items=data, Visible=data.Bound};
         event Submit;
         wire test.Click => Submit;
     })");
@@ -14,5 +16,10 @@ int main() {
     view.update(240,80);
     if (!view.invoke("test")) return 1;
     view.update(240,80);
-    return g.read(count.value)!=1 || tessel::fast::svg(scene.sample(0,true)).find("Save")==std::string::npos;
+    if (g.read(count.value)!=1 || tessel::fast::svg(scene.sample(0,true)).find("Save")==std::string::npos) return 2;
+    scene.setItems("data",tessel::ListModel({{7,"Example"}}));
+    view.update(240,80);
+    if (!view.invoke("list/7")) return 3;
+    view.update(240,80);
+    return g.read(scene.state("list.Key"))!=7 || g.read(scene.items("data")).size()!=1;
 }

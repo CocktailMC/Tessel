@@ -67,6 +67,18 @@ def verify(root):
     draft = run(tools / ("tessel-fast" + suffix), sample.with_name("navigation.fast"), "--click", "more",
                 "--key", "Enter", "--key", "Tab", "--key", "Enter", "--svg", stdout=subprocess.PIPE)
     assert "草稿已保存".encode() in draft.stdout
+    sample_lines = root / "example lines.txt"
+    sample_lines.write_text("apple\npear\nlemon\n", encoding="utf8")
+    matched = run(tools / ("tessel-fast" + suffix), sample.with_name("list.fast"),
+                  "--lines", "files", sample_lines, "--query", "query", "lem", "--key", "Down",
+                  "--key", "Enter", "--svg", stdout=subprocess.PIPE)
+    assert b"apple" not in matched.stdout and matched.stdout.count(b">lemon<") == 2
+    catalog = root / "example catalog.txt"
+    catalog.write_text("lemon-instances-v1\ninstance 山谷\ninstance 林地\nmods test.jar\n", encoding="utf8")
+    chosen = run(tools / ("tessel-fast" + suffix), sample, "--catalog", "catalog", catalog,
+                 "--go", "Library", "--query", "search", "林", "--key", "Down",
+                 "--key", "Enter", "--svg", stdout=subprocess.PIPE)
+    assert "林地".encode() in chosen.stdout and "山谷".encode() not in chosen.stdout
     pick(tools / "flow_cpp")
     run(tools / ("search_list" + suffix), "--verify")
     if c23 == "1":
@@ -91,7 +103,7 @@ def verify(root):
     source.mkdir()
     shutil.copy(repo / "tests/consumer/CMakeLists.txt", source)
     shutil.copy(repo / "tests/consumer/fast.cpp", source)
-    for name in ("flow.cpp", "flow.c", "search_list.cpp", "lemon_manager.cpp"):
+    for name in ("flow.cpp", "flow.c", "search_list.cpp", "lemon_manager.cpp", "lemon_catalog.hpp"):
         shutil.copy(repo / "examples" / name, source)
     for lang in (["CXX", "C"] if c23 == "1" else ["CXX"]):
         dest = root / lang

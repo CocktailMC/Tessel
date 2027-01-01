@@ -16,7 +16,7 @@ namespace {
 constexpr std::string_view types[]={
     "Text","Rule","Panel","Image","Button","Tab","IconButton","Primary","Choice",
     "Card","Status","Badge","Avatar","Progress","Switch","Ruler","Marker","Link",
-    "SearchBox","Disclosure","MenuItem","Chip","Toast","Spinner","Skeleton"
+    "SearchBox","Disclosure","MenuItem","Chip","Toast","Spinner","Skeleton","ListView"
 };
 constexpr std::string_view motions[]={
     "None","Fade","Rise","Drop","SlideLeft","SlideRight","Zoom","Pop","Bounce",
@@ -148,8 +148,20 @@ class Parser {
         if (!p.initial.contains(token) && (p.navigator.empty() || token!=p.navigator)) fail("expected declared int state");
         return word();
     }
+    bool source(const std::string& key) const {
+        return std::ranges::find(p.sources,key)!=p.sources.end();
+    }
+    bool list(const std::string& key) const {
+        auto it=std::ranges::find(p.widgets,key,&Widget::key);
+        return it!=p.widgets.end() && it->kind==Kind::ListView;
+    }
     Binding binding(bool field=false) {
         if (kind==Token::String) return {literal(),{},{}};
+        if (field && (source(token) || list(token))) {
+            auto key=word(); want(".");
+            if (token!="Count" && !(token=="Selected" && list(key))) fail("expected Count or list Selected");
+            return {{},{},key+"."+word()};
+        }
         if (field && !p.inbox.empty() && token==p.inbox) {
             auto key=word(); want(".");
             if (accept("Message")) return {{},{},key+".Message"};
@@ -175,6 +187,15 @@ class Parser {
         return it-p.pages.begin();
     }
     Condition condition() {
+        if (source(token) || list(token)) {
+            auto key=word(); want(".");
+            bool valid=source(key) ?
+                token=="Loading" || token=="Ready" || token=="Failed" || token=="Cancelled" ||
+                token=="Bound" || token=="Unbound" || token=="Idle" :
+                token=="HasSelection" || token=="NoSelection" || token=="Empty" || token=="HasItems";
+            if (!valid) fail("expected source or list predicate");
+            return {key+"."+word(),1};
+        }
         if (!p.inbox.empty() && token==p.inbox) {
             auto key=word(); want(".");
             if (accept("Has")) {
@@ -312,7 +333,15 @@ class Parser {
         while (!accept("}")) {
             if (!seen.insert(token).second) fail("duplicate property '"+token+"'");
             auto name=word(); want("=");
-            if (name=="Text") w.text=binding(true);
+            if (w.kind==Kind::ListView && name!="Items" && name!="Search" && name!="RowHeight" &&
+                name!="Visible" && name!="Ink" && name!="Paper" && name!="Accent" &&
+                name!="Size" && name!="Face" && name!="Radius") fail("unsupported ListView property '"+name+"'");
+            if (name=="Items" && w.kind==Kind::ListView) {
+                if (!source(token)) fail("Items requires a declared source");
+                w.items=word();
+            } else if (name=="RowHeight" && w.kind==Kind::ListView) w.rowHeight=number(16,512);
+            else if (name=="Search" && w.kind==Kind::ListView) w.search=word();
+            else if (name=="Text") w.text=binding(true);
             else if (name=="Detail" && w.kind==Kind::Card) w.detail=binding();
             else if (name=="Note" && w.kind==Kind::Card) w.note=binding();
             else if (name=="Image" && (w.kind==Kind::Image || w.kind==Kind::Card || w.kind==Kind::Avatar))
@@ -358,12 +387,15 @@ class Parser {
         w.line=row; w.column=column;
         w.source=word(); want(".");
         auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
-        want(src!=p.widgets.end() && src->kind==Kind::SearchBox ? "Submit" : "Click");
+        w.output=word();
         want("=>"); w.target=word();
         if (accept(".")) {
             w.action=word(); want("(");
             auto layer=std::ranges::find(p.layers,w.target,&Layer::name);
-            if (layer!=p.layers.end()) {
+            if (source(w.target)) {
+                w.type=Wire::Target::Data;
+                if (w.action!="Reload" && w.action!="Cancel") fail("expected Reload or Cancel");
+            } else if (layer!=p.layers.end()) {
                 w.type=Wire::Target::Layer;
                 w.value=layer-p.layers.begin()+1;
                 if (w.action!="Open" && w.action!="Close" && w.action!="CloseAll") fail("expected Open, Close or CloseAll");
@@ -427,6 +459,7 @@ class Parser {
         p.layers.push_back(std::move(layer));
     }
     void declaration() {
+        if (accept("source")) { p.sources.push_back(declare()); return; }
         if (accept("navigator")) {
             if (!p.navigator.empty()) fail("duplicate navigator");
             p.navigator=declare(); want("="); want("[");
@@ -490,14 +523,15 @@ class Parser {
         w.kind=symbol<Kind>(types);
         w.key=declare();
         w.paper=p.background;
-        if (w.kind==Kind::SearchBox) w.size=16;
+        if (w.kind==Kind::SearchBox || w.kind==Kind::ListView) w.size=16;
         if (w.kind==Kind::Chip || w.kind==Kind::MenuItem || w.kind==Kind::Toast ||
-            w.kind==Kind::SearchBox || w.kind==Kind::Skeleton) w.background=Tone::Surface;
+            w.kind==Kind::SearchBox || w.kind==Kind::ListView || w.kind==Kind::Skeleton) w.background=Tone::Surface;
         want("="); want("new"); want("(");
         w.bounds=rectangle(); want(")");
         if (w.bounds.x+w.bounds.w>width || w.bounds.y+w.bounds.h>height)
             fail("bounds exceed design surface");
         if (accept("{")) style(w);
+        if (w.kind==Kind::ListView && w.items.empty()) fail("ListView requires Items");
         if (w.kind==Kind::SearchBox && (w.text.literal.empty() || w.enter.duration))
             fail("SearchBox requires a fixed accessible label and no entrance transform");
         if (w.enter.motion==Motion::Crossfade || w.enter.motion==Motion::Smooth)
@@ -523,10 +557,12 @@ class Parser {
         for (const auto& w:p.wires) {
             row=w.line; column=w.column;
             auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
-            if (src==p.widgets.end() || (!src->button() && src->kind!=Kind::SearchBox)) fail("no Click output on '"+w.source+"'");
+            if (src==p.widgets.end() || (!src->button() && src->kind!=Kind::SearchBox && src->kind!=Kind::ListView)) fail("no Click output on '"+w.source+"'");
+            auto expected=src->kind==Kind::ListView ? "Activate" : src->kind==Kind::SearchBox ? "Submit" : "Click";
+            if (w.output!=expected) fail("expected "+w.source+"."+expected);
             if (!edges.emplace(w.source,w.target).second) fail("duplicate wire");
             if (w.type!=Wire::Target::Ordinary) {
-                if (w.type!=Wire::Target::Notices && !transitions.insert(w.source).second)
+                if ((w.type==Wire::Target::Navigation || w.type==Wire::Target::Layer) && !transitions.insert(w.source).second)
                     fail("only one navigation or layer transition per trigger");
                 continue;
             }
@@ -540,6 +576,11 @@ class Parser {
         }
         for (const auto& w:p.widgets) {
             row=w.line; column=w.column;
+            if (!w.search.empty()) {
+                auto box=std::ranges::find(p.widgets,w.search,&Widget::key);
+                if (box==p.widgets.end() || box->kind!=Kind::SearchBox || box->layer!=w.layer)
+                    fail("Search requires a SearchBox in the same layer");
+            }
             if (!w.filter.empty() || !w.emptyFor.empty()) {
                 if (!w.filter.empty() && !w.emptyFor.empty()) fail("Filter conflicts with EmptyFor");
                 if (!w.filter.empty() && (w.text.literal.empty() || !w.detail.table.empty()))

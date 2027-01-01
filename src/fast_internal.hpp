@@ -5,9 +5,11 @@
 namespace tessel::detail { struct FieldLayout; }
 namespace tessel::fast::internal {
 using Index=std::int64_t;
+using States=std::map<std::string,ValueOut<Index>>;
+using Captions=std::map<std::string,ValueOut<std::string>>;
 enum class Kind {
     Text, Rule, Panel, Image, Button, Tab, IconButton, Primary, Choice, Card,
-    Status, Badge, Avatar, Progress, Switch, Ruler, Marker, Link, SearchBox, Disclosure, MenuItem, Chip, Toast, Spinner, Skeleton
+    Status, Badge, Avatar, Progress, Switch, Ruler, Marker, Link, SearchBox, Disclosure, MenuItem, Chip, Toast, Spinner, Skeleton, ListView
 };
 enum class Tone { Background, Ink, Surface, Muted, Accent, OnAccent, Border, Focus, Success, Fixed };
 struct Palette {
@@ -49,7 +51,8 @@ struct Widget {
     Binding text, detail, note, image;
     std::vector<Condition> visible;
     Condition selected;
-    std::string filter,emptyFor,progress;
+    std::string filter,emptyFor,progress,items,search;
+    int rowHeight=44;
     Tone foreground=Tone::Ink, background=Tone::Background, highlight=Tone::Accent;
     std::string icon;
     std::uint32_t ink=0x151515, paper=0xf7f7f4, accent=0xffe41c;
@@ -65,8 +68,8 @@ struct Layer {
     std::size_t panel, end;
 };
 struct Wire {
-    std::string source, target, action, message;
-    enum class Target { Ordinary, Navigation, Layer, Notices } type=Target::Ordinary;
+    std::string source, output, target, action, message;
+    enum class Target { Ordinary, Navigation, Layer, Notices, Data } type=Target::Ordinary;
     Index value=0;
     int line=0, column=0;
 };
@@ -82,7 +85,7 @@ struct Program {
     std::map<std::string,std::string> strings;
     std::map<std::string,std::vector<std::string>> tables;
     std::map<std::string,Sprite> sprites;
-    std::vector<std::string> events;
+    std::vector<std::string> events,sources;
     std::vector<Wire> wires;
     std::vector<Layer> layers;
     std::string navigator,inbox;
@@ -107,5 +110,6 @@ struct Item {
     const detail::FieldLayout* drag=nullptr;
     const std::function<int(int,char32_t,char32_t)>* measure=nullptr;
 };
+void renderList(Picture&,const Widget&,std::span<const RowSnapshot>,const Palette&);
 void render(Picture&, const Widget&, const Item&, float scale, const Palette&);
 }

@@ -112,6 +112,7 @@ class Graph {
     void leave();
     void exposeSlot(Slot);
     std::stop_source launch(Scope, Slot, std::function<Any(std::stop_token)>);
+    std::stop_source launch(Scope, Slot, std::function<Any(std::stop_token)>, std::optional<Slot> failure);
     void collect();
     void writeGraph(detail::JsonOutput&, bool values) const;
     void note(std::string, const std::function<void(std::string&)>& append = {});
@@ -162,6 +163,14 @@ public:
         return launch(owner, destination.erase(), [work=std::move(work)](std::stop_token stop) -> Any {
             return T(work(stop));
         });
+    }
+    // Route worker exceptions to an explicit event. No exception text or path
+    // crosses the boundary. Cancellation suppresses both destinations.
+    template<class T, class F>
+    std::stop_source async(Scope owner, EventOut<T> destination, EventOut<Unit> failure, F work) {
+        return launch(owner, destination.erase(), [work=std::move(work)](std::stop_token stop) -> Any {
+            return T(work(stop));
+        },failure.erase());
     }
     bool runningTasks() const;
     Graph(const Graph&) = delete;

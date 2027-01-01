@@ -1,0 +1,322 @@
+#include <tessel/fast.hpp>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <thread>
+
+using namespace tessel;
+using namespace tessel::fast;
+using namespace std::chrono_literals;
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(std::to_string(__LINE__)+": "+#expr); } while (false)
+
+namespace {
+constexpr auto demo=R"(view Browser(500,320) {
+    source data;
+    SearchBox query=new(0,0,240,40){Text="Search"};
+    ListView list=new(0,50,240,160){Items=data, Search=query, RowHeight=40};
+    Text name=new(0,220,220,40){Text=list.Selected, Visible=list.HasSelection};
+    Text count=new(0,270,220,40){Text=list.Count};
+    ListView other=new(260,50,240,160){Items=data,RowHeight=40};
+    Button retry=new(260,0,110,40){Text="Retry"};
+    Button stop=new(380,0,110,40){Text="Cancel",Visible=data.Loading};
+    Button open=new(260,220,110,40){Text="Open"};
+    Text error=new(260,270,210,40){Text="Error",Visible=data.Failed};
+    dialog modal("Block",300,160) {
+        Button close=new(10,90,180,40){Text="Close"};
+    };
+    event Pick;
+    wire list.Activate=>Pick;
+    wire retry.Click=>data.Reload();
+    wire stop.Click=>data.Cancel();
+    wire open.Click=>modal.Open();
+    wire close.Click=>modal.Close();
+})";
+
+template<class F> void reject(F action) {
+    try { action(); } catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("expected rejection");
+}
+template<class F> void until(F ready) {
+    auto limit=std::chrono::steady_clock::now()+10s;
+    while (!ready()) {
+        if (std::chrono::steady_clock::now()>limit) throw std::runtime_error("worker stalled");
+        std::this_thread::sleep_for(1ms);
+    }
+}
+struct App {
+    Scene s;
+    Column& ui;
+    Graph& g;
+    explicit App(std::string_view code=demo):s(code),ui(s.column()),g(s.graph()) {}
+    void frame(int w=500,int h=320) {ui.update(w,h);}
+    void drain() {
+        until([&]{ if (g.pending()) frame(); return !g.runningTasks() && !g.pending(); });
+    }
+    const RowSnapshot& row(std::string_view name) const {
+        auto& rows=ui.snapshot().rows;
+        auto r=std::ranges::find(rows,name,&RowSnapshot::key);
+        if (r==rows.end()) throw std::runtime_error("missing "+std::string(name));
+        return *r;
+    }
+    auto value(std::string_view key) const {return g.read(s.state(key));}
+    void click(std::string key) {CHECK(ui.invoke(key)); frame();}
+    void search(std::string text) {
+        CHECK(ui.focusSearch());
+        CHECK(ui.editText({text.empty()?EditKind::Backspace:EditKind::Insert,std::move(text)}));
+        frame();
+    }
+    void scroll(int lines) {ui.route({InputKind::Scroll,50,132,false,false,lines}); frame();}
+};
+
+ListModel numbers(int n) {
+    std::vector<ListItem> data;
+    for (int i=1;i<=n;++i) data.push_back({std::uint32_t(i),"row "+std::to_string(i)});
+    return ListModel(std::move(data));
+}
+
+void scale() {
+    App a;
+    auto count=a.g.counter("clicks");
+    a.g.wire(a.s.event("Pick"),count.inc);
+    auto last=a.g.fold<std::int64_t>("last",std::int64_t{-1},[](auto,auto id){return id;});
+    a.g.wire(a.s.activated("list"),last.in);
+    a.frame();
+    CHECK(a.value("data.Unbound") && a.value("list.Empty") && !a.value("list.HasSelection"));
+    auto initial=a.g.stats();
+    auto passes=a.ui.stats().layoutPasses;
+    auto size=a.ui.snapshot().rows.size();
+    auto before=a.s.sample(0,true);
+    a.s.setItems("data",numbers(100000));
+    CHECK(a.value("data.Unbound"));
+    a.frame();
+    CHECK(a.value("data.Ready") && a.value("data.Bound") && a.value("list.Count")==100000);
+    CHECK(a.ui.snapshot().rows.size()==size+8 && a.ui.stats().generated==8);
+    CHECK(a.g.stats().nodes==initial.nodes && a.g.stats().wires==initial.wires);
+    CHECK(a.row("count").text=="100000" && a.row("list/1").position->count==100000);
+    CHECK(!a.ui.invoke("list/100000"));
+    auto shot=a.s.sample(0,true);
+    CHECK(shot.commands.size()<before.commands.size()+40);
+    CHECK(svg(shot).find("row 99999")==std::string::npos);
+    a.scroll(1);
+    CHECK(a.ui.stats().generated==1 && a.row("list/2").position->index==1);
+    a.scroll(INT32_MAX);
+    CHECK(a.value("list.First")==99996 && a.value("other.First")==0);
+    CHECK(a.row("list/100000").position->index==99999);
+    CHECK(a.ui.stats().layoutPasses==passes && a.g.stats().planBuilds==initial.planBuilds);
+    a.click("list/100000");
+    CHECK(a.g.read(last.value)==100000 && a.g.read(count.value)==1);
+    CHECK(a.value("list.Key")==100000 && a.value("other.Key")==-1);
+    CHECK(*a.row("list/100000").selected && a.row("name").text=="row 100000");
+    a.scroll(INT32_MIN);
+    CHECK(a.value("list.First")==0 && !a.ui.invoke("list/100000"));
+    a.search("nothing");
+    CHECK(a.value("list.Empty") && a.value("list.Key")==100000 && a.value("other.Count")==100000);
+    CHECK(a.ui.snapshot().rows.size()==size+4);
+    CHECK(svg(a.s.sample(1,true)).find("row 100000")!=std::string::npos);
+    a.search("row 99999");
+    CHECK(a.value("list.Count")==1 && a.value("list.First")==0);
+    a.ui.route({InputKind::ArrowDown}); a.frame();
+    CHECK(a.row("list/99999").focused && !*a.row("list/99999").selected);
+    a.ui.route({InputKind::Enter}); a.frame();
+    CHECK(a.value("list.Key")==99999 && a.g.read(count.value)==2);
+    a.search("");
+    a.ui.route({InputKind::ArrowDown}); a.frame();
+    a.ui.route({InputKind::ListEnd}); a.frame();
+    CHECK(a.row("list/100000").focused && a.value("list.Key")==99999);
+    a.frame(1000,640);
+    CHECK(a.row("list/99993").position->index==99992);
+    a.ui.route({InputKind::Scroll,50,132,false,false,-1});
+    a.ui.route({InputKind::Scroll,50,132,false,false,-1});
+    a.frame();
+    CHECK(a.row("list/99991").position->index==99990);
+    a.click("open");
+    CHECK(!a.ui.invoke("list/99992") && a.row("close").focused);
+    auto first=a.value("list.First");
+    a.scroll(123);
+    CHECK(a.value("list.First")==first && !a.ui.focusSearch());
+    a.click("close");
+    CHECK(a.s.activeLayer().empty());
+    CHECK(svg(shot).find("row 1")!=std::string::npos);
+}
+
+void updates() {
+    App a;
+    a.s.setItems("data",ListModel({{UINT32_MAX,"<&>"},{0,"Zero"},{2,"Two"}}));
+    a.frame();
+    CHECK(svg(a.s.sample(0,true)).find("&lt;&amp;&gt;")!=std::string::npos);
+    auto id=a.row("list/0").id;
+    a.click("list/0"); a.click("other/4294967295");
+    CHECK(a.value("list.Key")==0 && a.value("other.Key")==UINT32_MAX);
+    a.s.setItems("data",ListModel({{2,"Two"},{UINT32_MAX,"High"},{0,"Changed"}}));
+    a.frame();
+    CHECK(a.row("list/0").id==id && a.row("name").text=="Changed" && *a.row("list/0").selected);
+    CHECK(a.g.read(a.s.text("other.Selected"))=="High");
+    a.ui.route({InputKind::Down,70,148});
+    CHECK(a.ui.captured());
+    a.s.setItems("data",ListModel({{2,"Two"}})); a.frame();
+    CHECK(!a.ui.captured() && a.value("list.NoSelection") && a.value("other.NoSelection"));
+    a.s.setItems("data",ListModel({{0,"Back"}})); a.frame();
+    CHECK(a.value("list.Key")==-1 && a.row("name").bounds.h==0);
+    reject([&]{a.s.setItems("data",ListModel({{1,"invalid\ntext"}}));});
+    reject([&]{a.s.setItems("data",ListModel({{1,std::string(4097,'a')}}));});
+    reject([&]{a.s.setItems("data",ListModel({{1,"a"},{1,"b"}}));});
+    reject([&]{a.s.loadAsync("data",{});});
+    CHECK(a.g.read(a.s.items("data")).at(0).label=="Back");
+    a.s.setItems("data",{}); a.frame();
+    CHECK(a.value("data.Bound") && a.value("data.Ready") && a.value("list.Empty"));
+    CHECK(!a.ui.invoke("list/0"));
+}
+
+void workers() {
+    std::atomic<bool> entered=false,stopped=false,release=false;
+    std::atomic<int> attempt=0;
+    App a;
+    a.ui.record(true);
+    a.s.setItems("data",numbers(2)); a.frame(); a.click("list/2");
+    auto slow=[&](std::stop_token token) {
+        entered=true;
+        while (!token.stop_requested()) std::this_thread::sleep_for(1ms);
+        stopped=true;
+        return numbers(99);
+    };
+    a.s.loadAsync("data",slow); a.frame();
+    until([&]{return entered.load();});
+    CHECK(a.value("data.Loading") && a.row("stop").canInvoke());
+    a.click("stop"); a.drain();
+    CHECK(stopped && a.value("data.Cancelled") && a.value("list.Count")==2);
+    entered=false;
+    a.s.reload("data"); a.frame();
+    until([&]{return entered.load();});
+    a.s.loadAsync("data",[&](std::stop_token) {
+        if (!attempt++) throw std::runtime_error("private diagnostic");
+        return ListModel({{2,"reloaded"},{7,"new"}});
+    });
+    a.drain();
+    CHECK(a.value("data.Failed") && a.row("error").bounds.h && a.value("list.Key")==2);
+    CHECK(a.ui.inspect(true).find("private diagnostic")==std::string::npos);
+    a.click("retry"); a.drain();
+    CHECK(a.value("data.Ready") && a.row("name").text=="reloaded" && attempt==2);
+    a.s.loadAsync("data",[&](std::stop_token token){
+        while (!release && !token.stop_requested()) std::this_thread::sleep_for(1ms);
+        return numbers(88);
+    });
+    a.frame(); release=true;
+    until([&]{return a.g.pending();}); // finished, awaiting collection
+    a.s.setItems("data",numbers(3)); a.drain();
+    CHECK(a.value("list.Count")==3 && a.value("list.Key")==2);
+    a.s.loadAsync("data",[](std::stop_token){return ListModel({{1,"bad\tdata"}});});
+    a.drain();
+    CHECK(a.value("data.Failed") && a.value("list.Count")==3);
+    auto tape=a.g.stopRecording();
+    App b;
+    b.ui.replay(tape);
+    CHECK(!b.g.runningTasks() && b.value("data.Failed") && b.value("list.Key")==2);
+    CHECK(svg(a.s.sample(50,true))==svg(b.s.sample(50,true)));
+    entered=false; stopped=false;
+    {
+        App transient;
+        transient.s.loadAsync("data",slow);
+        until([&]{return entered.load();});
+    }
+    CHECK(stopped);
+}
+
+void adjacent() {
+    App a(R"(view Test(500,320) {
+        source left;
+        source right;
+        ListView a=new(0,0,150,103){Items=left,RowHeight=40};
+        ListView aa=new(180,0,150,103){Items=right,RowHeight=40};
+        dialog info("Profile",260,150) {
+            Text label=new(10,10,240,50){Text=aa.Selected};
+            Button dismiss=new(10,80,160,45){Text="Close"};
+        };
+        wire aa.Activate=>info.Open();
+        wire dismiss.Click=>info.Close();
+    })");
+    a.s.setItems("right",numbers(5)); a.frame();
+    CHECK(a.ui.snapshot().rows.size()==5 && a.row("aa/1").bounds.x==180);
+    CHECK(svg(a.s.sample(0,true)).find("row 2")!=std::string::npos);
+    a.s.setItems("left",numbers(4)); a.frame();
+    CHECK(a.ui.snapshot().rows.size()==7 && a.row("a/1").bounds.x==0);
+    a.click("aa/2");
+    CHECK(a.row("label").text=="row 2" && a.row("dismiss").focused);
+    CHECK(svg(a.s.sample(0,true)).find("Close")!=std::string::npos);
+    a.click("dismiss");
+    CHECK(a.row("aa/2").focused && !a.row("a/2").focused);
+    a.s.setItems("right",{}); a.frame();
+    CHECK(a.value("aa.Empty") && a.value("a.Count")==4);
+    CHECK(svg(a.s.sample(0,true)).find("row 1")!=std::string::npos);
+}
+
+void language() {
+    for (auto body:{
+        "ListView l=new(0,0,80,80);",
+        "ListView l=new(0,0,80,80){Items=unknown};",
+        "ListView l=new(0,0,80,80){Items=d,Search=d};",
+        "ListView l=new(0,0,80,80){Items=d,RowHeight=0};",
+        "ListView l=new(0,0,80,80){Items=d,Text=\"fake\"};",
+        "ListView l=new(0,0,80,80){Items=d}; wire l.Click=>d.Cancel();",
+        "wire l.Click=>d.Cancel(); ListView l=new(0,0,80,80){Items=d};",
+        "ListView l=new(0,0,80,80){Items=d}; wire l.Activate=>d.Open();",
+        "Text l=new(0,0,80,80){Text=d.Loading};",
+        "Text l=new(0,0,80,80){Visible=d.Selected};",
+        "Text l=new(0,0,80,80){Visible=d.Count};"
+    }) reject([&]{Scene s(std::string("view Test(100,100){ source d; ")+body+"}");});
+}
+
+void lemon(const std::string& code) {
+    for (auto [w,h]: {std::pair{320,640},{420,810},{850,570},{1024,820},{1440,900},{2160,1350}}) {
+        App a(code);
+        auto frame=[&]{a.frame(w,h);};
+        auto checkLayout=[&] {
+            const auto& rows=a.ui.snapshot().rows;
+            for (const auto& item:rows) {
+                if (!item.canFocus()) continue;
+                auto b=item.bounds;
+                CHECK(b.x>=0 && b.y>=0 && b.x+b.w<=w+.01f && b.y+b.h<=h+.01f);
+                for (const auto& other:rows) {
+                    if (item.id>=other.id || !other.canFocus()) continue;
+                    auto c=other.bounds;
+                    if (b.x+b.w>c.x+.01f && c.x+c.w>b.x+.01f && b.y+b.h>c.y+.01f && c.y+c.h>b.y+.01f)
+                        throw std::runtime_error(a.s.layout()+": "+item.key+" overlaps "+other.key);
+                }
+            }
+            CHECK(!a.s.sample(0,true).commands.empty());
+        };
+        a.s.setItems("catalog",numbers(1000));
+        a.s.navigate("Library"); frame();
+        checkLayout();
+        CHECK(!a.row("bottom").bounds.h && !a.ui.invoke("pickAlpine"));
+        CHECK(a.ui.focusSearch() && a.ui.editText({EditKind::Insert,"row 952"}));
+        a.ui.route({InputKind::ArrowDown}); frame();
+        CHECK(a.row("instances/952").focused && a.row("matches").text=="1");
+        a.ui.route({InputKind::Enter}); frame();
+        CHECK(a.s.page()=="Home" && a.row("chosen").text=="row 952");
+        CHECK(!a.ui.invoke("instances/952"));
+        checkLayout();
+        a.s.back(); frame();
+        CHECK(a.s.page()=="Library" && *a.row("instances/952").selected);
+        checkLayout();
+        CHECK(a.ui.invoke("identity")); frame();
+        CHECK(a.s.activeLayer()=="accountMenu" && !a.ui.invoke("instances/952"));
+        a.s.setItems("catalog",{}); frame();
+        CHECK(a.row("changeUser").focused);
+        a.ui.route({InputKind::Cancel}); frame();
+        CHECK(a.row("noMatches").bounds.h && a.value("instances.Key")==-1);
+    }
+}
+}
+int main(int argc,char** argv) try {
+    CHECK(argc==2);
+    std::ifstream file(argv[1],std::ios::binary);
+    CHECK(file);
+    language(); scale(); updates(); workers(); adjacent();
+    lemon(std::string{std::istreambuf_iterator<char>(file),{}});
+    std::cout<<"Fast data and Lemon passed\n";
+} catch (const std::exception& ex) {
+    std::cerr<<ex.what()<<'\n';
+    return 1;
+}

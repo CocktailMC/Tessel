@@ -148,6 +148,9 @@ ListModel ListModel::fromLines(std::string_view text) {
 }
 
 ListModel ListModel::fromFile(const std::filesystem::path& path) {
+    return fromFile(path,{});
+}
+ListModel ListModel::fromFile(const std::filesystem::path& path,std::stop_token stop) {
     if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("expected a regular list file");
     std::ifstream file(path,std::ios::binary|std::ios::ate);
     const std::streamoff size=file.tellg();
@@ -160,6 +163,7 @@ ListModel ListModel::fromFile(const std::filesystem::path& path) {
     auto scan=[&](auto consume) {
         if (!file.seekg(0)) throw std::runtime_error("cannot rewind list file");
         for (auto left=size;left>0;) {
+            if (stop.stop_requested()) throw std::runtime_error("list read cancelled");
             auto n=std::min<std::streamoff>(left,sizeof buffer);
             if (!file.read(buffer,n)) throw std::runtime_error("cannot read list file");
             std::string_view block(buffer,std::size_t(n));
@@ -319,12 +323,16 @@ struct Column::State {
         std::optional<ValueOut<ListModel>> model{};
         std::string emptyLabel{};
         std::optional<Search> search{};
+        std::optional<ValueOut<std::int64_t>> selection{};
     };
     // A navigation command reads the published slice, even if a graph tick
     // has already changed the model. ListModel copies share immutable storage.
     struct Viewport {
         std::int64_t first, count, page;
         std::optional<ListModel> items;
+        // Graph cursor including queued deltas, distinct from the published
+        // slice after a resize. Discarded input is reconciled on display.
+        std::int64_t requested=0;
         std::int64_t key(std::int64_t index) const {
             return items ? std::int64_t(items->at(std::size_t(index)).key) : index;
         }
@@ -398,7 +406,10 @@ struct Column::State {
         auto full=std::int64_t(std::floor((double(box.h)+style.gap)/(row.style.height+style.gap)));
         auto page=std::clamp<std::int64_t>(full,1,count);
         if (list.limit && list.limit<std::uint64_t(page)) page=std::int64_t(list.limit);
-        return {std::min(first,count-1),count,page,items ? std::optional(*items) : std::nullopt};
+        // Explicit viewports keep a full last page even after growing the
+        // window. Preserve the original relative-scroll contract on auto lists.
+        auto start=std::min(first,row.height ? count-page : count-1);
+        return {start,count,page,items ? std::optional(*items) : std::nullopt,row.height ? first : start};
     }
     bool needsLayout(int w,int h) const {
         if (layoutDirty || w!=view.width || h!=view.height) return true;
@@ -501,8 +512,19 @@ struct Column::State {
         for (std::size_t i=0;i<rows.size();++i) {
             const auto& row=rows[i];
             if (!allowed(row) || (row.role!=Role::Button && !row.field) || !boxes[i].w || !boxes[i].h) continue;
-            if (row.key==key) return row.id;
-            if (!first) first=row.id;
+            auto id=row.id;
+            if (row.list) {
+                auto range=viewport(row,boxes[i]);
+                if (!range.count) continue;
+                id+=range.key(range.first);
+                if (row.key==key && row.list->selection) {
+                    auto selected=std::any_cast<std::int64_t>(graph.internalRead(row.list->selection->erase()));
+                    for (auto j=range.first;j<range.first+range.page;++j)
+                        if (range.key(j)==selected) return row.id+std::uint64_t(selected);
+                }
+            }
+            if (row.key==key) return id;
+            if (!first) first=id;
         }
         return first;
     }
@@ -577,10 +599,10 @@ struct Column::State {
                 graph.internalSend(r.list->activate.erase(),std::int64_t(view.rows[i].id-r.id));
         } else {
             graph.internalSend(r.route->erase(), a);
-            if (r.changesLayer && (a==Action::Invoke || a==Action::Keyboard || a==Action::ReleaseInside)) {
-                changingLayer=true;
-                interactionDirty=true; // also republish if the caller discards the pending graph batch
-            }
+        }
+        if (r.changesLayer && (a==Action::Invoke || a==Action::Keyboard || a==Action::ReleaseInside)) {
+            changingLayer=true;
+            interactionDirty=true; // also republish if the caller discards the pending graph batch
         }
     }
     void cancel() {
@@ -654,7 +676,10 @@ struct Column::State {
         // The graph remains the sole owner of the first visible position.
         // Accumulate repeated keys against the pending destination in this batch.
         next=std::clamp(next,index-(v.page-1),index);
-        if (next!=first) graph.internalSend(row.list->scroll.erase(),next-first);
+        if (next!=first) {
+            graph.internalSend(row.list->scroll.erase(),next-(row.height ? v.requested : first));
+            if (row.height) v.requested=next;
+        }
         auto id=row.id+std::uint64_t(v.key(index));
         if (index>=v.first && std::uint64_t(index-v.first)<view.rows.size()-begin) {
             auto i=begin+std::size_t(index-v.first);
@@ -840,11 +865,24 @@ void Column::bindSelected(const std::string& key, ValueOut<bool> source) {
     s.graph.wire(source,selected.in);
     row.selected=selected.out;
 }
+void Column::bindListSelection(const std::string& key,ValueOut<std::int64_t> source) {
+    auto& s=*state;
+    if (s.building || s.graph.editing()!=s.editing || (s.initialized && !s.editing))
+        throw std::logic_error("column already initialized");
+    auto it=s.keys.find(s.graph.qualify(key));
+    if (it==s.keys.end()) throw std::invalid_argument("unknown row: "+key);
+    auto& row=s.rows.at(it->second);
+    if (!s.graph.alive(row.scope) || !row.list || !row.list->model || row.list->selection)
+        throw std::invalid_argument("expected keyed list without selection binding");
+    auto selected=s.graph.map<std::int64_t,std::int64_t>(key+"/selected",[](auto value){return value;});
+    s.graph.wire(source,selected.in);
+    row.list->selection=selected.out;
+}
 void Column::bindHeight(const std::string& key, ValueOut<float> source) {
     auto& s = *state;
     if (s.building || s.graph.editing() != s.editing || (s.initialized && !s.editing)) throw std::logic_error("column already initialized");
     for (auto& row : s.rows) if (row.key == s.graph.qualify(key) && s.graph.alive(row.scope)) {
-        if (row.height || row.list) throw std::invalid_argument("height already bound or fixed list pitch");
+        if (row.height || (row.list && !row.list->model)) throw std::invalid_argument("height already bound or fixed list pitch");
         auto h = s.graph.map<float,float>(key + "/height", [](float v) {
             if (!dimension(v)) throw std::invalid_argument("invalid row height");
             return v;
@@ -1200,7 +1238,17 @@ void Column::route(Input in) {
                 if (!s.allowed(r) || in.x<b.x || in.x>=b.x+b.w || in.y<b.y || in.y>=b.y+b.h) continue;
                 if (r.list) {
                     if (s.focus && s.target(*s.focus).id==r.id) s.cancelNavigation();
-                    s.graph.internalSend(r.list->scroll.erase(),std::int64_t(in.lines));
+                    auto delta=std::int64_t(in.lines);
+                    if (r.height) {
+                        auto it=s.viewports.find(r.id);
+                        if (it==s.viewports.end()) break;
+                        auto& v=it->second;
+                        auto last=v.count-v.page;
+                        auto target=std::clamp(std::min(v.requested,last)+delta,std::int64_t{0},last);
+                        delta=target-v.requested;
+                        v.requested=target;
+                    }
+                    if (delta) s.graph.internalSend(r.list->scroll.erase(),delta);
                 }
                 if (r.role == Role::Button || r.field) break;
             }
@@ -1371,6 +1419,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
             RowSnapshot row{std::move(key),std::move(name),std::move(text),r.role,rect,r.style.pixels,
                             r.style.color,active && contains(rect,s.x,s.y),held,selected,id,enabled,{}};
             row.position=position;
+            if (item && r.list->selection)
+                row.selected=index==std::any_cast<std::int64_t>(s.graph.internalRead(r.list->selection->erase()));
             if (r.selected) row.selected=std::any_cast<bool>(s.graph.internalRead(r.selected->erase()));
             if (r.field) {
                 const auto& editor=std::any_cast<const detail::Editor&>(s.graph.internalRead(r.field->state.erase()));

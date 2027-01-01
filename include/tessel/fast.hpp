@@ -48,6 +48,10 @@ using Assets = std::map<std::string,std::string>;
 // SVG images reference explicitly supplied URLs only. Omit assets to draw placeholders.
 std::string svg(const Picture&, const Assets& urls = {});
 
+// Runs on a worker. Return a complete immutable snapshot with stable keys.
+// Observe stop requests promptly. Never access the scene from the worker.
+using Loader = std::function<ListModel(std::stop_token)>;
+
 struct Notification {
     std::string text;
     bool unread;
@@ -67,6 +71,14 @@ public:
     std::string theme() const;
     std::string layout() const;
     void setProgress(std::string_view key, int percent);
+    // Writes become visible at the next Column::update. Replacement and
+    // cancellation invalidate even a completed job waiting for collection.
+    void setItems(std::string_view source, ListModel items);
+    void loadAsync(std::string_view source, Loader loader);
+    void reload(std::string_view source);
+    void cancelLoad(std::string_view source);
+    ValueOut<ListModel> items(std::string_view source) const;
+    EventOut<std::int64_t> activated(std::string_view list) const;
     void navigate(std::string_view page);
     void back();
     void forward();

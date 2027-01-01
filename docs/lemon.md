@@ -35,7 +35,35 @@ mkdir -p "$out/game/versions/雪原/mods"
 touch "$out/game/versions/雪原/mods/example.jar"
 cargo run --manifest-path "$LEMON/Cargo.toml" --locked --offline -- "$out/game" --catalog > "$out/catalog.txt"
 ./build-graph/lemon_manager --inspect "$out/catalog.txt" 雪原 mods
+cmake --build build-graph --target tessel-fast -j2
+./build-graph/tessel-fast examples/fast/lemon.fast --catalog catalog "$out/catalog.txt" \
+  --go Library --query search 雪原 --key Down --key Enter --svg > "$out/selected.svg"
 ```
+
+### P5.6 启动台接入
+
+原生预览可使用同一份临时清单。[Fast 文档](fast.md#原生预览)说明如何另行传入插画图集和字体。下面的命令只读取指定文件。
+
+```sh
+FONT="$(fc-match -f '%{file}' 'WenQuanYi Micro Hei:lang=zh-cn')"
+./build/tessel-fast examples/fast/lemon.fast --size 850 570 --run "$FONT" \
+  --go Library --catalog catalog "$out/catalog.txt"
+```
+
+启动台的实例库和原有双栏管理示例共享清单解析器。Fast 展示名称和可选标签。分类详情仍可用 lemon_manager 核对。用 Ctrl+F 搜索，↓ 进入结果，End 到末项，回车返回启动台。重新导出到相同路径后，点击“刷新清单”异步重读。旧数据在加载期间可用，失败和取消保留上次结果。缺少文件或无效输入会显示重试提示。关闭窗口会取消未完成的任务。清单里没有目录授权，按钮仅向宿主发出 Launch 等事件。
+
+命令行适配器按完全相同的 UTF-8 实例名称分配会话内的整数键。插入、重排和标签变化不改变已有键，改名视为删除再添加。编号和名称映射只在当前绑定期间有效。正式宿主可直接向 `scene.setItems` 或 `scene.loadAsync` 传递自己的稳定业务键，按 [Fast 数据接口](fast.md#动态数据源与虚拟列表)读取 `instances.Key` 或连接 `activated("instances")`。游戏根目录、账号和进程操作由宿主管理。不要把实际清单、带载荷的回放或检查器输出提交到仓库。
+
+### 接入验收
+
+| 检查 | 通过条件 |
+| --- | --- |
+| 未绑定清单 | 静态卡片、主题、菜单和既有 Launch 连线继续工作 |
+| 有效空清单 | 显示空态，旧演示卡片退出命中与焦点顺序 |
+| 筛选、重排与删除 | 筛选和重排保留选中键，删除后不再提供该实例的启动入口 |
+| 重载与失败 | 只有最近请求能发布结果。失败或取消保留上一个快照，允许再次刷新 |
+| 大列表 | 同一窗口中图规模和可见行数不随数据量增长，滚动一行只生成一个新标签 |
+| 辅助技术 | 只暴露视口内的行，选中状态与焦点独立，弹层阻挡背景操作 |
 
 ## 从旧版后端导出
 
@@ -78,9 +106,9 @@ shaderpacks 晴空.zip
 
 | 层 | 本次已验证 | 正式接入时的变化 |
 | --- | --- | --- |
-| 数据 | 新版 Rust 后端导出与只读清单，旧版 Python 导出和模拟摘要 | 在 Lemon 核心侧提供只读实例摘要、详情查询、错误和取消。保留原 Python 调用路径做差异测试 |
-| 图 | 查询值槽驱动筛选，实例和分类激活事件更新选择，两个列表各自维护滚动位置 | 按目录与实例身份保持稳定键。异步结果带请求代次，丢弃切换后的过期返回 |
-| 界面 | 双栏、四列网格、单行输入、虚拟列表、读屏和无窗口快照 | 先补选中状态、窄窗重排和空态，再复用到下载、设置与启动页 |
+| 数据 | 新版 Rust 后端导出与只读清单，旧版 Python 导出和模拟摘要 | 正式接入时由 Lemon 核心提供持久标识和详情查询。保留原 Python 调用路径做差异测试 |
+| 图 | 查询值槽驱动筛选，独立滚动和选择，异步替换、取消和丢弃过期结果 | 用后端持久键延续跨会话和改名后的实例身份 |
+| 界面 | 双栏、网格、输入、虚拟列表、选中状态、空态、响应式断点和读屏 | 接入正式详情和任务数据 |
 | 安装 | 示例能在外部项目链接安装后的 `Tessel::graph` | 在 Lemon 中为新入口提供可切换的构建选项，验证正常启动、失败回退和旧配置兼容 |
 
 [实现](../examples/lemon_manager.cpp) 中，布局按键引用行，所有点击都进入事件槽。清单里的实例序号和内容行号只在当前不可变清单内有效。搜索不改变这些键。重启、新清单插入记录、重命名后的身份延续仍需 Lemon 的持久标识。示例一次加载所有名称，不适合直接作为大目录的实时刷新机制。

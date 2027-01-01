@@ -127,6 +127,7 @@ struct Brush {
         float mark=std::min({h*.62f,width*.62f,size*1.18f});
         using enum Kind;
         switch (w.kind) {
+        case ListView: throw std::logic_error("expected a list slice");
         case Rule: box(0,0,width*item.pose.reveal,h,c,w.radius); break;
         case Panel: box(0,0,width*item.pose.reveal,h,w.paper,w.radius); break;
         case Image: image(0,0,width,h); break;
@@ -265,6 +266,42 @@ struct Brush {
         if (item.focused) border(-4,-4,width+8,h+8,theme[Tone::Focus],2);
     }
 };
+}
+
+void internal::renderList(Picture& pic,const Widget& w,std::span<const RowSnapshot> rows,const Palette& theme) {
+    if (rows.empty()) return;
+    auto box=[&](ct_rect b,Color c,float radius=0) {
+        pic.commands.push_back({Command::Kind::Box,b,c,radius});
+    };
+    const auto pos=*rows.front().position;
+    const auto rail=pos.count>Index(rows.size()) ? std::min(6.f,rows.front().bounds.w*.1f) : 0.f;
+    for (const auto& row:rows) {
+        auto b=row.bounds;
+        auto selected=row.selected.value_or(false);
+        auto background=selected ? w.accent : mix(w.paper,w.accent,row.pressed?.46f:row.hovered?.18f:0.f);
+        auto ink=selected ? theme[Tone::OnAccent] : w.ink;
+        b.w-=rail;
+        b.h-=std::min(2.f,b.h*.1f);
+        auto edge=std::min({2.f,b.h*.1f,b.w*.1f});
+        if (row.focused) {
+            box(b,theme[Tone::Focus],w.radius);
+            b={b.x+edge,b.y+edge,b.w-edge*2,b.h-edge*2};
+        }
+        box(b,background,w.radius);
+        float inset=std::min({16.f,b.w*.08f,b.h*.35f});
+        if (selected) box({b.x+inset*.45f,b.y+b.h*.27f,inset*.18f,b.h*.46f},ink,1);
+        auto size=std::clamp(int(b.h*.62f),1,w.size);
+        pic.commands.push_back({Command::Kind::Text,{b.x+inset,b.y,b.w-inset*2,b.h},
+                                ink,0,row.text,size,w.face});
+    }
+    if (rail>0) {
+        auto b=rows.front().bounds;
+        float height=rows.back().bounds.y+rows.back().bounds.h-b.y;
+        float thumb=std::min(height,std::max(16.f,height*rows.size()/pos.count));
+        float top=(height-thumb)*pos.index/(pos.count-Index(rows.size()));
+        box({b.x+b.w-rail*.6f,b.y,rail*.6f,height},theme[Tone::Border],2);
+        box({b.x+b.w-rail*.6f,b.y+top,rail*.6f,thumb},w.ink,2);
+    }
 }
 
 void internal::render(Picture& pic,const Widget& w,const Item& item,float unit,const Palette& theme) {

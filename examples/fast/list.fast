@@ -1,0 +1,30 @@
+using Tessel.Fast;
+
+// tessel-fast examples/fast/list.fast --lines files CMakeLists.txt --size 560 600
+view FilePicker(560, 600) {
+    theme Light { Background = #f5f5f2, Accent = #ffe41c };
+    source files;
+    event Pick;
+
+    Text title = new(24, 14, 210, 50) { Text = "查找行", Size = 26, Face = Bold };
+    Button reload = new(397, 16, 139, 44) {
+        Text = "刷新", Size = 16, Visible = files.Bound && files.Idle, Paper = Theme.Accent
+    };
+    Button stop = new(397, 16, 139, 44) { Text = "取消", Size = 16, Visible = files.Loading };
+    SearchBox query = new(24, 78, 512, 46) { Text = "搜索文本" };
+    ListView matches = new(24, 138, 512, 360) {
+        Items = files, Search = query, RowHeight = 40, Face = Mono, Size = 15
+    };
+    Text count = new(247, 16, 136, 44) { Text = matches.Count, Face = Mono, Size = 19, Ink = Theme.Muted };
+    Text empty = new(24, 148, 512, 46) { Text = "没有匹配的行", Size = 18, Visible = matches.Empty && files.Ready };
+    Text help = new(24, 148, 512, 46) { Text = "请通过 --lines files PATH 绑定文本文件", Size = 17, Visible = files.Unbound };
+    Rule line = new(24, 511, 512, 1) { Ink = Theme.Border };
+    Spinner busy = new(24, 521, 28, 28) { Text = "载入中", Visible = files.Loading, Accent = Theme.Ink };
+    Text error = new(24, 521, 512, 28) { Text = "读取失败，请检查文件后刷新", Size = 15, Visible = files.Failed };
+    Text cancelled = new(24, 521, 512, 28) { Text = "已取消", Size = 15, Visible = files.Cancelled };
+    Text picked = new(24, 553, 512, 35) { Text = matches.Selected, Size = 17, Face = Bold, Visible = matches.HasSelection };
+
+    wire reload.Click => files.Reload();
+    wire stop.Click => files.Cancel();
+    wire matches.Activate => Pick;
+}

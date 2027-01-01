@@ -20,6 +20,7 @@ struct Graph::Jobs {
     struct Task {
         Scope scope;
         Slot destination;
+        std::optional<Slot> failure;
         Id horizon = 0;
         std::atomic<bool> ready{false};
         Any result;
@@ -703,15 +704,24 @@ void Graph::transaction(const std::function<void()>& changes, bool preview) {
 }
 
 std::stop_source Graph::launch(Scope owner, Slot dest, std::function<Any(std::stop_token)> work) {
+    return launch(owner,dest,std::move(work),{});
+}
+std::stop_source Graph::launch(Scope owner, Slot dest, std::function<Any(std::stop_token)> work,
+                               std::optional<Slot> failure) {
     if (replaying) throw std::logic_error("async task during replay");
     requireScope(owner);
-    auto id = check(dest);
-    auto& node = impl->nodes[impl->slots[id].node];
-    requireVisible(id);
-    if (impl->busy || node.op != Op::Source || (node.owner != owner.id && node.owner != 0))
-        throw std::invalid_argument("invalid task destination");
+    auto validateTarget=[&](Slot target) {
+        auto id=check(target);
+        requireVisible(id);
+        const auto& node=impl->nodes[impl->slots[id].node];
+        if (impl->busy || node.op!=Op::Source || (node.owner!=owner.id && node.owner!=0))
+            throw std::invalid_argument("invalid task destination");
+    };
+    validateTarget(dest);
+    if (failure) validateTarget(*failure);
     validate();
     auto task = std::make_unique<Jobs::Task>(owner,dest);
+    task->failure=failure;
     task->horizon = jobs->nextWire;
     task->worker = std::jthread([t=task.get(),work=std::move(work)](std::stop_token stop) {
         try { t->result = work(stop); }
@@ -729,7 +739,11 @@ void Graph::collect() {
         auto t = std::move(*it);
         it = jobs->tasks.erase(it);
         if (!alive(t->scope) || t->worker.get_stop_token().stop_requested()) continue;
-        if (t->error) std::rethrow_exception(t->error);
+        if (t->error) {
+            if (!t->failure) std::rethrow_exception(t->error);
+            t->destination=*t->failure;
+            t->result=Unit{};
+        }
         if (recording()) noteSource(check(t->destination),t->result,t->scope.id,t->horizon);
         impl->external.push_back({check(t->destination),std::move(t->result),{},t->horizon,t->scope.id});
     }

@@ -1,3 +1,4 @@
+#include "fast_data.hpp"
 #include "fast_navigation.hpp"
 #include "editor.hpp"
 #include <algorithm>
@@ -97,9 +98,13 @@ struct Scene::Impl {
     Program p;
     Graph g;
     Column view{g,{0,0}};
-    std::map<std::string,ValueOut<Index>> values;
-    std::map<std::string,ValueOut<std::string>> strings;
+    States values;
+    Captions strings;
     std::map<std::string,EventOut<Unit>> outputs;
+    std::map<std::string,DataSource> sources;
+    std::map<std::string,KeyedListPorts> lists;
+    std::vector<std::size_t> offsets;
+    bool arranged=false;
     Navigation navigation;
     Notifications notices;
     std::vector<Player> players;
@@ -192,6 +197,8 @@ struct Scene::Impl {
                 }
                 require(empty.at(w.emptyFor));
             }
+            if (!show && w.kind==Kind::ListView)
+                view.bindHeight(w.key,g.source(w.key+"/viewport",w.bounds.h));
             if (show) {
                 auto height=g.map<bool,float>(w.key+"/visibility",[h=w.bounds.h](bool on){return on?h:0.f;});
                 g.wire(*show,height.in);
@@ -211,11 +218,16 @@ struct Scene::Impl {
             g.wire(source,caption.in);
             strings.emplace(id,caption.out);
         }
+        for (const auto& id:p.sources)
+            sources.emplace(id,DataSource::build(g,id,values,strings));
         std::map<std::string,EventOut<Unit>> clicks;
         std::map<std::string,ValueIn<std::string>> captions;
         for (const auto& w:p.widgets) {
             RowStyle style{w.bounds.h,w.size,w.ink};
-            if (w.kind==Kind::SearchBox) {
+            if (w.kind==Kind::ListView) {
+                style.height=float(w.rowHeight);
+                lists.emplace(w.key,view.keyedList(w.key,style,0,"—"));
+            } else if (w.kind==Kind::SearchBox) {
                 auto box=view.searchBox(w.key,w.text.literal,{},style);
                 strings.emplace(w.key,box.value);
                 clicks.emplace(w.key,box.submit);
@@ -232,12 +244,23 @@ struct Scene::Impl {
                     detail::LayerRoutes::tag(view,w.key,Semantic::MenuItem);
             }
         }
+        for (const auto& w:p.widgets) if (w.kind==Kind::ListView)
+            clicks.emplace(w.key,sources.at(w.items).bind(view,w,lists.at(w.key),values,strings));
         std::map<std::string,std::vector<EventOut<Unit>>> events;
         std::map<std::string,std::vector<EventOut<Index>>> actions;
         std::vector<EventOut<Index>> nav,alerts;
         for (std::size_t i=0;i<p.wires.size();++i) {
             auto& w=p.wires[i];
             if (w.action.empty()) { events[w.target].push_back(clicks.at(w.source)); continue; }
+            if (w.type==Wire::Target::Data) {
+                auto effect=g.effect<Unit>("fast/load/"+std::to_string(i),
+                    [this,&source=sources.at(w.target),reload=w.action=="Reload"](Unit) {
+                        if (reload) source.reload(g);
+                        else source.cancel(g);
+                    });
+                g.wire(clicks.at(w.source),effect,Policy::Immediate);
+                continue;
+            }
             auto op=g.filterMap<Unit,Index>("fast/wire"+std::to_string(i),[i](Unit){return Index(i);});
             g.wire(clicks.at(w.source),op.in,Policy::Immediate);
             if (w.type==Wire::Target::Notices) alerts.push_back(op.out);
@@ -285,6 +308,7 @@ struct Scene::Impl {
         }
         view.setLayout([this](int width,int height,std::span<ct_rect> bounds) {
             arrange(p,width,height,bounds);
+            arranged=true;
         });
     }
     std::string lookup(const Binding& b) const {
@@ -292,7 +316,24 @@ struct Scene::Impl {
     }
     Picture sample(std::uint64_t now,bool reduce,const std::function<int(int,char32_t,char32_t)>& measure) {
         const auto& snapshot=view.snapshot();
-        if (snapshot.rows.size()!=p.widgets.size() || snapshot.frame!=g.frame())
+        // One graph control can project zero or many rows. Only walk the
+        // published slice, never the backing model, even for overlay ordering.
+        auto rows=std::span(snapshot.rows);
+        if (!lists.empty()) {
+            offsets.resize(p.widgets.size()+1);
+            std::size_t cursor=0;
+            for (std::size_t i=0;i<p.widgets.size();++i) {
+                const auto& w=p.widgets[i];
+                offsets[i]=cursor;
+                if (w.kind==Kind::ListView) {
+                    while (cursor<rows.size() && rows[cursor].position &&
+                           std::string_view(rows[cursor].key).substr(0,rows[cursor].key.find('/'))==w.key)
+                        ++cursor;
+                } else ++cursor;
+            }
+            offsets.back()=cursor;
+        }
+        if (!arranged || rows.size()!=(lists.empty()?p.widgets.size():offsets.back()) || snapshot.frame!=g.frame())
             throw std::logic_error("update the Fast column before sampling");
         if (last && now<*last) throw std::invalid_argument("Fast clock moved backwards");
         auto layout=choose(p,snapshot.width,snapshot.height);
@@ -306,7 +347,8 @@ struct Scene::Impl {
             order.clear();
             for (std::size_t i=0;i<players.size();++i) {
                 if (!p.widgets[i].layer) order.push_back(i);
-                else if (!snapshot.rows[i].bounds.h) players[i]={};
+                else if (p.widgets[i].kind!=Kind::ListView && !rows[lists.empty()?i:offsets[i]].bounds.h)
+                    players[i]={};
             }
             for (const auto& entry:layers.entries) {
                 auto& layer=p.layers.at(entry.id-1);
@@ -316,7 +358,11 @@ struct Scene::Impl {
         }
         for (auto i:order) {
             const auto& w=styled[i];
-            const auto& r=snapshot.rows[i];
+            if (w.kind==Kind::ListView) {
+                renderList(pic,w,rows.subspan(offsets[i],offsets[i+1]-offsets[i]),colors);
+                continue;
+            }
+            const auto& r=rows[lists.empty()?i:offsets[i]];
             auto& a=players[i];
             if (r.bounds.w<=0 || r.bounds.h<=0) { a={}; continue; }
             auto unit=s;
@@ -415,6 +461,23 @@ void Scene::setProgress(std::string_view name,int percent) {
     if (percent<0 || percent>100 || !impl->p.progress.contains(std::string(name)))
         throw std::invalid_argument("expected declared percent field and value 0..100");
     graph().set(state(name),Index(percent));
+}
+void Scene::setItems(std::string_view name,ListModel items) {
+    impl->sources.at(std::string(name)).set(graph(),std::move(items));
+}
+void Scene::loadAsync(std::string_view name,Loader loader) {
+    if (!loader) throw std::invalid_argument("expected a data loader");
+    auto& source=impl->sources.at(std::string(name));
+    source.loader=std::move(loader);
+    source.reload(graph());
+}
+void Scene::reload(std::string_view name) { impl->sources.at(std::string(name)).reload(graph()); }
+void Scene::cancelLoad(std::string_view name) { impl->sources.at(std::string(name)).cancel(graph()); }
+ValueOut<ListModel> Scene::items(std::string_view name) const {
+    return impl->sources.at(std::string(name)).rows;
+}
+EventOut<Index> Scene::activated(std::string_view name) const {
+    return impl->lists.at(std::string(name)).activate;
 }
 void Scene::navigate(std::string_view name) {
     const auto& pages=impl->p.pages;

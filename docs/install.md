@@ -15,9 +15,13 @@ cmake --install build-sdk --prefix "$SDK"
 printf '铅笔\n蓝色钢笔\n橡皮\n蓝色钢笔\n' > build-sdk/items.txt
 "$SDK/bin/tessel/flow_cpp" --search-pick build-sdk/items.txt 蓝 2
 "$SDK/bin/tessel/search_list" --verify
+"$SDK/bin/tessel/tessel-fast" "$SDK/share/CocktailTessel/fast/list.fast" \
+  --lines files build-sdk/items.txt --query query 蓝 --key Down --key Enter --svg > build-sdk/selected.svg
 ```
 
-第一个程序输出原文件行号 4 和 `蓝色钢笔`。第二个程序验证十万行筛选、键盘选择和回放。配置时检测到支持 C23 的编译器还会安装 `flow_c23`，其文件选择参数与 `flow_cpp` 一致。无窗口版的 `ctg_run` 返回 `CTG_UNAVAILABLE`，图运行时、录制、回放、快照和 SVG 仍可用。
+第一个程序输出原文件行号 4 和 `蓝色钢笔`。第二个程序验证十万行筛选、键盘选择和回放。第三个程序使用安装包中的 Fast Lang 列表示例与同一份输入，结果写入 `selected.svg`。外部项目可用 `find_package(CocktailTessel CONFIG REQUIRED COMPONENTS fast)` 加载 `Tessel::fast`，详见 [Fast 数据源接口](fast.md#动态数据源与虚拟列表)。
+
+配置时检测到支持 C23 的编译器还会安装 `flow_c23`，其文件选择参数与 `flow_cpp` 一致。无窗口版的 `ctg_run` 返回 `CTG_UNAVAILABLE`，图运行时、录制、回放、快照和 SVG 仍可用。
 
 ## 原生窗口版
 

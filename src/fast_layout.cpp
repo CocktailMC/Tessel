@@ -1,5 +1,6 @@
 #include "fast_internal.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace tessel::fast::internal {
 const Layout* choose(const Program& p,int width,int height) {
@@ -29,7 +30,20 @@ void arrange(const Program& p,int width,int height,std::span<ct_rect> bounds) {
             dest[i]=bounds[i].h ? ct_rect{dx/2+s*b.x,dy/2+s*b.y,s*b.w,s*b.h} : ct_rect{};
         }
     };
-    if (!l && p.layers.empty()) return base(bounds);
+    auto alignLists=[&] {
+        for (std::size_t i=0;i<bounds.size();++i) {
+            const auto& w=p.widgets[i];
+            auto& b=bounds[i];
+            // Do not publish a sliver of an extra focusable row. A viewport
+            // smaller than one pitch still has one clipped, usable target.
+            if (w.kind==Kind::ListView && b.h>=w.rowHeight)
+                b.h=std::floor(b.h/w.rowHeight)*w.rowHeight;
+        }
+    };
+    if (!l && p.layers.empty()) {
+        base(bounds);
+        return alignLists();
+    }
     // Column supplies the committed visibility heights. Collapse hidden grid
     // cells without changing keys, event routes, or the graph's focus order.
     std::vector<ct_rect> result(bounds.size());
@@ -79,5 +93,6 @@ void arrange(const Program& p,int width,int height,std::span<ct_rect> bounds) {
         }
     }
     std::ranges::copy(result,bounds.begin());
+    alignLists();
 }
 }

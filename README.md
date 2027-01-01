@@ -6,12 +6,15 @@
 
 ## Tessel Fast
 
+P5.6 提供 Lemon 使用的[数据源、虚拟列表和异步加载接口](docs/fast.md#动态数据源与虚拟列表)。用[文本列表](examples/fast/list.fast)体验视口滚动、键盘选择和刷新，或将新版 Lemon 的[只读实例清单](docs/lemon.md#从新版后端导出)传给启动台。没有绑定清单时沿用演示数据。
+
 [Fast Lang 入门与控件手册](docs/fast.md)介绍如何用类 C# 语法声明 UI，并用显式的线连接交互事件。试试[最小示例](examples/fast/counter.fast)、[动效库](examples/fast/motion.fast)与 [Lemon 启动台](examples/fast/lemon.fast)。新手可从[响应式实例选择器](examples/fast/adaptive.fast)试用断点、明暗主题、中文搜索和网格补位。[导航与通知示例](examples/fast/navigation.fast)展示如何用菜单打开模态框、确认操作、恢复焦点和发送通知。启动台的本地图集通过命令行指定，仓库不包含设计原图。
 
 ```sh
 cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
 cmake --build build-graph --target tessel-fast -j2
 ./build-graph/tessel-fast examples/fast/lemon.fast --click cherry --inspect
+./build-graph/tessel-fast examples/fast/list.fast --lines files CMakeLists.txt --query query project --key Down --key Enter --svg > build-graph/list.svg
 ./build-graph/tessel-fast examples/fast/lemon.fast --size 420 810 --theme Dark --click library --query search forge --svg > build-graph/phone.svg
 ./build-graph/tessel-fast examples/fast/navigation.fast --click more --key Enter --svg > build-graph/dialog.svg
 ./build-graph/tessel-fast examples/fast/motion.fast --svg --time 600 > build-graph/motion.svg

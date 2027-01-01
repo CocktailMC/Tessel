@@ -1,0 +1,51 @@
+"""Host-only file capability, with disposable data and no game installation."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary, view = sys.argv[1:]
+
+
+def run(*options, success=True):
+    output = subprocess.run([binary, view, "--go", "Library", "--size", "850", "570",
+                             *options, "--inspect"], capture_output=True, timeout=15)
+    assert (output.returncode == 0) == success, (options, output.stderr)
+    if not success:
+        assert not output.stdout
+        return output.stderr
+    return {row["key"]: row for row in json.loads(output.stdout)["rows"]}
+
+
+def names(rows):
+    return [row["text"] for key, row in rows.items() if key.startswith("instances/")]
+
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "example catalog.txt"
+    catalog = ("--catalog", "catalog", path)
+    assert b"failed to load source" in run(*catalog, success=False)
+    for data in [b"", b"wrong\n", b"lemon-instances-v1\nmods private\n",
+                 b"lemon-instances-v1\ninstance x\ninstance x\n",
+                 b"lemon-instances-v1\ninstance \xff\n"]:
+        path.write_bytes(data)
+        message = run(*catalog, success=False)
+        assert b"failed to load source" in message and b"private" not in message
+    path.write_text("lemon-instances-v1\n", encoding="utf8")
+    empty = run(*catalog)
+    assert not names(empty) and empty["noMatches"]["bounds"][3] > 0
+    lines = [f"instance demo {i}" for i in range(30)]
+    lines.extend(["instance 雪原 工坊", "label 1.21.4 Fabric", "saves 森林", "mods mod.jar",
+                  "resourcepacks pack.zip", "shaderpacks shader.zip"])
+    path.write_bytes(("\ufefflemon-instances-v1\r\n" + "\r\n".join(lines)).encode())
+    rows = run(*catalog)
+    assert len(names(rows)) == 6 and rows["matches"]["text"] == "31"
+    assert names(run(*catalog, "--scroll", "instances", "200"))[-1] == "雪原 工坊    /    1.21.4 Fabric"
+    picked = run(*catalog, "--click", "refresh", "--query", "search", "雪原", "--key", "Down", "--key", "Enter")
+    assert picked["chosen"]["text"] == "雪原 工坊    /    1.21.4 Fabric" and not names(picked)
+    run(*catalog, "--click", "instances/31", success=False)
+    run(*catalog, "--click", "identity", "--scroll", "instances", "1", success=False)
+    path.write_text("\n".join(f"Item {i}" for i in range(50000)), encoding="utf8")
+    rows = run("--lines", "catalog", path, "--wait", "--scroll", "instances", "49994")
+    assert len(names(rows)) == 6 and rows["instances/50000"]["text"] == "Item 49999"

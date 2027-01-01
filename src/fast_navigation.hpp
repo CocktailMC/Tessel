@@ -3,8 +3,6 @@
 #include "layers.hpp"
 
 namespace tessel::fast::internal {
-using States=std::map<std::string,ValueOut<Index>>;
-using Captions=std::map<std::string,ValueOut<std::string>>;
 
 struct Navigation {
     std::optional<EventOut<Index>> request;

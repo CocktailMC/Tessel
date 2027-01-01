@@ -1,6 +1,6 @@
 # Tessel Fast 与 Fast Lang
 
-Fast 是面向桌面界面的控件与动画库。Fast Lang 用类似 C# 的对象初始化器声明控件、值和事件连线，运行时直接构造 Tessel 图。源码无需 .NET 或脚本宿主。同一份界面可按窗口断点重排，切换主题、筛选列表和更新进度。需要内容驱动的嵌套布局或虚拟滚动时，可继续使用 [C++ Box](boxes.md) 与 [Column](scale.md)。
+Fast 是面向桌面界面的控件与动画库。Fast Lang 用类似 C# 的对象初始化器声明控件、值和事件连线，运行时直接构造 Tessel 图。源码无需 .NET 或脚本宿主。同一份界面可按窗口断点重排，切换主题、筛选列表和更新进度。需要内容驱动的嵌套布局或自定义行绘制时，可继续使用 [C++ Box](boxes.md) 与 [Column](scale.md)。
 
 ## 从一个文件开始
 
@@ -28,7 +28,7 @@ view Pick(480, 240) {
 
 ```sh
 cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
-cmake --build build-graph --target tessel-fast fast_test fast_navigation_test -j2
+cmake --build build-graph --target tessel-fast fast_test fast_navigation_test fast_data_test -j2
 ctest --test-dir build-graph -R '^fast' --output-on-failure
 ./build-graph/tessel-fast examples/fast/counter.fast --click advance --inspect
 ./build-graph/tessel-fast examples/fast/motion.fast --svg --time 400 > build-graph/motion.svg
@@ -119,6 +119,108 @@ wire mode.Click => Theme.Next();
 ```
 
 `--theme`、`--progress`、`--query` 和 `--click` 按命令行顺序逐个提交。`--query` 替换可见搜索框的内容，空字符串清空。启动前的 `--set` 用于字符串源。原生窗口或 SVG 看到的是这些操作提交之后的首帧。
+
+## 动态数据源与虚拟列表
+
+一个数据源可以驱动多个列表，每个列表有自己的筛选、滚动和选择。Fast Lang 声明数据入口，宿主决定允许读取的内容。下面的界面可以直接传给 C++ 的 Scene 构造函数。
+
+```csharp
+using Tessel.Fast;
+view Picker(480, 360) {
+    source files;
+    event Pick;
+    SearchBox query = new(16, 12, 300, 44) { Text = "查找" };
+    ListView matches = new(16, 68, 448, 224) {
+        Items = files, Search = query, RowHeight = 56
+    };
+    Text selected = new(16, 305, 448, 40) {
+        Text = matches.Selected, Visible = matches.HasSelection
+    };
+    Button retry = new(330, 12, 134, 44) { Text = "重载", Visible = files.Idle };
+    Button stop = new(330, 12, 134, 44) { Text = "取消", Visible = files.Loading };
+    wire retry.Click => files.Reload();
+    wire stop.Click => files.Cancel();
+    wire matches.Activate => Pick;
+}
+```
+
+### C++20 数据接口
+
+```cpp
+#include <tessel/fast.hpp>
+#include <chrono>
+#include <thread>
+
+void preview(std::string_view source, std::filesystem::path path) {
+    tessel::fast::Scene scene(source);
+    auto& graph = scene.graph();
+    auto& ui = scene.column();
+    auto seen = graph.counter("picked");
+    graph.wire(scene.event("Pick"), seen.inc);
+    auto key = scene.state("matches.Key");
+    auto model = scene.items("files");
+
+    scene.setItems("files", tessel::ListModel({{1, "森林"}, {2, "雪原"}}));
+    ui.update(480, 360);
+    ui.invoke("matches/2");
+    ui.update(480, 360);
+    if (graph.read(key) != 2 || graph.read(model).size() != 2)
+        throw std::logic_error("selection mismatch");
+    scene.loadAsync("files", [path](std::stop_token stop) {
+        return tessel::ListModel::fromFile(path, stop);
+    });
+    ui.update(480, 360);
+    // 原生窗口可直接进入 tessel::fast::run。无窗口测试等待结果时按批提交。
+    while (graph.runningTasks() || graph.pending()) {
+        if (graph.pending()) ui.update(480, 360);
+        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+```
+
+宿主先完成建图和连线，再调用写入方法。Scene、Column 和 Graph 由同一个线程操作。加载器按值捕获所需资源，定期检查停止令牌，不访问界面对象。两次加载可能短暂并发。退出 Scene 会请求停止并等待任务退出，无法中断的外部 I/O 可能延迟退出。原生窗口在有未完成任务时定期检查结果，空闲时停止轮询。
+
+| 成员 | 约定 |
+| --- | --- |
+| `setItems(id, model)` | 先验证完整快照，成功后排队替换并取消此前的请求。无效输入抛异常，已提交数据不变 |
+| `loadAsync(id, loader)` | 保存并立即启动加载器。成功返回空模型也是一次有效替换 |
+| `reload(id)`、`cancelLoad(id)` | 使用最近的加载器重试，或请求取消当前任务。缺少加载器的重试进入 Failed。取消已完成的请求不回退数据 |
+| `items("files")` | 未筛选的 `ValueOut<ListModel>`。同一快照的复制共享不可变存储 |
+| `activated("matches")` | 携带稳定键的 `EventOut<int64_t>`。每次确认都会发出，包括再次确认同一行 |
+| `state("matches.Key")` | 持续选中键，未选为 -1。0 和 `UINT32_MAX` 均为合法的行键 |
+| `state("files.Count")`、`state("matches.Count")` | 完整数量与匹配数量，各自也有同名的 text 输出 |
+| `text("matches.Selected")` | 当前选择的完整标签。是否存在选择由 HasSelection 判断 |
+
+每次向同名源提交新请求，先前任务的结果和失败事件都会失效，包括已完成但尚未被图收集的结果。工作线程抛出的异常通过 `Graph::async` 的独立失败事件路由，不把路径和异常原文暴露给界面。原三参数重载保留向调用线程抛出异常的行为。声明式 Reload 和 Cancel 通过显式事件线到达提交后的 effect，后续一批体现状态。录制包含已提交的输入和可选模型载荷，回放跳过外部加载操作。真实清单和带载荷的录制都可能包含私有名称。
+
+### Fast Lang 约定
+
+先声明数据源，再通过 Items 绑定 ListView。在控件引用列表成员前声明该列表。Search 可选，要求同一层的 SearchBox。查询按 UTF-8 子串匹配，区分大小写，使用带容量限制的 ListMatcher 索引缓存。静态控件仍使用原有的 Filter 和 EmptyFor。将搜索框放在列表前面，按 ↓ 进入结果，用方向键、PageUp、PageDown、Home、End 移动焦点，回车确认，Ctrl+F 返回搜索框。
+
+| 用途 | 可用表达式 |
+| --- | --- |
+| 源状态 | `files.Unbound`、`files.Loading`、`files.Ready`、`files.Failed`、`files.Cancelled` 互斥。Bound 表示离开初始态，Idle 表示当前没有加载 |
+| 列表状态 | `matches.Empty`、`matches.HasItems`、`matches.HasSelection`、`matches.NoSelection` 可用于 Visible 或 Selected |
+| 文本 | `files.Count`、`matches.Count`、`matches.Selected` 可绑定 Text |
+| 事件 | `matches.Activate` 可连接语义事件、页面、对话框或其他动作。Fast Lang 动作只消费触发信号，C++ 通过 activated 读取键 |
+| 加载 | `files.Reload()` 和 `files.Cancel()` 只可用于线的目标 |
+
+刷新失败、取消和筛选保留完整数据和选择。成功替换后按稳定键重新解析选中项，标签变化自动更新，删除即清空，不会因同键再次出现而恢复。匹配结果变化时回到首行。可见行键形如 `matches/42`，随业务键移动。每个键在同一快照内唯一。标签须为单行 UTF-8，每项最多 4096 字节，空标签的行显示为长划线。
+
+ListView 占一个布局矩形，RowHeight 默认 44，范围 16 到 512，使用与 Column 相同的固定像素行距。布局按可容纳的整行数分配可见区域，极窄视口至少保留一行并裁切。最后一页向上补齐。绘制、命中、焦点和辅助技术共享可见快照，右侧滚动标记只指示位置。列表不创建逐项图节点。所有数据仍驻留内存，读取、校验、完整模型比较和首次筛选可能遍历全部记录。模型替换及筛选在图线程提交，加载器负责后台读取和准备数据。远程分页与可变高度行不在这版接口内。
+
+### 在命令行验证
+
+[可运行示例](../examples/fast/list.fast)覆盖空态、忙碌、取消和错误。Fast Lang 不能打开文件。只有宿主明确传入的路径会被加载。普通文本用原始行号作键，重新排序时如需按业务身份保持选择，使用自定义加载器。命令行的 --catalog 接受 [Lemon 清单](lemon.md#从新版后端导出)。
+
+```sh
+./build-graph/tessel-fast examples/fast/list.fast --size 560 600 \
+  --lines files CMakeLists.txt --query query project --key Down --key Enter --svg > build-graph/list.svg
+./build-graph/tessel-fast examples/fast/list.fast --lines files CMakeLists.txt \
+  --scroll matches 100 --inspect
+```
+
+无窗口模式在每个动作后等候后台任务，首次文件加载失败返回非零退出码。原生模式异步启动，若后续命令依赖数据，可在加载参数后显式传入 --wait。--scroll 使用带符号的行数，--click 仅接受当前可见、可交互的行键。
 
 ## 页面导航、菜单与对话框
 
@@ -229,6 +331,7 @@ Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提
 | Button、Primary、IconButton、Link | Text、Hover、Icon、Ink、Accent、Paper。IconButton 的 Radius 在当前样式中指定描边宽度 |
 | Tab、Choice、Switch | Text、Selected、Icon、Hover。开关状态用 `Next(2)` 切换 |
 | Card、Avatar、Image | Image、Text。Card 还支持 Detail、Note、Selected |
+| ListView | Items、Search、RowHeight、Size、Face、Paper、Ink、Accent、Radius 和 Activate 事件 |
 | SearchBox | 固定 Text 标签、Size、Paper、Ink、Submit 事件 |
 | MenuItem、Chip、Disclosure | 菜单项、选项和折叠开关。使用 Selected 绑定状态，通过 Click 连线切换 |
 | Toast | 提示条。通过 Visible 显示或隐藏，Enter 控制入场 |
@@ -283,10 +386,13 @@ void preview(std::string_view source) {
 
 ## 验收与限制
 
+P5.6 在 `tests/fast_data.cpp` 中固定了双列表滚动、稳定键重排、取消与晚到结果、异步录制回放和六种 Lemon 窗口尺寸的行为。`tests/fast_catalog.py` 覆盖命令行只读清单、错误输入和五万行文件。安装测试通过外部项目验证 `Tessel::fast`。
+
 `tests/fast_navigation.cpp` 覆盖导航、模态隔离、通知计时和跨断点回放。`tests/fast.cpp` 验证解析、事件顺序、命中、延迟、动画反向、选择、可访问名称和回放。SDK 迁移测试会重新构建外部项目。Linux 下可在有 AT-SPI 的桌面额外执行以下验证。
 
 ```sh
 python3 tests/atspi.py ./build/tessel-fast examples/fast/lemon.fast --run "$FONT" --reduce-motion
+python3 tests/atspi.py ./build/tessel-fast examples/fast/lemon.fast --run "$FONT" --reduce-motion --test-catalog
 ./build/atlas_gpu
 ```
 
@@ -295,8 +401,11 @@ python3 tests/atspi.py ./build/tessel-fast examples/fast/lemon.fast --run "$FONT
 ```sh
 cmake --build build-graph --target fast_bench
 ./build-graph/fast_bench examples/fast/lemon.fast
+./build-graph/fast_bench examples/fast/lemon.fast --catalog 1000000
 ```
 
-基准在 1440 × 900 窗口尺寸预热后，测量七组各 2000 次稳定画面的 CPU 采样，报告每组平均耗时的中位数。对照时使用相同的输入文件和 Release 编译选项。它不包含窗口、文字栅格化和 GPU 呈现。`atlas_gpu` 单独统计 12 帧 128 × 96 固定图块写入 Vulkan 场景缓冲的字节数，并回读像素，覆盖双帧槽、分批绘制、混合表面和资源失效。
+可选的 `--catalog N` 先加载 1000 至 1000000 个合成实例，连续执行 2000 次单行滚动，报告可见行数、图节点数，以及路由、更新和采样的中位耗时与 P95。每步断言只生成一个新标签且没有再次布局。
+
+稳定画面基准在 1440 × 900 窗口尺寸预热后，测量七组各 2000 次稳定画面的 CPU 采样，报告每组平均耗时的中位数。对照时使用相同的输入文件和 Release 编译选项。它不包含窗口、文字栅格化和 GPU 呈现。`atlas_gpu` 单独统计 12 帧 128 × 96 固定图块写入 Vulkan 场景缓冲的字节数，并回读像素，覆盖双帧槽、分批绘制、混合表面和资源失效。
 
 SVG 依赖查看器的字体和外部图片加载策略，主要用于布局与状态验证。发布应用时需要自行核实图集与字体的分发许可。
