@@ -1,6 +1,8 @@
 # 用 Tessel 验证 Lemon 版本管理页
 
-首个接入点是 [Lemon 的版本管理页](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/qml/pages/ManagerPage.qml)。这个示例可以在没有 Qt 和游戏安装的机器上运行，界面只读。默认的海岛生存、建筑工坊等实例是示例数据。外部清单可由现有 Lemon 后端生成。现有启动器入口、账号、存档和版本目录都不需要改动。
+[新版 Lemon](https://github.com/CocktailMC/Lemon/tree/be1cc8a2015d423034ef6229a838a7cacce6a4df) 已在独立历史上使用 Rust 2024 和 Tessel C++20 SDK 实现只读实例浏览。新版无需旧版源码或 Python 模块。本文说明框架侧的预览与互操作验证。
+
+框架示例的首个接入点是 [旧版 Lemon 的版本管理页](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/qml/pages/ManagerPage.qml)。这个示例可以在没有 Qt 和游戏安装的机器上运行，界面只读。默认的海岛生存、建筑工坊等实例是示例数据。外部清单可由现有 Lemon 后端生成。现有启动器入口、账号、存档和版本目录都不需要改动。
 
 ## 快速验证
 
@@ -22,9 +24,22 @@ FONT="$(fc-match -f '%{file}' 'WenQuanYi Micro Hei:lang=zh-cn')"
 
 在搜索框输入“建筑”，按 ↓ 和回车，点选 Mods。应看到 `building-tools.jar`。点击条目可在底部确认完整名称。在列表中按 Ctrl+C 复制焦点行，Ctrl+F 回到搜索框。输入框只筛选左侧实例，右侧保留上一次确认的实例。切换到光影时应看到 0 项，上一页内容和选择应清空。
 
-## 从现有后端导出
+## 从新版后端导出
 
-需要一份可信的 Lemon 源码。下面的命令仅使用 Python 回退模块，可将路径改为实际检出位置和游戏目录。输出文件须为新文件。清单含有用户的实例名、存档名与文件名，请将其保留在本地。`--inspect` 会输出当前图和可见文本。
+将 `LEMON` 指向新版检出目录。使用含 `versions` 子目录的可信样本即可验证新后端和框架预览之间的清单格式。
+
+```sh
+LEMON=/path/to/Lemon
+out="$(mktemp -d)"
+mkdir -p "$out/game/versions/雪原/mods"
+touch "$out/game/versions/雪原/mods/example.jar"
+cargo run --manifest-path "$LEMON/Cargo.toml" --locked --offline -- "$out/game" --catalog > "$out/catalog.txt"
+./build-graph/lemon_manager --inspect "$out/catalog.txt" 雪原 mods
+```
+
+## 从旧版后端导出
+
+需要一份可信的旧版 Lemon 源码。下面的命令仅使用 Python 回退模块，可将路径改为实际检出位置和游戏目录。输出文件须为新文件。清单含有用户的实例名、存档名与文件名，请将其保留在本地。`--inspect` 会输出当前图和可见文本。
 
 ```sh
 LEMON=/path/to/Lemon
@@ -59,11 +74,11 @@ shaderpacks 晴空.zip
 
 代码归属和打包方案见[两个项目的许可评估](lemon-licensing.md)。
 
-以下分工根据 [Lemon c43392c](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/main.py#L1615-L1656) 确定。当前程序创建 `MainWindow`，通过 [AppBridge](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/app/bridge.py#L148-L169) 向 QML 暴露操作。管理页还需要 [四类详情](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/app/bridge.py#L520-L540)。Rust 的 [InstanceManager](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/spectrum-core/src/manager.rs#L191-L226) 已能枚举这些内容。[现有 C 接口](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/spectrum-core/src/ffi.rs#L349-L362) 的 `spectrum_list_instances` 只返回名称，无法单独提供管理页所需的全部字段。
+以下分工根据 [旧版 Lemon c43392c](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/main.py#L1615-L1656) 确定。旧版程序创建 `MainWindow`，通过 [AppBridge](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/app/bridge.py#L148-L169) 向 QML 暴露操作。管理页还需要 [四类详情](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/app/bridge.py#L520-L540)。Rust 的 [InstanceManager](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/spectrum-core/src/manager.rs#L191-L226) 已能枚举这些内容。[现有 C 接口](https://github.com/CocktailMC/Lemon/blob/c43392cbb0100acd7011305a0d92e1cf8a1a8af3/spectrum-core/src/ffi.rs#L349-L362) 的 `spectrum_list_instances` 只返回名称，无法单独提供管理页所需的全部字段。
 
 | 层 | 本次已验证 | 正式接入时的变化 |
 | --- | --- | --- |
-| 数据 | Python 导出与只读清单，模拟含摘要的 Rust 返回值 | 在 Lemon 核心侧提供只读实例摘要、详情查询、错误和取消。保留原 Python 调用路径做差异测试 |
+| 数据 | 新版 Rust 后端导出与只读清单，旧版 Python 导出和模拟摘要 | 在 Lemon 核心侧提供只读实例摘要、详情查询、错误和取消。保留原 Python 调用路径做差异测试 |
 | 图 | 查询值槽驱动筛选，实例和分类激活事件更新选择，两个列表各自维护滚动位置 | 按目录与实例身份保持稳定键。异步结果带请求代次，丢弃切换后的过期返回 |
 | 界面 | 双栏、四列网格、单行输入、虚拟列表、读屏和无窗口快照 | 先补选中状态、窄窗重排和空态，再复用到下载、设置与启动页 |
 | 安装 | 示例能在外部项目链接安装后的 `Tessel::graph` | 在 Lemon 中为新入口提供可切换的构建选项，验证正常启动、失败回退和旧配置兼容 |
