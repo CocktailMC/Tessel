@@ -102,7 +102,7 @@ struct Scene::Impl {
     Captions strings;
     std::map<std::string,EventOut<Unit>> outputs;
     std::map<std::string,DataSource> sources;
-    std::map<std::string,KeyedListPorts> lists;
+    std::map<std::string,EventOut<Index>> lists;
     std::vector<std::size_t> offsets;
     bool arranged=false;
     Navigation navigation;
@@ -221,12 +221,13 @@ struct Scene::Impl {
         for (const auto& id:p.sources)
             sources.emplace(id,DataSource::build(g,id,values,strings));
         std::map<std::string,EventOut<Unit>> clicks;
+        std::map<std::string,KeyedListPorts> listPorts;
         std::map<std::string,ValueIn<std::string>> captions;
         for (const auto& w:p.widgets) {
             RowStyle style{w.bounds.h,w.size,w.ink};
             if (w.kind==Kind::ListView) {
                 style.height=float(w.rowHeight);
-                lists.emplace(w.key,view.keyedList(w.key,style,0,"—"));
+                listPorts.emplace(w.key,view.keyedList(w.key,style,0,"—"));
             } else if (w.kind==Kind::SearchBox) {
                 auto box=view.searchBox(w.key,w.text.literal,{},style);
                 strings.emplace(w.key,box.value);
@@ -244,8 +245,13 @@ struct Scene::Impl {
                     detail::LayerRoutes::tag(view,w.key,Semantic::MenuItem);
             }
         }
-        for (const auto& w:p.widgets) if (w.kind==Kind::ListView)
-            clicks.emplace(w.key,sources.at(w.items).bind(view,w,lists.at(w.key),values,strings));
+        for (const auto& w:p.widgets) if (w.kind==Kind::ListView) {
+            auto accepted=sources.at(w.items).bind(view,w,listPorts.at(w.key),values,strings);
+            lists.emplace(w.key,accepted);
+            auto trigger=g.filterMap<Index,Unit>(w.key+"/trigger",[](Index){return Unit{};});
+            g.wire(accepted,trigger.in,Policy::Immediate);
+            clicks.emplace(w.key,trigger.out);
+        }
         std::map<std::string,std::vector<EventOut<Unit>>> events;
         std::map<std::string,std::vector<EventOut<Index>>> actions;
         std::vector<EventOut<Index>> nav,alerts;
@@ -258,7 +264,7 @@ struct Scene::Impl {
                         if (reload) source.reload(g);
                         else source.cancel(g);
                     });
-                g.wire(clicks.at(w.source),effect,Policy::Immediate);
+                g.wire(clicks.at(w.source),effect,p.actionPolicy());
                 continue;
             }
             auto op=g.filterMap<Unit,Index>("fast/wire"+std::to_string(i),[i](Unit){return Index(i);});
@@ -267,7 +273,16 @@ struct Scene::Impl {
             else if (w.type!=Wire::Target::Ordinary) nav.push_back(op.out);
             else actions[w.target].push_back(op.out);
         }
-        for (const auto& name:p.events) outputs.emplace(name,join(g,"fast/out/"+name,events[name]));
+        for (const auto& name:p.events) {
+            auto key="fast/out/"+name;
+            auto out=join(g,key,events[name]);
+            if (p.actionPolicy()==Policy::Batched && !events[name].empty()) {
+                auto dispatch=g.filterMap<Unit,Unit>(key+"/dispatch",std::identity{});
+                g.wire(out,dispatch.in,Policy::Batched);
+                out=dispatch.out;
+            }
+            outputs.emplace(name,out);
+        }
         if (!p.themes.empty()) {
             themeInput=g.events<Index>("fast/themeRequest");
             actions["Theme"].push_back(*themeInput);
@@ -279,7 +294,7 @@ struct Scene::Impl {
                 if (w.action=="Set") return w.value;
                 return (old+(w.action=="Next" ? 1 : w.value-1))%w.value;
             });
-            g.wire(join(g,"fast/input/"+id,actions[id]),state.in,Policy::Immediate);
+            g.wire(join(g,"fast/input/"+id,actions[id]),state.in,p.actionPolicy());
             values.emplace(id,state.value);
         }
         if (!p.navigator.empty() || !p.layers.empty())
@@ -477,7 +492,7 @@ ValueOut<ListModel> Scene::items(std::string_view name) const {
     return impl->sources.at(std::string(name)).rows;
 }
 EventOut<Index> Scene::activated(std::string_view name) const {
-    return impl->lists.at(std::string(name)).activate;
+    return impl->lists.at(std::string(name));
 }
 void Scene::navigate(std::string_view name) {
     const auto& pages=impl->p.pages;

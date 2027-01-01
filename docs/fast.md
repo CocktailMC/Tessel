@@ -186,7 +186,7 @@ void preview(std::string_view source, std::filesystem::path path) {
 | `loadAsync(id, loader)` | 保存并立即启动加载器。成功返回空模型也是一次有效替换 |
 | `reload(id)`、`cancelLoad(id)` | 使用最近的加载器重试，或请求取消当前任务。缺少加载器的重试进入 Failed。取消已完成的请求不回退数据 |
 | `items("files")` | 未筛选的 `ValueOut<ListModel>`。同一快照的复制共享不可变存储 |
-| `activated("matches")` | 携带稳定键的 `EventOut<int64_t>`。每次确认都会发出，包括再次确认同一行 |
+| `activated("matches")` | 携带稳定键的 `EventOut<int64_t>`。每次有效确认都会发出，包括再次确认同一行 |
 | `state("matches.Key")` | 持续选中键，未选为 -1。0 和 `UINT32_MAX` 均为合法的行键 |
 | `state("files.Count")`、`state("matches.Count")` | 完整数量与匹配数量，各自也有同名的 text 输出 |
 | `text("matches.Selected")` | 当前选择的完整标签。是否存在选择由 HasSelection 判断 |
@@ -206,6 +206,12 @@ void preview(std::string_view source, std::filesystem::path path) {
 | 加载 | `files.Reload()` 和 `files.Cancel()` 只可用于线的目标 |
 
 刷新失败、取消和筛选保留完整数据和选择。成功替换后按稳定键重新解析选中项，标签变化自动更新，删除即清空，不会因同键再次出现而恢复。匹配结果变化时回到首行。可见行键形如 `matches/42`，随业务键移动。每个键在同一快照内唯一。标签须为单行 UTF-8，每项最多 4096 字节，空标签的行显示为长划线。
+
+**刷新和确认同批到达时，先更新数据，再按键确认。** Fast 用 Immediate 线接收数据源快照，用 Batched 线提交列表确认。键盘、指针和辅助技术都从已显示的行获取键。若该键在本批最后一份完整数据中已消失，Fast 丢弃这次确认，保留其他仍有效的选择。C++ 的 `activated` 和 Fast Lang 的 `Activate` 共用同一检查，不会误触发页面跳转。保留原键的重排或改名仍可确认，标签取自新数据。
+
+声明了 `source` 的视图在同一批次的事件阶段按输入顺序处理有效确认、按钮动作、页面导航、主题和通知。宿主调用 `column().invoke` 得到 `true` 表示当前快照接受了请求。依赖确认结果的操作应连接 `activated` 或 `Activate`。
+
+回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
 
 `ListView` 和绑定 `Text = matches.Selected` 的控件在文字放不下时保留首尾，中间显示省略号。窄到无法容纳一个省略号时，只画行背景。搜索、`scene.text("matches.Selected")`、焦点行复制和读屏仍使用完整名称。原生预览按字形宽度估算可用空间，SVG 使用估算字宽，省略位置可能不同。原生后端会在分配位图前复核实际排版尺寸，超出单张位图预算时继续缩短显示文本。
 

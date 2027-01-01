@@ -14,6 +14,6 @@ struct DataSource {
     void set(Graph&,ListModel);
     void reload(Graph&);
     void cancel(Graph&);
-    EventOut<Unit> bind(Column&,const Widget&,KeyedListPorts,States&,Captions&) const;
+    EventOut<Index> bind(Column&,const Widget&,KeyedListPorts,States&,Captions&) const;
 };
 }

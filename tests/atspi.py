@@ -151,10 +151,19 @@ def verify_fast_catalog(window, rows, source):
     assert rows["refresh"].do_action(0)
     wait_for(lambda: target.get_name() == "雪原    /    " + label)
     assert state(target, Atspi.StateType.SELECTED)
+    # The new first match must not inherit the removed instance's state.
+    assert target.grab_focus()
+    wait_for(lambda: state(target, Atspi.StateType.FOCUSED))
+    source.write_text("lemon-instances-v1\ninstance 雪原新档\n", encoding="utf8")
+    assert rows["refresh"].do_action(0)
+    replacement = wait_for(lambda: items().get("instances/52"))
+    assert replacement.get_name() == "雪原新档" and "instances/51" not in items()
+    assert not state(replacement, Atspi.StateType.SELECTED)
+    assert not state(replacement, Atspi.StateType.FOCUSED)
     assert rows["identity"].do_action(0)
-    wait_for(lambda: not state(target, Atspi.StateType.FOCUSABLE))
-    assert not target.do_action(0)
-    print("Fast virtual rows, full labels, selection across reload and modal isolation passed")
+    wait_for(lambda: not state(replacement, Atspi.StateType.FOCUSABLE))
+    assert not replacement.do_action(0)
+    print("Fast virtual rows, full labels, selection, replacement focus and modal isolation passed")
 
 
 def verify_manager(window, rows):

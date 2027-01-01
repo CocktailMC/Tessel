@@ -222,6 +222,113 @@ void updates() {
     CHECK(!a.ui.invoke("list/0"));
 }
 
+void refreshActivation() {
+    App a;
+    auto picks=a.g.counter("picks");
+    a.g.wire(a.s.event("Pick"),picks.inc);
+    auto keys=a.g.fold<std::int64_t>("keys",std::string{},[](auto log,auto key){
+        return log+std::to_string(key)+" ";
+    });
+    a.g.wire(a.s.activated("list"),keys.in);
+    a.s.setItems("data",numbers(4)); a.frame();
+    a.click("list/1");
+    // A pending replacement removes the focused row. Do not forward its
+    // stale key, select its neighbour or clear a different valid selection.
+    CHECK(a.ui.focus(a.row("list/2").id));
+    a.s.setItems("data",ListModel({{1,"One"},{3,"Three"}}));
+    a.ui.route({InputKind::Enter}); a.frame();
+    CHECK(a.g.read(picks.value)==1 && a.g.read(keys.value)=="1 ");
+    CHECK(a.value("list.Key")==1 && a.row("name").text=="One");
+    CHECK(!a.row("list/3").focused && !*a.row("list/3").selected);
+    // An accessible invocation and a pointer release can precede the
+    // refresh too. Surviving keys keep their order, even on repeated picks.
+    CHECK(a.ui.invoke("list/3") && a.ui.invoke("list/3"));
+    a.ui.route({InputKind::Down,10,60});
+    a.ui.route({InputKind::Up,10,60});
+    a.s.setItems("data",ListModel({{4,"Four"},{3,"Renamed"}})); a.frame();
+    CHECK(a.g.read(picks.value)==3 && a.g.read(keys.value)=="1 3 3 ");
+    CHECK(a.value("list.Key")==3 && a.row("name").text=="Renamed");
+    CHECK(a.ui.invoke("list/3"));
+    a.s.setItems("data",ListModel({{3,"Moved"},{4,"Four"}})); a.frame();
+    CHECK(a.g.read(picks.value)==4 && a.row("name").text=="Moved");
+}
+
+void activationOrder() {
+    App a(R"(view Test(500,320) {
+        source data;
+        event ButtonEvent;
+        event ListEvent;
+        int last=0;
+        theme Light { Ink=#111111 };
+        theme Dark { Ink=#eeeeee };
+        notifications inbox(4,3000);
+        ListView rows=new(0,0,150,100){Items=data,RowHeight=40};
+        Button button=new(180,0,100,40){Text="Button"};
+        wire rows.Activate=>last.Set(1);
+        wire button.Click=>last.Set(2);
+        wire rows.Activate=>Theme.Set(Dark);
+        wire rows.Activate=>inbox.Post("row");
+        wire rows.Activate=>ListEvent;
+        wire button.Click=>ButtonEvent;
+    })");
+    auto button=a.g.filterMap<Unit,std::string>("buttonEvent",[](Unit){return "B";});
+    auto list=a.g.filterMap<Unit,std::string>("listEvent",[](Unit){return "L";});
+    auto actions=a.g.merge<std::string>("actions");
+    auto log=a.g.fold<std::string>("log",std::string{},std::plus<std::string>{});
+    a.g.wire(a.s.event("ButtonEvent"),button.in,Policy::Immediate);
+    a.g.wire(a.s.event("ListEvent"),list.in,Policy::Immediate);
+    a.g.wire(button.out,actions.left,Policy::Immediate);
+    a.g.wire(list.out,actions.right,Policy::Immediate);
+    a.g.wire(actions.out,log.in,Policy::Immediate);
+    a.s.setItems("data",numbers(2)); a.frame();
+    CHECK(a.ui.invoke("rows/1") && a.ui.invoke("button"));
+    a.s.setTheme("Light"); a.s.notify("host"); a.frame();
+    CHECK(a.value("last")==2 && a.g.read(log.value)=="LB");
+    CHECK(a.s.theme()=="Light" && a.s.notifications().size()==2 && a.s.notifications().front().text=="host");
+    a.s.setTheme("Light"); a.s.notify("host");
+    CHECK(a.ui.invoke("button") && a.ui.invoke("rows/1")); a.frame();
+    CHECK(a.value("last")==1 && a.g.read(log.value)=="LBBL");
+    CHECK(a.s.theme()=="Dark" && a.s.notifications().size()==4 && a.s.notifications().front().text=="row");
+}
+
+void lemonRefresh(const std::string& code) {
+    std::atomic<bool> release=false;
+    App a(code);
+    auto frame=[&]{a.frame(850,570);};
+    a.ui.record(true);
+    a.s.setItems("catalog",numbers(30));
+    a.s.navigate("Library"); frame();
+    CHECK(a.ui.focus(a.row("instances/1").id));
+    a.s.loadAsync("catalog",[&](std::stop_token stop) {
+        while (!release && !stop.stop_requested()) std::this_thread::sleep_for(1ms);
+        return ListModel({{2,"雪原"},{4,"山谷"}});
+    });
+    frame();
+    CHECK(a.value("catalog.Loading") && a.row("instances/1").focused);
+    release=true;
+    until([&]{return a.g.pending();});
+    // A ready worker is collected after the already queued keyboard input.
+    a.ui.route({InputKind::Enter}); frame();
+    CHECK(a.s.page()=="Library" && a.value("instances.NoSelection"));
+    CHECK(a.value("catalog.Ready") && !a.row("instances/2").focused);
+    // End + Enter publishes the destination first. Remove that key between
+    // publication and the follow-up tick that delivers the confirmation.
+    a.s.setItems("catalog",numbers(30)); frame();
+    CHECK(a.ui.focus(a.row("instances/1").id));
+    a.ui.route({InputKind::ListEnd});
+    a.ui.route({InputKind::Enter}); frame();
+    CHECK(a.row("instances/30").focused && a.g.pending());
+    a.s.setItems("catalog",numbers(29)); frame();
+    CHECK(a.s.page()=="Library" && a.value("instances.NoSelection"));
+    CHECK(a.ui.invoke("instances/2"));
+    a.s.setItems("catalog",ListModel({{2,"雪原工坊"},{1,"山谷"}})); frame();
+    CHECK(a.s.page()=="Home" && a.row("chosen").name=="雪原工坊");
+    App replay(code);
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(replay.s.page()=="Home" && replay.value("instances.Key")==2);
+    CHECK(svg(a.s.sample(0,true))==svg(replay.s.sample(0,true)));
+}
+
 void workers() {
     std::atomic<bool> entered=false,stopped=false,release=false;
     std::atomic<int> attempt=0;
@@ -370,6 +477,9 @@ int main(int argc,char** argv) try {
     std::string code{std::istreambuf_iterator<char>(file),{}};
     lemon(code);
     longLabels(code);
+    lemonRefresh(code);
+    refreshActivation();
+    activationOrder();
     std::cout<<"Fast data and Lemon passed\n";
 } catch (const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

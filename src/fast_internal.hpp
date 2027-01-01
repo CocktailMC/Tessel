@@ -91,6 +91,9 @@ struct Program {
     std::string navigator,inbox;
     std::vector<std::string> pages;
     int capacity=0,timeout=0;
+    // Validating list activations takes place in the batched event lane.
+    // Consume other actions there too so later clicks cannot overtake them.
+    Policy actionPolicy() const { return sources.empty() ? Policy::Immediate : Policy::Batched; }
 };
 Program parse(std::string_view source);
 const Layout* choose(const Program&,int width,int height);

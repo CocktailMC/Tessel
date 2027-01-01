@@ -93,7 +93,7 @@ void Navigation::build(const Program& p,Column& view,States& values,EventOut<Ind
     auto history=g.fold<Index>("fast/nav/history",History{},[&p](const History& h,Index op){
         return navigate(p,h,op);
     });
-    g.wire(inputs.out,history.in,Policy::Immediate);
+    g.wire(inputs.out,history.in,p.actionPolicy());
     auto projection=g.map<History,detail::LayerStack>("fast/nav/stack",[](const History& h){ return h.stack; });
     g.wire(history.value,projection.in);
     stack=projection.out;
@@ -152,7 +152,7 @@ void Notifications::build(const Program& p,Graph& g,States& values,Captions& lab
     g.wire(expired.out,host.right,Policy::Immediate);
     g.wire(host.out,inputs.left,Policy::Immediate);
     g.wire(click.out,inputs.right,Policy::Immediate);
-    g.wire(inputs.out,state.in,Policy::Immediate);
+    g.wire(inputs.out,state.in,p.actionPolicy());
     inbox=state.value;
     auto number=[&](std::string name,auto fn) {
         auto output=g.map<Inbox,Index>(prefix+name,fn);

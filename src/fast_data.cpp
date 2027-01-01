@@ -25,7 +25,11 @@ void count(Graph& g,const std::string& key,ValueOut<ListModel> rows,States& valu
     text.emplace(key+".Count",label.out);
 }
 
-using Change=std::variant<Index,ListModel>;
+struct Choice {
+    Index key;
+    std::size_t offset;
+};
+using Change=std::variant<Choice,ListModel>;
 struct Selection {
     ListModel model;
     Index key=-1;
@@ -34,11 +38,16 @@ struct Selection {
 };
 Selection select(Selection s,const Change& change) {
     // Reconcile with the entire source. A filter never removes selection.
-    if (auto rows=std::get_if<ListModel>(&change)) s.model=*rows;
-    else s.key=std::get<Index>(change);
-    if (s.key>=0) {
-        s.offset=s.model.indexOf(std::uint32_t(s.key),s.offset);
-        if (!s.offset) s.key=-1;
+    if (auto rows=std::get_if<ListModel>(&change)) {
+        s.model=*rows;
+        if (s.key>=0) {
+            s.offset=s.model.indexOf(std::uint32_t(s.key),s.offset);
+            if (!s.offset) s.key=-1;
+        }
+    } else {
+        const auto& pick=std::get<Choice>(change);
+        s.key=pick.key;
+        s.offset=pick.offset;
     }
     return s;
 }
@@ -113,8 +122,8 @@ void DataSource::cancel(Graph& g) {
     worker.reset();
 }
 
-EventOut<Unit> DataSource::bind(Column& view,const Widget& w,KeyedListPorts list,
-                               States& values,Captions& text) const {
+EventOut<Index> DataSource::bind(Column& view,const Widget& w,KeyedListPorts list,
+                                States& values,Captions& text) const {
     auto& g=view.graph();
     const auto& id=w.key;
     auto visible=rows;
@@ -140,12 +149,22 @@ EventOut<Unit> DataSource::bind(Column& view,const Widget& w,KeyedListPorts list
     g.wire(position.count,label.in);
     text.emplace(id+".Count",label.out);
 
+    // A ready loader can be collected after a click on the last published
+    // viewport. Deliver all replacements before validating any activation.
+    auto accept=g.filterMapWith<ListModel,Index,Choice>(id+"/accept",
+        [](const ListModel& model,Index key)->std::optional<Choice> {
+            if (key<0 || key>UINT32_MAX) return {};
+            if (auto pos=model.indexOf(std::uint32_t(key))) return Choice{key,*pos};
+            return {};
+        });
+    g.wire(rows,accept.left,Policy::Immediate);
+    g.wire(list.activate,accept.right,Policy::Batched);
     auto update=g.filterMap<ListModel,Change>(id+"/refresh",[](const ListModel& model){return Change{model};});
-    auto choose=g.filterMap<Index,Change>(id+"/choose",[](Index key){return Change{key};});
+    auto choose=g.filterMap<Choice,Change>(id+"/choose",[](Choice pick){return Change{pick};});
     auto both=g.merge<Change>(id+"/actions");
     auto selected=g.fold<Change>(id+"/selection",Selection{},select);
     g.wire(replace,update.in,Policy::Immediate);
-    g.wire(list.activate,choose.in,Policy::Immediate);
+    g.wire(accept.out,choose.in,Policy::Immediate);
     g.wire(update.out,both.left,Policy::Immediate);
     g.wire(choose.out,both.right,Policy::Immediate);
     g.wire(both.out,selected.in,Policy::Immediate);
@@ -167,8 +186,8 @@ EventOut<Unit> DataSource::bind(Column& view,const Widget& w,KeyedListPorts list
     flag("NoSelection",key.out,[](Index n){return n<0;});
     flag("Empty",position.count,[](Index n){return n==0;});
     flag("HasItems",position.count,[](Index n){return n!=0;});
-    auto trigger=g.filterMap<Index,Unit>(id+"/trigger",[](Index){return Unit{};});
-    g.wire(list.activate,trigger.in,Policy::Immediate);
-    return trigger.out;
+    auto activated=g.filterMap<Choice,Index>(id+"/accepted",[](Choice pick){return pick.key;});
+    g.wire(accept.out,activated.in,Policy::Immediate);
+    return activated.out;
 }
 }
