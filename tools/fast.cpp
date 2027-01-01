@@ -2,6 +2,7 @@
 #ifdef TESSEL_FAST_GUI
 #include <tessel/fast_native.hpp>
 #endif
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <iostream>
@@ -20,6 +21,7 @@ int main(int argc,char** argv) try {
     if (argc<2 || std::string_view(argv[1])=="--help") {
         std::cout<<"tessel-fast FILE.fast [--check|--svg|--inspect|--run FONT] [--size W H]\n"
                    "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
+                   "    [--theme NAME] [--progress FIELD 0..100] [--query SEARCHBOX TEXT]\n"
                    "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n";
         return argc<2 ? 2 : 0;
     }
@@ -33,7 +35,8 @@ int main(int argc,char** argv) try {
     fast::Assets files;
     int width=1440,height=900,ms=120000;
     bool reduce=false;
-    std::vector<std::string> clicks;
+    struct Action { std::string op, key, value; };
+    std::vector<Action> actions;
     for (int i=2;i<argc;++i) {
         std::string opt=argv[i];
         auto next=[&]() -> std::string {
@@ -47,15 +50,25 @@ int main(int argc,char** argv) try {
         else if (opt=="--display") display=next();
         else if (opt=="--serif") serif=next();
         else if (opt=="--mono") mono=next();
+        else if (opt=="--progress" || opt=="--query") actions.push_back({opt,next(),next()});
         else if (opt=="--set") { auto id=next(); scene.graph().set(scene.text(id),next()); }
         else if (opt=="--asset") { auto id=next(); files[id]=next(); }
         else if (opt=="--reduce-motion") reduce=true;
-        else if (opt=="--click") clicks.push_back(next());
+        else if (opt=="--click" || opt=="--theme") actions.push_back({opt,next(),{}});
         else throw std::invalid_argument("unknown option "+opt);
     }
     view.update(width,height);
-    for (auto& key:clicks) {
-        if (!view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
+    for (const auto& [op,key,value]:actions) {
+        if (op=="--theme") scene.setTheme(key);
+        else if (op=="--progress") scene.setProgress(key,integer(value,0,100));
+        else if (op=="--query") {
+            const auto& rows=view.snapshot().rows;
+            auto row=std::ranges::find(rows,key,&RowSnapshot::key);
+            if (row==rows.end() || row->role!=Role::TextField || !view.focus(row->id))
+                throw std::invalid_argument("unavailable SearchBox: "+key);
+            view.editText({EditKind::SelectAll});
+            view.editText({value.empty() ? EditKind::Backspace : EditKind::Insert,value});
+        } else if (!view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
         view.update(width,height);
     }
     if (mode=="--run") {

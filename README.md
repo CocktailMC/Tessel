@@ -6,12 +6,13 @@
 
 ## Tessel Fast
 
-[Fast Lang 入门与控件手册](docs/fast.md)介绍如何用类 C# 语法声明 UI，并用显式的线连接交互事件。试试[最小示例](examples/fast/counter.fast)、[动效库](examples/fast/motion.fast)与 [Lemon 启动台](examples/fast/lemon.fast)。启动台的本地图集通过命令行指定，仓库不包含设计原图。
+[Fast Lang 入门与控件手册](docs/fast.md)介绍如何用类 C# 语法声明 UI，并用显式的线连接交互事件。试试[最小示例](examples/fast/counter.fast)、[动效库](examples/fast/motion.fast)与 [Lemon 启动台](examples/fast/lemon.fast)。新手可从[响应式实例选择器](examples/fast/adaptive.fast)试用断点、明暗主题、中文搜索和网格补位。启动台的本地图集通过命令行指定，仓库不包含设计原图。
 
 ```sh
 cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
 cmake --build build-graph --target tessel-fast -j2
 ./build-graph/tessel-fast examples/fast/lemon.fast --click cherry --inspect
+./build-graph/tessel-fast examples/fast/lemon.fast --size 420 810 --theme Dark --click library --query search forge --svg > build-graph/phone.svg
 ./build-graph/tessel-fast examples/fast/motion.fast --svg --time 600 > build-graph/motion.svg
 ```
 

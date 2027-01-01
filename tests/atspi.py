@@ -80,7 +80,20 @@ def verify_fast(rows):
     assert not has("launch", Atspi.StateType.FOCUSABLE)
     assert rows["silent"].do_action(0)
     wait_for(lambda: has("silent", Atspi.StateType.SELECTED))
-    print("Fast selection, dynamic labels and visibility passed")
+    assert rows["themeMode"].do_action(0)
+    wait_for(lambda: has("themeMode", Atspi.StateType.SELECTED))
+    assert rows["library"].do_action(0)
+    wait_for(lambda: has("search", Atspi.StateType.SHOWING))
+    field = rows["search"]
+    assert field.grab_focus()
+    assert field.set_text_contents("机械")
+    wait_for(lambda: not has("pickCherry", Atspi.StateType.SHOWING))
+    assert has("pickWorkshop", Atspi.StateType.SHOWING)
+    assert not has("pickCherry", Atspi.StateType.FOCUSABLE)
+    assert rows["pickWorkshop"].do_action(0)
+    wait_for(lambda: rows["current"].get_name() == "机械工坊")
+    assert not has("search", Atspi.StateType.FOCUSABLE)
+    print("Fast theme, search, dynamic labels, selection and visibility passed")
 
 
 def verify_manager(window, rows):

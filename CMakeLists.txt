@@ -11,7 +11,9 @@ add_library(tessel_graph STATIC src/graph.cpp src/column.cpp src/boxes.cpp src/e
 target_link_libraries(tessel_graph PUBLIC Threads::Threads)
 target_compile_features(tessel_graph PUBLIC cxx_std_20)
 target_include_directories(tessel_graph PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
-add_library(tessel_fast STATIC src/fast_lang.cpp src/fast.cpp src/fast_paint.cpp)
+add_executable(fast_bench EXCLUDE_FROM_ALL tools/fast_bench.cpp)
+target_link_libraries(fast_bench PRIVATE tessel_fast)
+add_library(tessel_fast STATIC src/fast_lang.cpp src/fast_layout.cpp src/fast.cpp src/fast_paint.cpp)
 target_link_libraries(tessel_fast PUBLIC tessel_graph)
 set_target_properties(tessel_fast PROPERTIES POSITION_INDEPENDENT_CODE YES)
 add_executable(tessel-fast tools/fast.cpp)
@@ -26,6 +28,12 @@ if(BUILD_TESTING)
     add_executable(fast_test tests/fast.cpp)
     target_link_libraries(fast_test PRIVATE tessel_fast)
     add_test(NAME fast COMMAND fast_test "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast/lemon.fast")
+    add_test(NAME fast_search COMMAND tessel-fast "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast/lemon.fast"
+        --size 420 810 --theme Dark --click library --query search "樱" --click pickCherry --svg)
+    set_tests_properties(fast_search PROPERTIES PASS_REGULAR_EXPRESSION "1.21.1     /     原版")
+    add_test(NAME fast_progress COMMAND tessel-fast "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast/lemon.fast"
+        --size 850 570 --click store --progress download 100 --svg --reduce-motion)
+    set_tests_properties(fast_progress PROPERTIES PASS_REGULAR_EXPRESSION "已完成")
     add_test(NAME fast_lang COMMAND tessel-fast "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast/counter.fast"
         --click advance --inspect)
     set_tests_properties(fast_lang PROPERTIES PASS_REGULAR_EXPRESSION "第二次")

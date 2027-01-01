@@ -1,4 +1,5 @@
 #include "fast_internal.hpp"
+#include "editor.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -19,8 +20,20 @@ Color mix(Color a,Color b,float t) {
 
 // Widgets draw in design coordinates. Only their paint transforms move during
 // a transition. Input, focus, accessibility and layout retain a stable target.
+struct FieldBrush final : Painter {
+    Picture& pic;
+    explicit FieldBrush(Picture& pic):pic(pic) {}
+    void rounded(ct_rect b,Color color,float r) override {
+        pic.commands.push_back({Command::Kind::Box,b,color,r});
+    }
+    void text(ct_rect b,const std::string& s,int px,Color color,bool) override {
+        if (!s.empty()) pic.commands.push_back({Command::Kind::Text,b,color,0,s,px,Face::Field});
+    }
+};
+
 struct Brush {
     Picture& pic;
+    const Palette& theme;
     const Widget& w;
     const Item& item;
     float unit;
@@ -126,6 +139,7 @@ struct Brush {
             break;
         }
         case Primary:
+            if (w.foreground==Tone::Ink) c=theme[Tone::OnAccent];
             box(0,0,width,h,mix(w.accent,c,.09f*t),w.radius);
             icon(w.icon.empty() ? "Play" : w.icon,h*.38f,(h-mark)/2,mark,c);
             text(h*.94f,0,width-1.7f*h,h,item.text,size,c,Face::Bold);
@@ -151,7 +165,7 @@ struct Brush {
             text(mark+size*.78f,0,width-mark-2*size,h,item.text,size,c,Face::Bold);
             icon("Down",width-size,(h-size)/2,size,c);
             break;
-        case Choice: case Link: case Status: {
+        case Choice: case Disclosure: case Link: case Status: {
             float x=0;
             if (w.kind==Status) {
                 box(0,(h-size*.64f)/2,size*.64f,size*.64f,w.accent);
@@ -160,9 +174,12 @@ struct Brush {
                 icon(w.icon,0,(h-mark)/2,mark,c);
                 x=mark+size*.65f;
             }
-            auto end=w.kind==Choice ? size : 0.f;
+            auto end=(w.kind==Choice || w.kind==Disclosure) ? size : 0.f;
             text(x,0,width-x-end,h,item.text,size,c,w.face);
-            if (end) icon("Down",width-end,(h-end)/2,end,c);
+            if (end) {
+                if (w.kind==Disclosure && active) box(width-size*.8f,h*.5f-1,size*.6f,2,c);
+                else icon("Down",width-end,(h-end)/2,end,c);
+            }
             if (w.kind==Link || w.kind==Choice) box(0,h-3,width*t,3,w.accent);
             break;
         }
@@ -173,43 +190,86 @@ struct Brush {
             image(h*.21f,(h-edge)/2,edge,edge);
             auto x=h*1.05f;
             text(x,h*.19f,width-x-h,h*.35f,item.text,size,c,Face::Bold);
-            text(x,h*.54f,width-x-h,h*.27f,item.detail,size*.73f,0x565b5d,Face::Mono);
-            text(width-h*.92f,h*.30f,h*.8f,h*.4f,item.note,size*.73f,0x565b5d,Face::Normal,true);
+            text(x,h*.54f,width-x-h,h*.27f,item.detail,size*.73f,theme[Tone::Muted],Face::Mono);
+            text(width-h*.92f,h*.30f,h*.8f,h*.4f,item.note,size*.73f,theme[Tone::Muted],Face::Normal,true);
             auto corner=h*.35f*item.select;
             for (int i=0;i<32 && corner>0;++i) {
                 auto len=corner*(32-i)/32.f;
                 box(width-len-2,2+i*corner/32,len,corner/32+.5f,w.accent);
             }
-            if (active) icon("Check",width-h*.18f,h*.05f,h*.12f,c);
+            if (active) icon("Check",width-h*.18f,h*.05f,h*.12f,theme.name.empty() ? c : theme[Tone::OnAccent]);
             break;
         }
         case Progress:
             box(0,0,width,h,w.paper,w.radius);
-            box(0,0,width*w.value/100.f*item.pose.reveal,h,w.accent,w.radius);
+            box(0,0,width*item.progress*item.pose.reveal,h,w.accent,w.radius);
             break;
         case Switch: {
             auto track=std::min(width,h*1.8f);
-            box(0,0,track,h,mix(0x999999,w.accent,item.select),h/2);
-            box(h*.1f+(track-h)*item.select,h*.1f,h*.8f,h*.8f,c,h*.4f);
+            box(0,0,track,h,mix(theme.name.empty() ? 0x999999 : theme[Tone::Border],w.accent,item.select),h/2);
+            box(h*.1f+(track-h)*item.select,h*.1f,h*.8f,h*.8f,theme.name.empty() ? c : theme[Tone::OnAccent],h*.4f);
             text(track+h*.5f,0,width-track-h*.5f,h,item.text,size,c,w.face);
             break;
         }
+        case SearchBox: {
+            FieldBrush fields(pic);
+            const auto& r=*item.row;
+            std::optional<detail::FieldLayout> measured;
+            const auto& layout=item.drag ? *item.drag : measured.emplace(detail::layoutField(r,*item.measure));
+            // The native editor owns composition, selection and caret geometry.
+            detail::paintField(fields,r,layout,{theme[Tone::Focus],theme[Tone::Border],w.paper,
+                theme[Tone::Muted],mix(w.paper,theme[Tone::Focus],.34f),theme[Tone::Focus],c});
+            return;
+        }
+        case MenuItem: case Chip: {
+            auto inset=std::min(h*.3f,width*.08f);
+            auto round=w.kind==Chip ? h*.5f : float(w.radius);
+            box(0,0,width,h,mix(paper,w.accent,item.select),round);
+            auto fg=mix(c,theme[Tone::OnAccent],item.select);
+            if (w.kind==MenuItem && active) icon("Check",width-mark-inset,(h-mark)/2,mark,fg);
+            text(inset,0,width-2*inset-(w.kind==MenuItem ? mark : 0),h,item.text,size,fg,w.face,w.kind==Chip);
+            break;
+        }
+        case Toast:
+            box(0,0,width,h,w.paper,w.radius);
+            box(0,0,size*.24f,h,w.accent,w.radius);
+            icon("Check",size*.75f,(h-size)/2,size,w.accent);
+            text(size*2.25f,0,width-size*3,h,item.text,size,c,w.face);
+            break;
+        case Spinner: {
+            auto radius=std::min(h,width)*.35f;
+            auto d=radius*.38f;
+            for (int i=0;i<10;++i) {
+                auto a=(item.phase+i*.1f)*6.2831853f;
+                box(width*.5f+radius*std::cos(a)-d/2,h*.5f+radius*std::sin(a)-d/2,
+                    d,d,mix(w.paper,w.accent,.1f+i*.1f),d/2);
+            }
+            break;
+        }
+        case Skeleton:
+            box(0,0,width,h,w.paper,w.radius);
+            for (int i=0;i<32;++i) {
+                auto pos=float(i)/32;
+                auto light=std::max(0.f,1-std::abs(pos-(item.phase*1.6f-.3f))*3.5f);
+                if (light>0) box(pos*width,0,width/32,h,mix(w.paper,w.accent,light*.42f));
+            }
+            break;
         case Ruler:
             for (int i=0;i<=30;++i) {
                 auto len=width*(i%5==0 ? .65f : .27f);
-                box(width-len,i*(h-2)/30,len,2,i%5==0 ? c : 0xa1a19b);
+                box(width-len,i*(h-2)/30,len,2,i%5==0 ? c : (theme.name.empty() ? 0xa1a19b : theme[Tone::Border]));
             }
             box(0,h/2-3,width,6,w.accent); box(width*.66f,h/2-3,width*.34f,6,c);
             break;
         }
-        if (item.focused) border(-4,-4,width+8,h+8,0x3872b7,2);
+        if (item.focused) border(-4,-4,width+8,h+8,theme[Tone::Focus],2);
     }
 };
 }
 
-void internal::render(Picture& pic,const Widget& w,const Item& item,float unit) {
+void internal::render(Picture& pic,const Widget& w,const Item& item,float unit,const Palette& theme) {
     auto begin=pic.commands.size();
-    Brush{pic,w,item,unit}.draw();
+    Brush{pic,theme,w,item,unit}.draw();
     for (auto i=begin;i<pic.commands.size();++i) pic.commands[i].opacity=item.pose.opacity;
 }
 

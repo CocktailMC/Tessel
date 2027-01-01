@@ -68,6 +68,10 @@ private:
     static constexpr std::uint64_t dwellMs=180, repeatMs=45;
     static bool extend(Column&, int pos);
 };
-void paintField(Painter&, const RowSnapshot&, const FieldLayout&);
+struct FieldColors {
+    std::uint32_t focus=0x117c70,border=0xb9cecb,paper=0xffffff,muted=0x637a77,selection=0xc6e9e3,caret=0x11665f;
+    std::optional<std::uint32_t> ink{};
+};
+void paintField(Painter&, const RowSnapshot&, const FieldLayout&, FieldColors = {});
 void paintMeasured(Painter&, const Snapshot&, const Advance&, const FieldLayout* focused=nullptr);
 }

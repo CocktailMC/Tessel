@@ -306,6 +306,7 @@ struct Column::State {
         ValueOut<detail::Editor> state;
         EventOut<Unit> submit;
         ValueOut<std::string> value;
+        bool search=false;
     };
     struct Search { std::uint64_t field; Scope scope; };
     struct List {
@@ -673,6 +674,11 @@ TextField Column::textField(std::string key,std::string label,std::string initia
     state->add(std::move(row));
     return {text.out,inserted.out,submit};
 }
+TextField Column::searchBox(std::string key,std::string label,std::string initial,RowStyle style) {
+    auto box=textField(std::move(key),std::move(label),std::move(initial),style);
+    state->rows.back().field->search=true;
+    return box;
+}
 ListPorts Column::virtualList(std::string key, std::int64_t count,
         std::function<std::string(std::int64_t)> label, RowStyle style, std::size_t maxRows) {
     auto& s = *state;
@@ -904,7 +910,15 @@ bool Column::focusSearch() {
     const auto* origin=s.focus ? &s.target(*s.focus) : nullptr;
     std::uint64_t id=0;
     // Search the declared lists, never their potentially large item models.
-    // With no focus, only a unique active query is a safe destination.
+    // Respect a focused search box, otherwise require one unambiguous
+    // visible destination. Hidden and out-of-domain fields are excluded.
+    if (origin && origin->field && origin->field->search) return editText({EditKind::SelectAll});
+    for (auto i:s.targets) {
+        const auto& r=s.view.rows[i];
+        if (r.role!=Role::TextField || !r.canFocus() || !s.target(i).field->search) continue;
+        if (id) return false;
+        id=r.id;
+    }
     for (auto& row:s.rows) {
         if (!row.list || !row.list->search || !s.allowed(row)) continue;
         auto& link=*row.list->search;

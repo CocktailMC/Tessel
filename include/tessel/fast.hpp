@@ -7,7 +7,8 @@ namespace tessel::fast {
 // All times are in milliseconds. Animations affect presentation only.
 enum class Motion {
     None, Fade, Rise, Drop, SlideLeft, SlideRight, Zoom, Pop, Bounce, Shake,
-    Lift, Press, Pulse, Float, Wipe, Underline, Grow
+    Lift, Press, Pulse, Float, Wipe, Underline, Grow,
+    Spring, ZoomOut, Glide, Crossfade, Smooth
 };
 struct Transition {
     Motion motion = Motion::None;
@@ -21,8 +22,11 @@ Pose evaluate(Motion, float progress);
 struct Sprite {
     std::string atlas;
     ct_rect source{};
+    // Optional native color key, applied to edge-connected pixels only.
+    std::optional<std::uint32_t> key{};
+    int tolerance=0;
 };
-enum class Face { Normal, Bold, Display, Serif, Mono };
+enum class Face { Normal, Bold, Display, Serif, Mono, Field };
 struct Command {
     enum class Kind { Box, Text, Image } kind;
     ct_rect bounds;
@@ -53,13 +57,22 @@ public:
     Scene(const Scene&)=delete;
     Scene& operator=(const Scene&)=delete;
     const std::string& name() const;
+    // Commit changes with Column::update. Theme events are ordered with clicks.
+    void setTheme(std::string_view name);
+    std::string theme() const;
+    std::string layout() const;
+    void setProgress(std::string_view key, int percent);
     Column& column();
     Graph& graph();
     ValueOut<std::int64_t> state(std::string_view key) const;
-    // Backing sources for string fields declared by the document.
+    // String fields are writable sources. Search queries and formatted
+    // percentages are read-only outputs of the editor and formatter.
     ValueOut<std::string> text(std::string_view key) const;
     EventOut<Unit> event(std::string_view key) const;
     // Sample after column().update(). The returned picture owns all its data.
     Picture sample(std::uint64_t elapsedMs, bool reducedMotion=false);
+    // Native editing uses the same scalar advances as pointer and IME routing.
+    Picture sampleMeasured(std::uint64_t elapsedMs, bool reducedMotion,
+                   const std::function<int(int,char32_t,char32_t)>& measure);
 };
 }

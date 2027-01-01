@@ -11,6 +11,25 @@ using namespace tessel::fast;
 namespace {
 void malformed() {
     for (auto part:{
+        "theme T { Ink=#222222, Ink=#333333 }; Text a=new(0,0,1,1);",
+        "theme T { Fake=#000000 }; Text a=new(0,0,1,1);",
+        R"(theme T {}; Button b=new(0,0,5,5){Text="b"}; wire b.Click=>Theme.Set(Bad);)",
+        "Text a=new(0,0,1,1); layout P(400,200,200) { b=new(2,2,1,1); };",
+        "Text a=new(0,0,1,1); layout P(400,200,200) { a=new(2,2,1,1); a=new(2,2,1,1); };",
+        "Text a=new(0,0,1,1); layout P(400,20,20) { grid(0,0,5,9,2,5){a}; };",
+        "Text a=new(0,0,1,1); layout P(400,20,20) { if(m.Visible){ a=new(0,0,1,1); } };",
+        "Text a=new(0,0,1,1); layout P(400,20,20,Inherit) { a=new(0,0,1,1); };",
+        "Text a=new(0,0,1,1); layout P(10,20,20){a=new(0,0,1,1);}; layout Q(10,20,20){a=new(0,0,1,1);};",
+        "percent load=101; Text a=new(0,0,1,1);",
+        "percent load=4; Text a=new(0,0,1,1){ Visible=load==101 };",
+        "int load=4; Progress a=new(0,0,1,1){ Value=load };",
+        "Progress a=new(0,0,1,1){ Change=Crossfade(20) };",
+        "Image a=new(0,0,1,1){ Change=Smooth(20) };",
+        "SearchBox a=new(0,0,1,1);",
+        R"(SearchBox a=new(0,0,5,5){Text="q"}; event Go; wire a.Click=>Go;)",
+        R"(SearchBox a=new(0,0,5,5){Text="q"}; Text b=new(0,0,5,5){ EmptyFor=a };)",
+        R"(Text a=new(0,0,5,5){Text="q",Filter=a};)",
+        R"(sprite s=new("sheet",0,0,1,1,#ffffff,65); Image a=new(0,0,1,1){Image="s"};)",
         "Text a=new(0,0,1,1); wire a.Click=>x;",
         "Text a=new(0,0,1,1){ Size=\"12\" };",
         "Text a=new(0,0,1,1){ Enter=Rise(0) };",
@@ -41,7 +60,8 @@ void malformed() {
 void motion() {
     for (auto m:{Motion::Fade,Motion::Rise,Motion::Drop,Motion::SlideLeft,Motion::SlideRight,
                  Motion::Zoom,Motion::Pop,Motion::Bounce,Motion::Shake,Motion::Lift,Motion::Press,
-                 Motion::Pulse,Motion::Float,Motion::Wipe,Motion::Underline,Motion::Grow}) {
+                 Motion::Pulse,Motion::Float,Motion::Wipe,Motion::Underline,Motion::Grow,
+                 Motion::Spring,Motion::Glide,Motion::ZoomOut,Motion::Smooth,Motion::Crossfade}) {
         for (float t:{-1.f,0.f,.25f,.5f,.8f,1.f,1.1f}) {
             auto p=evaluate(m,t);
             CHECK(std::isfinite(p.x+p.y+p.scale) && p.scale>0 && p.opacity>=0 && p.opacity<=1);
@@ -118,6 +138,179 @@ void launcher(const std::string& code) {
     CHECK(!ui.invoke("silent") && row(ui,"launch").bounds.y==449);
     CHECK(svg(first,{{"sheet","A&B.png"}})==out);
 }
+void adaptive(const std::string& code) {
+    Scene s(code);
+    auto& g=s.graph();
+    auto& ui=s.column();
+    auto submits=g.counter("submitted");
+    g.wire(s.event("Search"),submits.inc);
+    ui.update(1024,810);
+    auto id=row(ui,"search").id;
+    CHECK(s.layout()=="Desktop" && s.theme()=="Light");
+    auto first=s.sample(0,true);
+    CHECK(first.commands.front().color==0xf7f7f5);
+    auto passes=ui.stats().layoutPasses;
+    s.setTheme("Dark");
+    ui.update(1024,810);
+    CHECK(s.theme()=="Dark" && s.sample(0,true).commands.front().color==0x17181b);
+    CHECK(first.commands.front().color==0xf7f7f5 && ui.stats().layoutPasses==passes);
+    ui.update(1023,810);
+    CHECK(s.layout()=="Compact");
+    ui.update(420,810);
+    CHECK(s.layout()=="Phone" && row(ui,"launch").bounds.w==249);
+    CHECK(row(ui,"workshop").canFocus() && !ui.focus(id));
+    CHECK(ui.invoke("library"));
+    ui.update(420,810);
+    CHECK(!ui.invoke("workshop") && ui.focusSearch());
+    CHECK(ui.editText({EditKind::Compose,"樱",1,0}));
+    ui.update(420,810);
+    CHECK(!ui.focusSearch());
+    CHECK(g.read(s.text("search")).empty() && row(ui,"pickAlpine").canFocus());
+    auto preedit=s.sample(1,true);
+    CHECK(std::ranges::any_of(preedit.commands,[](const auto& cmd) {
+        return cmd.face==Face::Field && cmd.text=="樱" && cmd.color==0xf7f7f2;
+    }));
+    CHECK(ui.editText({EditKind::Insert,"樱"}));
+    ui.update(420,810);
+    CHECK(!ui.invoke("pickAlpine") && row(ui,"pickCherry").bounds.y==509);
+    CHECK(row(ui,"empty").bounds.h==0 && row(ui,"search").focused);
+    ui.route({InputKind::Enter});
+    ui.update(420,810);
+    CHECK(g.read(submits.value)==1);
+    CHECK(ui.editText({EditKind::SelectAll}) && ui.editText({EditKind::Insert,"missing"}));
+    ui.update(420,810);
+    CHECK(row(ui,"empty").bounds.h>0 && !ui.invoke("pickCherry"));
+    CHECK(ui.editText({EditKind::SelectAll}) && ui.editText({EditKind::Insert,"foRGe"}));
+    ui.update(850,570);
+    CHECK(row(ui,"search").id==id && row(ui,"search").focused && row(ui,"search").text=="foRGe");
+    CHECK(row(ui,"pickWorkshop").bounds.y==230 && !ui.invoke("pickCherry"));
+    CHECK(row(ui,"empty").bounds.h==0 && row(ui,"workshop").canFocus());
+    ui.route({InputKind::Down,100,250});
+    ui.route({InputKind::Up,100,250});
+    ui.update(420,810);
+    CHECK(!ui.focusSearch() && !ui.focus(id) && g.read(s.state("profile"))==2 && row(ui,"current").name=="机械工坊");
+    CHECK(ui.invoke("preferences"));
+    ui.update(420,810);
+    CHECK(row(ui,"themeMode").selected==true);
+    s.setTheme("Light");
+    CHECK(ui.invoke("themeMode"));
+    ui.update(420,810);
+    CHECK(s.theme()=="Dark"); // host request and click retained their order
+    CHECK(ui.invoke("themeMode"));
+    ui.update(420,810);
+    CHECK(s.theme()=="Light" && g.read(s.state("profile"))==2);
+    CHECK(ui.invoke("store"));
+    ui.update(420,810);
+    CHECK(row(ui,"percentLabel").text=="62%" && row(ui,"loading").bounds.h>0);
+    CHECK(s.sample(3600).animating && !s.sample(3600,true).animating);
+    CHECK(ui.invoke("details"));
+    ui.update(420,810);
+    CHECK(!row(ui,"transfer").bounds.h && !row(ui,"loading").bounds.h);
+    CHECK(ui.invoke("details"));
+    s.setProgress("download",100);
+    ui.update(420,810);
+    CHECK(row(ui,"percentLabel").text=="100%" && row(ui,"finished").bounds.h>0);
+    CHECK(!row(ui,"loading").bounds.h && !row(ui,"skeleton").bounds.h);
+    s.sample(3700);
+    CHECK(!s.sample(4800).animating);
+    for (int i=0;i<4;++i) {
+        bool rejected=false;
+        try {
+            if (!i) s.setTheme("neon");
+            else s.setProgress(i==1?"page":"download",i==1 ? 25 : i==2 ? 101 : -1);
+        } catch (const std::invalid_argument&) { rejected=true; }
+        CHECK(rejected);
+    }
+}
+void geometry(const std::string& code) {
+    Scene s(code);
+    auto& ui=s.column();
+    for (auto [w,h]:{std::pair{320,640},{390,844},{420,810},{600,720},{700,900},
+                       {850,570},{900,620},{1023,760},{1023,1023},{1024,820},{1440,900},{2160,1350}}) {
+        ui.update(w,h);
+        for (auto page:{"home","library","store","preferences"}) {
+            CHECK(ui.invoke(page));
+            const auto& rows=ui.update(w,h).rows;
+            for (const auto& a:rows) {
+                auto r=a.bounds;
+                CHECK(r.x>=0 && r.y>=0 && r.x+r.w<=w+.001f && r.y+r.h<=h+.001f);
+                if (!a.canFocus()) continue;
+                for (const auto& b:rows) {
+                    if (b.id<=a.id || !b.canFocus()) continue;
+                    auto t=b.bounds;
+                    if (r.x+r.w>t.x+.01f && t.x+t.w>r.x+.01f && r.y+r.h>t.y+.01f && t.y+t.h>r.y+.01f)
+                        throw std::runtime_error(s.layout()+": overlapping targets "+a.key+" "+b.key);
+                }
+            }
+        }
+    }
+}
+void transitions() {
+    Scene s(R"(view Tracks(400,180) {
+        theme Day { Ink=#112233, Accent=#123456 };
+        theme Night { Ink=#668899 };
+        int i=0;
+        percent load=20;
+        sprite a=new("atlas",0,0,10,10,#ffffff,6);
+        sprite b=new("atlas",10,0,10,10);
+        string[] photos=["a","b"];
+        Image photo=new(0,10,30,30){ Image=photos[i], Change=Crossfade(100) };
+        Progress bar=new(0,50,100,12){ Value=load, Change=Smooth(200) };
+        Button next=new(0,100,110,50){ Text="Next" };
+        wire next.Click=>i.Next(2);
+        wire next.Click=>Theme.Set(Night);
+        layout Smaller(390,200,180) {
+            photo=new(170,10,30,30,Right);
+            bar=new(0,50,100,12,Stretch);
+            next=new(0,100,110,50,Left);
+        };
+    })");
+    auto& ui=s.column();
+    ui.update(350,180);
+    CHECK(row(ui,"bar").bounds.w==250 && row(ui,"photo").bounds.x==320 && row(ui,"next").bounds.x==0);
+    ui.update(400,180);
+    auto width=[](const Picture& p) {
+        for (auto& cmd:p.commands) if (cmd.bounds.y==50 && cmd.color==0xffe41c) return cmd.bounds.w;
+        throw std::runtime_error("progress missing");
+    };
+    auto start=s.sample(0);
+    CHECK(start.commands[1].sprite.key==0xffffff && start.commands[1].sprite.tolerance==6);
+    CHECK(start.commands[3].color==0x123456 && !start.animating);
+    s.setProgress("load",80);
+    CHECK(ui.invoke("next"));
+    ui.update(400,180);
+    CHECK(width(s.sample(10))==20);
+    auto mid=s.sample(60);
+    CHECK(mid.animating && mid.commands[1].opacity==.5f && mid.commands[2].opacity==.5f);
+    CHECK(mid.commands[1].sprite.source.x==0 && mid.commands[2].sprite.source.x==10);
+    CHECK(width(s.sample(110))==50);
+    s.setProgress("load",10);
+    ui.update(400,180);
+    CHECK(width(s.sample(110))==50);
+    auto end=s.sample(310);
+    CHECK(width(end)==10 && !end.animating && end.commands[1].sprite.source.x==10);
+    CHECK(ui.invoke("next"));
+    ui.update(400,180);
+    auto reduced=s.sample(320,true);
+    CHECK(!reduced.animating && reduced.commands[1].sprite.source.x==0 && !s.sample(330).animating);
+}
+void replayAdaptive(const std::string& code) {
+    Scene first(code), second(code);
+    auto& ui=first.column();
+    ui.record(true);
+    ui.update(420,810);
+    first.setTheme("Dark");
+    first.setProgress("download",81);
+    CHECK(ui.invoke("library"));
+    ui.update(420,810);
+    CHECK(ui.focus(row(ui,"search").id));
+    CHECK(ui.editText({EditKind::Insert,"原版"}));
+    ui.update(850,570);
+    second.column().replay(first.graph().stopRecording());
+    CHECK(second.layout()=="Compact" && second.theme()=="Dark");
+    CHECK(second.graph().read(second.state("download"))==81);
+    CHECK(svg(first.sample(1200,true))==svg(second.sample(1200,true)));
+}
 void replay(const std::string& code) {
     Scene a(code), b(code);
     auto& ui=a.column();
@@ -142,6 +335,10 @@ int main(int argc,char** argv) try {
     motion();
     launcher(code);
     replay(code);
+    adaptive(code);
+    geometry(code);
+    transitions();
+    replayAdaptive(code);
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

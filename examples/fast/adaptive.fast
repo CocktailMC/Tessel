@@ -1,0 +1,39 @@
+using Tessel.Fast;
+
+view Profiles(720, 320) {
+    theme Day { Background = #f4f3ed, Surface = #ffffff };
+    theme Night {
+        Background = #17181b, Surface = #292a30, Ink = #f7f7f2,
+        Muted = #b9bdc4, Focus = #82bafe, Border = #62646a
+    };
+    int choice = 0;
+    string[] names = ["高山生存", "樱庭物语", "机械工坊"];
+    event Open;
+
+    Text title = new(28, 24, 360, 50) { Text = "实例库", Face = Bold, Size = 30 };
+    Switch dark = new(555, 30, 137, 32) { Text = "深色", Size = 18, Selected = Theme == Night };
+    SearchBox query = new(28, 94, 664, 48) { Text = "按名字筛选" };
+    Chip alpine = new(28, 164, 208, 52) { Text = "高山生存", Filter = query, Selected = choice == 0 };
+    Chip petal = new(256, 164, 208, 52) { Text = "樱庭物语", Filter = query, Selected = choice == 1 };
+    Chip bench = new(484, 164, 208, 52) { Text = "机械工坊", Filter = query, Selected = choice == 2 };
+    Text none = new(28, 164, 664, 52) { Text = "没有匹配的实例", Ink = Theme.Muted, EmptyFor = query };
+    Link current = new(28, 246, 400, 50) { Text = names[choice], Icon = Cube, Hover = Lift(140), Enter = Glide(260) };
+
+    wire dark.Click => Theme.Next();
+    wire alpine.Click => choice.Set(0);
+    wire petal.Click => choice.Set(1);
+    wire bench.Click => choice.Set(2);
+    wire current.Click => Open;
+
+    layout Narrow(639, 360, 420) {
+        title = new(20, 16, 152, 48, 25, Left);
+        dark = new(217, 24, 123, 30, 16, Right);
+        query = new(20, 82, 320, 48, Stretch);
+        grid(20, 150, 320, 48, 1, 12, 18) { alpine, petal, bench };
+        none = new(20, 150, 320, 48, 18, Stretch);
+        current = new(20, 340, 320, 48, 20, Stretch);
+    };
+    layout Wide(16384, 720, 320, Inherit) {
+        grid(28, 164, 664, 52, 3, 20, Center) { alpine, petal, bench };
+    };
+}

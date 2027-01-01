@@ -54,6 +54,12 @@ def verify(root):
     fast = run(tools / ("tessel-fast" + suffix), sample, "--set", "runtime", "Java 25",
                "--click", "cherry", "--svg", stdout=subprocess.PIPE)
     assert b"Java 25" in fast.stdout and "樱庭物语".encode() in fast.stdout
+    phone = run(tools / ("tessel-fast" + suffix), sample, "--theme", "Dark", "--size", "420", "810",
+                "--click", "library", "--query", "search", "forge", "--svg", stdout=subprocess.PIPE)
+    assert b"#17181b" in phone.stdout and "机械工坊".encode() in phone.stdout
+    assert "高山生存".encode() not in phone.stdout
+    run(tools / ("tessel-fast" + suffix), sample.with_name("adaptive.fast"), "--size", "360", "420",
+        "--click", "dark", "--query", "query", "樱", "--click", "petal")
     pick(tools / "flow_cpp")
     run(tools / ("search_list" + suffix), "--verify")
     if c23 == "1":

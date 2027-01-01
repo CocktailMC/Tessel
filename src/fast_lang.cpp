@@ -9,18 +9,21 @@ namespace tessel::fast::internal {
 bool Widget::button() const {
     using enum Kind;
     return kind==Button || kind==Primary || kind==Tab || kind==IconButton ||
-           kind==Choice || kind==Card || kind==Switch || kind==Avatar || kind==Link;
+           kind==Disclosure || kind==MenuItem || kind==Chip || kind==Choice || kind==Card || kind==Switch || kind==Avatar || kind==Link;
 }
 
 namespace {
 constexpr std::string_view types[]={
     "Text","Rule","Panel","Image","Button","Tab","IconButton","Primary","Choice",
-    "Card","Status","Badge","Avatar","Progress","Switch","Ruler","Marker","Link"
+    "Card","Status","Badge","Avatar","Progress","Switch","Ruler","Marker","Link",
+    "SearchBox","Disclosure","MenuItem","Chip","Toast","Spinner","Skeleton"
 };
 constexpr std::string_view motions[]={
     "None","Fade","Rise","Drop","SlideLeft","SlideRight","Zoom","Pop","Bounce",
-    "Shake","Lift","Press","Pulse","Float","Wipe","Underline","Grow"
+    "Shake","Lift","Press","Pulse","Float","Wipe","Underline","Grow","Spring","ZoomOut","Glide","Crossfade","Smooth"
 };
+constexpr std::string_view roles[]={"Background","Ink","Surface","Muted","Accent","OnAccent","Border","Focus","Success"};
+constexpr std::string_view anchors[]={"Center","Left","Right","Stretch"};
 constexpr std::string_view faces[]={"Normal","Bold","Display","Serif","Mono"};
 constexpr std::string_view icons[]={"Play","Folder","Sliders","Bell","Cube","Left","Right",
     "Arrow","Check","Down","Plus","Star","Coffee","Chip","Puzzle","Grid","Settings"};
@@ -91,7 +94,8 @@ class Parser {
         } else {
             kind=Token::Symbol;
             token+=take();
-            if (token=="=" && (peek()=='=' || peek()=='>')) token+=take();
+            if ((token=="!" && peek()=='=') || (token=="&" && peek()=='&')) token+=take();
+            else if (token=="=" && (peek()=='=' || peek()=='>')) token+=take();
         }
     }
     bool accept(std::string_view s) {
@@ -146,13 +150,126 @@ class Parser {
     }
     Binding binding(bool field=false) {
         if (kind==Token::String) return {literal(),{},{}};
-        if (field && p.strings.contains(token)) return {{},{},word()};
+        if (field && (p.strings.contains(token) || p.progress.contains(token))) return {{},{},word()};
         if (!p.tables.contains(token)) fail("expected string or string[] lookup");
         auto table=word(); want("["); auto key=state(); want("]");
         return {{},table,key};
     }
+    Index themeName() {
+        auto it=std::ranges::find(p.themes,token,&Palette::name);
+        if (it==p.themes.end()) fail("unknown theme '"+token+"'");
+        word();
+        return it-p.themes.begin();
+    }
     Condition condition() {
-        auto key=state(); want("=="); return {key,number()};
+        bool percent=p.progress.contains(token);
+        auto key=percent ? word() : state();
+        bool negate=accept("!=");
+        if (!negate) want("==");
+        auto n=key=="Theme" && !p.themes.empty() && kind==Token::Word ? themeName() : number(0,percent ? 100 : 16384);
+        return {key,n,negate};
+    }
+    void paint(Tone& role,std::uint32_t& value) {
+        if (!p.themes.empty() && accept("Theme")) {
+            want("."); role=symbol<Tone>(roles);
+        } else {
+            role=Tone::Fixed;
+            value=color();
+        }
+    }
+    void theme() {
+        if (p.themes.empty()) {
+            if (!names.insert("Theme").second) fail("Theme is already declared");
+            p.initial["Theme"]=0;
+        }
+        Palette palette;
+        palette.name=declare();
+        std::set<Tone> seen;
+        want("{");
+        while (!accept("}")) {
+            auto role=symbol<Tone>(roles);
+            if (!seen.insert(role).second) fail("duplicate theme color");
+            want("=");
+            palette.rgb.at(std::size_t(role))=color();
+            if (!accept(",")) { want("}"); break; }
+        }
+        maximum["Theme"]=Index(p.themes.size());
+        p.themes.push_back(palette);
+    }
+    void layout() {
+        Layout l{};
+        l.name=declare();
+        want("("); l.maxWidth=number(1); want(","); l.width=number(1); want(","); l.height=number(1);
+        if (accept(",")) {
+            if (accept("Portrait")) l.portrait=true;
+            else {
+                want("Inherit");
+                if (l.width!=p.width || l.height!=p.height) fail("Inherit requires the original view dimensions");
+                l.inherit=true;
+            }
+        }
+        want(")"); want("{");
+        for (auto& other:p.layouts)
+            if (other.maxWidth==l.maxWidth && other.portrait==l.portrait) fail("ambiguous breakpoint");
+        std::set<std::size_t> used;
+        auto place=[&](Placement& spec) {
+            auto it=std::ranges::find(p.widgets,token,&Widget::key);
+            if (it==p.widgets.end()) fail("unknown layout item '"+token+"'");
+            std::size_t index=it-p.widgets.begin();
+            if (!used.insert(index).second) fail("layout item placed twice");
+            spec.rows.push_back(index);
+            word();
+        };
+        std::optional<std::size_t> guard;
+        for (;;) {
+            if (accept("}")) {
+                if (!guard) break;
+                guard.reset();
+                continue;
+            }
+            if (accept("if")) {
+                if (guard) fail("nested placement guard");
+                want("(");
+                auto it=std::ranges::find(p.widgets,token,&Widget::key);
+                if (it==p.widgets.end()) fail("unknown visibility source");
+                guard=it-p.widgets.begin();
+                word(); want("."); want("Visible"); want(")"); want("{");
+                continue;
+            }
+            Placement spec{};
+            spec.guard=guard;
+            bool grid=accept("grid");
+            if (!grid) { place(spec); want("="); want("new"); }
+            want("("); spec.bounds=rectangle();
+            if (grid) {
+                want(","); spec.columns=number(1,256);
+                want(","); spec.gap=number();
+                spec.anchor=Anchor::Stretch;
+            }
+            if (accept(",")) {
+                if (kind==Token::Word) spec.anchor=symbol<Anchor>(anchors);
+                else {
+                    spec.size=number(1,256);
+                    if (accept(",")) spec.anchor=symbol<Anchor>(anchors);
+                }
+            }
+            want(")");
+            if (grid) {
+                want("{");
+                do place(spec); while (accept(","));
+                want("}");
+            }
+            if (spec.size) for (auto i:spec.rows)
+                if (p.widgets[i].kind==Kind::SearchBox) fail("set SearchBox size on its declaration");
+            auto b=spec.bounds;
+            auto rows=(spec.rows.size()+spec.columns-1)/spec.columns;
+            if (b.x+b.w>l.width || b.y+b.h*rows+spec.gap*(rows-1)>l.height ||
+                b.w<=spec.gap*(spec.columns-1)) fail("invalid track size or layout outside canvas");
+            want(";");
+            l.groups.push_back(std::move(spec));
+        }
+        if (l.groups.empty()) fail("empty layout");
+        p.layouts.push_back(std::move(l));
     }
     Transition animation() {
         auto effect=symbol<Motion>(motions);
@@ -173,18 +290,34 @@ class Parser {
             else if (name=="Image" && (w.kind==Kind::Image || w.kind==Kind::Card || w.kind==Kind::Avatar))
                 w.image=binding();
             else if (name=="Icon") w.icon=icons[symbol<unsigned>(icons)];
-            else if (name=="Ink") w.ink=color();
-            else if (name=="Paper") w.paper=color();
-            else if (name=="Accent") w.accent=color();
+            else if (name=="Ink") paint(w.foreground,w.ink);
+            else if (name=="Paper") paint(w.background,w.paper);
+            else if (name=="Accent") paint(w.highlight,w.accent);
             else if (name=="Size") w.size=number(1,256);
             else if (name=="Radius") w.radius=number(0,512);
-            else if (name=="Value" && w.kind==Kind::Progress) w.value=number(0,100);
+            else if (name=="Value" && w.kind==Kind::Progress) {
+                if (kind==Token::Word && p.progress.contains(token)) w.progress=word();
+                else w.value=number(0,100);
+            }
+            else if (name=="Filter") w.filter=word();
+            else if (name=="EmptyFor") w.emptyFor=word();
+            else if (name=="Change") {
+                w.change=animation();
+                if (!(w.kind==Kind::Image && w.change.motion==Motion::Crossfade) &&
+                    !(w.kind==Kind::Progress && w.change.motion==Motion::Smooth))
+                    fail("Change requires Image/Crossfade or Progress/Smooth");
+            }
             else if (name=="Center") {
                 w.center=accept("true");
                 if (!w.center) want("false");
             }
             else if (name=="Face") w.face=symbol<Face>(faces);
-            else if (name=="Visible") w.visible=condition();
+            else if (name=="Visible") {
+                do {
+                    if (w.visible.size()>=8) fail("too many visibility conditions");
+                    w.visible.push_back(condition());
+                } while (accept("&&"));
+            }
             else if (name=="Selected" && w.button()) w.selected=condition();
             else if (name=="Enter") w.enter=animation();
             else if (name=="Hover" && w.button()) w.hover=animation();
@@ -195,14 +328,29 @@ class Parser {
     void wire() {
         Wire w;
         w.line=row; w.column=column;
-        w.source=word(); want("."); want("Click"); want("=>"); w.target=word();
+        w.source=word(); want(".");
+        auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
+        want(src!=p.widgets.end() && src->kind==Kind::SearchBox ? "Submit" : "Click");
+        want("=>"); w.target=word();
         if (accept(".")) {
             if (token!="Set" && token!="Next" && token!="Previous") fail("expected Set, Next or Previous");
-            w.action=word(); want("("); w.value=number(w.action=="Set" ? 0 : 1); want(")");
+            w.action=word(); want("(");
+            if (w.target=="Theme" && !p.themes.empty()) {
+                w.value=w.action=="Set" ? themeName() : Index(p.themes.size());
+            } else w.value=number(w.action=="Set" ? 0 : 1);
+            want(")");
         }
         p.wires.push_back(w);
     }
     void declaration() {
+        if (accept("theme")) {
+            if (!p.widgets.empty() || !p.wires.empty()) fail("declare themes before controls and wires");
+            theme(); return;
+        }
+        if (accept("layout")) { layout(); return; }
+        if (accept("percent")) {
+            auto id=declare(); want("="); p.progress[id]=number(0,100); return;
+        }
         if (accept("wire")) { wire(); return; }
         if (accept("Background")) { want("="); p.background=color(); return; }
         if (accept("event")) { p.events.push_back(declare()); return; }
@@ -223,7 +371,14 @@ class Parser {
         }
         if (accept("sprite")) {
             auto id=declare(); want("="); want("new"); want("(");
-            auto asset=literal(); want(","); p.sprites[id]={asset,rectangle()}; want(")");
+            auto asset=literal(); want(",");
+            auto& sprite=p.sprites[id];
+            sprite={asset,rectangle()};
+            if (accept(",")) {
+                sprite.key=color();
+                want(","); sprite.tolerance=number(0,64);
+            }
+            want(")");
             return;
         }
         Widget w{};
@@ -231,11 +386,18 @@ class Parser {
         w.kind=symbol<Kind>(types);
         w.key=declare();
         w.paper=p.background;
+        if (w.kind==Kind::SearchBox) w.size=16;
+        if (w.kind==Kind::Chip || w.kind==Kind::MenuItem || w.kind==Kind::Toast ||
+            w.kind==Kind::SearchBox || w.kind==Kind::Skeleton) w.background=Tone::Surface;
         want("="); want("new"); want("(");
         w.bounds=rectangle(); want(")");
         if (w.bounds.x+w.bounds.w>p.width || w.bounds.y+w.bounds.h>p.height)
             fail("bounds exceed design surface");
         if (accept("{")) style(w);
+        if (w.kind==Kind::SearchBox && (w.text.literal.empty() || w.enter.duration))
+            fail("SearchBox requires a fixed accessible label and no entrance transform");
+        if (w.enter.motion==Motion::Crossfade || w.enter.motion==Motion::Smooth)
+            fail("use this motion with Change");
         if (w.hover.motion!=Motion::None && w.hover.motion!=Motion::Lift && w.hover.motion!=Motion::Press &&
             w.hover.motion!=Motion::Underline && w.hover.motion!=Motion::Grow && w.hover.motion!=Motion::Shake &&
             w.hover.motion!=Motion::Pulse && w.hover.motion!=Motion::Float && w.hover.motion!=Motion::Bounce)
@@ -249,11 +411,14 @@ class Parser {
         p.widgets.push_back(std::move(w));
     }
     void check() {
+        std::ranges::sort(p.layouts,[](const Layout& a,const Layout& b) {
+            return a.maxWidth==b.maxWidth ? a.portrait>b.portrait : a.maxWidth<b.maxWidth;
+        });
         std::set<std::pair<std::string,std::string>> edges;
         for (const auto& w:p.wires) {
             row=w.line; column=w.column;
             auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
-            if (src==p.widgets.end() || !src->button()) fail("no Click output on '"+w.source+"'");
+            if (src==p.widgets.end() || (!src->button() && src->kind!=Kind::SearchBox)) fail("no Click output on '"+w.source+"'");
             if (!edges.emplace(w.source,w.target).second) fail("duplicate wire");
             if (w.action.empty()) {
                 if (std::ranges::find(p.events,w.target)==p.events.end()) fail("expected event target '"+w.target+"'");
@@ -265,6 +430,17 @@ class Parser {
         }
         for (const auto& w:p.widgets) {
             row=w.line; column=w.column;
+            if (!w.filter.empty() || !w.emptyFor.empty()) {
+                if (!w.filter.empty() && !w.emptyFor.empty()) fail("Filter conflicts with EmptyFor");
+                if (!w.filter.empty() && (w.text.literal.empty() || !w.detail.table.empty()))
+                    fail("Filter requires a literal caption and detail");
+                auto& target=w.filter.empty() ? w.emptyFor : w.filter;
+                if (!w.emptyFor.empty() && std::ranges::find(p.widgets,target,&Widget::filter)==p.widgets.end())
+                    fail("EmptyFor requires at least one filtered widget");
+                auto src=std::ranges::find(p.widgets,target,&Widget::key);
+                if (src==p.widgets.end() || src->kind!=Kind::SearchBox || w.kind==Kind::SearchBox)
+                    fail("expected a SearchBox");
+            }
             for (auto b:{&w.text,&w.detail,&w.note,&w.image}) {
                 if (!b->table.empty() && std::size_t(maximum.at(b->state))>=p.tables.at(b->table).size())
                     fail(w.key+": possible index outside '"+b->table+"'");

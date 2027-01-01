@@ -1,4 +1,5 @@
 #include "fast_internal.hpp"
+#include "editor.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -30,6 +31,11 @@ Pose evaluate(Motion m,float t) {
     case Wipe: p.reveal=ease; break;
     case Underline: p.underline=ease; break;
     case Grow: p.scale=1+.035f*ease; break;
+    case Spring: p.scale=1-.24f*k*k*std::cos(3*pi*t); p.opacity=ease; break;
+    case ZoomOut: p.scale=1+.15f*k*k; p.opacity=ease; break;
+    case Glide: p.x=-28*k*k; p.y=18*k*k; p.opacity=ease; break;
+    case Crossfade: p.opacity=t*t*(3-2*t); break;
+    case Smooth: p.reveal=t*t*(3-2*t); break;
     }
     return p;
 }
@@ -38,26 +44,34 @@ namespace {
 struct Track {
     float start=0, end=0;
     std::uint64_t changed=0;
-    float update(std::uint64_t time, bool target, Transition transition, bool snap, bool& running) {
+    float update(std::uint64_t time, float target, Transition transition, bool snap, bool& running) {
         auto current=[&] {
             auto elapsed=time-changed;
             if (!transition.duration || elapsed>=std::uint64_t(transition.duration+transition.delay)) return end;
             if (elapsed<=std::uint64_t(transition.delay)) return start;
-            return std::lerp(start,end,float(elapsed-transition.delay)/transition.duration);
+            float t=float(elapsed-transition.delay)/transition.duration;
+            if (transition.motion==Motion::Smooth) t=evaluate(Motion::Smooth,t).reveal;
+            return std::lerp(start,end,t);
         };
-        if (snap) start=end=float(target);
-        if (end!=float(target)) { start=current(); end=float(target); changed=time; }
+        if (snap) start=end=target;
+        if (end!=target) { start=current(); end=target; changed=time; }
         auto result=current();
         running|=result!=end;
         return result;
     }
 };
 struct Player {
-    Track hover, selection;
+    Track hover, selection, progress;
     bool shown=false;
     std::uint64_t entry=0;
-    std::string image;
+    std::string image, prior;
+    std::uint64_t swapped=0;
 };
+std::string folded(std::string value) {
+    for (auto& c:value) if (c>='A' && c<='Z') c=char(c+'a'-'A');
+    return value;
+}
+
 template<class T>
 EventOut<T> join(Graph& g, std::string key, std::vector<EventOut<T>> pins) {
     if (pins.empty()) return g.events<T>(key+"/empty");
@@ -87,14 +101,115 @@ struct Scene::Impl {
     std::map<std::string,EventOut<Unit>> outputs;
     std::vector<Player> players;
     std::optional<std::uint64_t> last;
+    std::optional<EventOut<Index>> themeInput;
+    std::vector<Widget> styled;
+    Palette colors;
+    Index currentTheme=-1;
+    int lastWidth=-1,lastHeight=-1;
+    std::size_t capacity=0;
+
+    void appearance(const Snapshot& snapshot,const Layout* l,float s) {
+        Index id=themeInput ? g.read(values.at("Theme")) : 0;
+        if (id==currentTheme && lastWidth==snapshot.width && lastHeight==snapshot.height) return;
+        styled=p.widgets;
+        if (themeInput) colors=p.themes.at(id);
+        else colors.rgb[0]=p.background;
+        if (l) for (const auto& group:l->groups) for (auto i:group.rows) {
+            auto& w=styled[i];
+            w.bounds=group.bounds;
+            if (group.size) w.size=group.size;
+            w.bounds.w=(group.bounds.w-group.gap*(group.columns-1))/group.columns;
+            if (group.anchor==Anchor::Stretch && s>0)
+                w.bounds.w+=std::max(0.f,snapshot.width/s-l->width)/group.columns;
+        }
+        for (auto& w:styled) {
+            if (w.foreground!=Tone::Fixed) w.ink=colors[w.foreground];
+            if (w.highlight!=Tone::Fixed) w.accent=colors[w.highlight];
+            if (w.background!=Tone::Fixed && (themeInput || w.background!=Tone::Background))
+                w.paper=colors[w.background];
+        }
+        currentTheme=id; lastWidth=snapshot.width; lastHeight=snapshot.height;
+    }
+
+    using Flag=ValueOut<bool>;
+    Flag combine(Flag a,Flag b,std::string name,bool either=false) {
+        auto op=g.combine<bool,bool,bool>(std::move(name),[either](bool l,bool r){ return either ? l||r : l&&r; });
+        g.wire(a,op.left); g.wire(b,op.right);
+        return op.out;
+    }
+    void visibility() {
+        std::map<std::string,std::vector<Flag>> hits;
+        std::map<std::string,Flag> empty;
+        // Build result rows first so an empty state can depend on the same predicates.
+        for (bool second:{false,true}) for (const auto& w:p.widgets) {
+            if (second==w.emptyFor.empty()) continue;
+            std::optional<Flag> show;
+            int seq=0;
+            auto require=[&](Flag condition) {
+                if (!show) show=condition;
+                else show=combine(*show,condition,w.key+"/and"+std::to_string(seq++));
+            };
+            for (const auto& match:w.visible) {
+                auto test=g.map<Index,bool>(w.key+"/visible"+std::to_string(seq++),
+                    [match](Index value){return match.matches(value);});
+                g.wire(values.at(match.state),test.in);
+                require(test.out);
+            }
+            if (!w.filter.empty()) {
+                auto test=g.map<std::string,bool>(w.key+"/filter",
+                    [haystack=folded(w.text.literal+" "+w.detail.literal)](const auto& query) {
+                        return haystack.find(folded(query))!=std::string::npos;
+                    });
+                g.wire(strings.at(w.filter),test.in);
+                require(test.out);
+                hits[w.filter].push_back(*show);
+            }
+            if (second) {
+                if (!empty.contains(w.emptyFor)) {
+                    auto& matches=hits.at(w.emptyFor);
+                    std::string prefix=w.emptyFor+"/result";
+                    int n=0;
+                    while (matches.size()>1) {
+                        std::vector<Flag> next;
+                        for (std::size_t i=0;i<matches.size();i+=2)
+                            next.push_back(i+1==matches.size() ? matches[i] :
+                                combine(matches[i],matches[i+1],prefix+std::to_string(n++),true));
+                        matches=std::move(next);
+                    }
+                    auto none=g.map<bool,bool>(prefix+"Empty",[](bool b){return !b;});
+                    g.wire(matches.front(),none.in);
+                    empty.emplace(w.emptyFor,none.out);
+                }
+                require(empty.at(w.emptyFor));
+            }
+            if (show) {
+                auto height=g.map<bool,float>(w.key+"/visibility",[h=w.bounds.h](bool on){return on?h:0.f;});
+                g.wire(*show,height.in);
+                view.bindHeight(w.key,height.out);
+            }
+        }
+    }
 
     explicit Impl(std::string_view code) : p(parse(code)), players(p.widgets.size()) {
         for (const auto& [id,text]:p.strings) strings.emplace(id,g.source("fast/strings/"+id,text));
+        for (const auto& [id,value]:p.progress) {
+            auto source=g.source("fast/percent/"+id,value);
+            values.emplace(id,source);
+            auto caption=g.map<Index,std::string>("fast/format/"+id,[](Index n) {
+                return std::to_string(n)+"%";
+            });
+            g.wire(source,caption.in);
+            strings.emplace(id,caption.out);
+        }
         std::map<std::string,EventOut<Unit>> clicks;
         std::map<std::string,ValueIn<std::string>> captions;
         for (const auto& w:p.widgets) {
             RowStyle style{w.bounds.h,w.size,w.ink};
-            if (w.button()) clicks.emplace(w.key,view.button(w.key,w.text.literal,style).activate);
+            if (w.kind==Kind::SearchBox) {
+                auto box=view.searchBox(w.key,w.text.literal,{},style);
+                strings.emplace(w.key,box.value);
+                clicks.emplace(w.key,box.submit);
+            } else if (w.button()) clicks.emplace(w.key,view.button(w.key,w.text.literal,style).activate);
             else if (w.text.state.empty()) view.text(w.key,w.text.literal,style);
             else captions.emplace(w.key,view.textLabel(w.key,style));
         }
@@ -108,8 +223,13 @@ struct Scene::Impl {
             actions[w.target].push_back(op.out);
         }
         for (const auto& name:p.events) outputs.emplace(name,join(g,"fast/out/"+name,events[name]));
+        if (!p.themes.empty()) {
+            themeInput=g.events<Index>("fast/themeRequest");
+            actions["Theme"].push_back(*themeInput);
+        }
         for (const auto& [id,initial]:p.initial) {
             auto state=g.fold<Index,Index>("fast/state/"+id,initial,[this](Index old,Index op) {
+                if (op<0) return -(op+1); // a host theme request
                 const auto& w=p.wires.at(op);
                 if (w.action=="Set") return w.value;
                 return (old+(w.action=="Next" ? 1 : w.value-1))%w.value;
@@ -117,18 +237,12 @@ struct Scene::Impl {
             g.wire(join(g,"fast/input/"+id,actions[id]),state.in,Policy::Immediate);
             values.emplace(id,state.value);
         }
+        visibility();
         for (const auto& w:p.widgets) {
             if (!w.selected.state.empty()) {
-                auto match=g.map<Index,bool>(w.key+"/matches",[n=w.selected.value](Index i){return i==n;});
+                auto match=g.map<Index,bool>(w.key+"/matches",[match=w.selected](Index i){return match.matches(i);});
                 g.wire(values.at(w.selected.state),match.in);
                 view.bindSelected(w.key,match.out);
-            }
-            if (!w.visible.state.empty()) {
-                auto height=g.map<Index,float>(w.key+"/visibility",[match=w.visible.value,h=w.bounds.h](Index i) {
-                    return i==match ? h : 0.f;
-                });
-                g.wire(values.at(w.visible.state),height.in);
-                view.bindHeight(w.key,height.out);
             }
             if (w.text.table.empty() && !w.text.state.empty()) {
                 auto port=strings.at(w.text.state);
@@ -144,35 +258,39 @@ struct Scene::Impl {
             }
         }
         view.setLayout([this](int width,int height,std::span<ct_rect> bounds) {
-            if (bounds.size()!=p.widgets.size()) throw std::logic_error("Fast owns its view rows");
-            auto s=scale(width,height);
-            auto dx=std::max(0.f,(width-s*p.width)/2),dy=std::max(0.f,(height-s*p.height)/2);
-            for (std::size_t i=0;i<bounds.size();++i) {
-                auto b=p.widgets[i].bounds;
-                bounds[i]=bounds[i].h ? ct_rect{dx+s*b.x,dy+s*b.y,s*b.w,s*b.h} : ct_rect{};
-            }
+            arrange(p,width,height,bounds);
         });
     }
-    float scale(int w,int h) const { return std::min(float(w)/p.width,float(h)/p.height); }
     std::string lookup(const Binding& b) const {
         return b.table.empty() ? b.literal : p.tables.at(b.table).at(g.read(values.at(b.state)));
     }
-    Picture sample(std::uint64_t now,bool reduce) {
+    Picture sample(std::uint64_t now,bool reduce,const std::function<int(int,char32_t,char32_t)>& measure) {
         const auto& snapshot=view.snapshot();
         if (snapshot.rows.size()!=p.widgets.size() || snapshot.frame!=g.frame())
             throw std::logic_error("update the Fast column before sampling");
         if (last && now<*last) throw std::invalid_argument("Fast clock moved backwards");
-        auto s=scale(snapshot.width,snapshot.height);
+        auto layout=choose(p,snapshot.width,snapshot.height);
+        auto s=scale(p,layout,snapshot.width,snapshot.height);
+        appearance(snapshot,layout,s);
         Picture pic{snapshot.width,snapshot.height,false,{}};
-        pic.commands.push_back({Command::Kind::Box,{0,0,float(pic.width),float(pic.height)},p.background});
+        pic.commands.reserve(capacity);
+        pic.commands.push_back({Command::Kind::Box,{0,0,float(pic.width),float(pic.height)},colors[Tone::Background]});
         for (std::size_t i=0;i<players.size();++i) {
-            const auto& w=p.widgets[i];
+            const auto& w=styled[i];
             const auto& r=snapshot.rows[i];
             auto& a=players[i];
             if (r.bounds.w<=0 || r.bounds.h<=0) { a={}; continue; }
             auto key=lookup(w.image);
             bool selected=r.selected.value_or(false);
-            if (!a.shown || key!=a.image) { a.entry=last ? now : 0; a.image=key; }
+            if (!a.shown || key!=a.image) {
+                if (a.shown && w.change.motion==Motion::Crossfade && !reduce) {
+                    a.prior=a.image;
+                    a.swapped=now;
+                } else a.entry=last ? now : 0;
+                a.image=key;
+            }
+            auto target=w.progress.empty() ? w.value : g.read(values.at(w.progress));
+            auto progress=a.progress.update(now,float(target)/100,w.change,!a.shown || reduce,pic.animating);
             auto hover=a.hover.update(now,r.hovered,w.hover,reduce,pic.animating);
             auto selection=a.selection.update(now,selected,{Motion::Underline,180,0},!a.shown || reduce,pic.animating);
             a.shown=true;
@@ -190,8 +308,30 @@ struct Scene::Impl {
             if (r.pressed && !reduce) pose.scale*=.97f;
             Item item{r.bounds,r.text,lookup(w.detail),lookup(w.note),key.empty() ? Sprite{} : p.sprites.at(key),
                       selected,r.focused,r.pressed,hover,selection,pose};
-            render(pic,w,item,s);
+            item.row=&r; item.measure=&measure;
+            if (r.focused && r.editor) item.drag=detail::TextDrag::held(view);
+            item.progress=progress;
+            if (!reduce && (w.kind==Kind::Spinner || w.kind==Kind::Skeleton)) {
+                item.phase=float(now%1200)/1200;
+                pic.animating=true;
+            }
+            if (!a.prior.empty()) {
+                auto since=now-a.swapped;
+                if (reduce || since>=std::uint64_t(w.change.delay+w.change.duration)) a.prior.clear();
+                else {
+                    auto old=item;
+                    old.image=p.sprites.at(a.prior);
+                    auto t=std::max(0.f,float(since)-w.change.delay)/w.change.duration;
+                    auto alpha=evaluate(Motion::Crossfade,t).opacity;
+                    old.pose.opacity*=1-alpha;
+                    render(pic,w,old,s,colors);
+                    item.pose.opacity*=alpha;
+                    pic.animating=true;
+                }
+            }
+            render(pic,w,item,s,colors);
         }
+        capacity=std::max(capacity,pic.commands.size());
         last=now;
         return pic;
     }
@@ -200,10 +340,32 @@ struct Scene::Impl {
 Scene::Scene(std::string_view source) : impl(std::make_unique<Impl>(source)) {}
 Scene::~Scene()=default;
 const std::string& Scene::name() const { return impl->p.name; }
+void Scene::setTheme(std::string_view name) {
+    auto& all=impl->p.themes;
+    auto it=std::ranges::find(all,name,&Palette::name);
+    if (it==all.end()) throw std::invalid_argument("unknown theme: "+std::string(name));
+    graph().emit(*impl->themeInput,-Index(it-all.begin())-1);
+}
+std::string Scene::theme() const {
+    return impl->themeInput ? impl->p.themes.at(impl->g.read(state("Theme"))).name : "Default";
+}
+std::string Scene::layout() const {
+    auto& snapshot=impl->view.snapshot();
+    auto l=choose(impl->p,snapshot.width,snapshot.height);
+    return l ? l->name : "Default";
+}
+void Scene::setProgress(std::string_view name,int percent) {
+    if (percent<0 || percent>100 || !impl->p.progress.contains(std::string(name)))
+        throw std::invalid_argument("expected declared percent field and value 0..100");
+    graph().set(state(name),Index(percent));
+}
 Column& Scene::column() { return impl->view; }
 Graph& Scene::graph() { return impl->g; }
 ValueOut<Index> Scene::state(std::string_view key) const { return impl->values.at(std::string(key)); }
 ValueOut<std::string> Scene::text(std::string_view key) const { return impl->strings.at(std::string(key)); }
 EventOut<Unit> Scene::event(std::string_view key) const { return impl->outputs.at(std::string(key)); }
-Picture Scene::sample(std::uint64_t time,bool reduced) { return impl->sample(time,reduced); }
+Picture Scene::sample(std::uint64_t time,bool reduced) { return impl->sample(time,reduced,{}); }
+Picture Scene::sampleMeasured(std::uint64_t time,bool reduced,const std::function<int(int,char32_t,char32_t)>& measure) {
+    return impl->sample(time,reduced,measure);
+}
 }

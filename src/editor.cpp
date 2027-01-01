@@ -399,29 +399,29 @@ FieldLayout layoutField(const RowSnapshot& row,const Advance& measure) {
     }
     return out;
 }
-void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout) {
+void paintField(Painter& p,const RowSnapshot& row,const FieldLayout& layout,FieldColors colors) {
     auto r=row.bounds;
-    p.rounded(r,row.focused ? 0x117c70 : 0xb9cecb,8);
+    p.rounded(r,row.focused ? colors.focus : colors.border,8);
     float edge=row.focused ? 2.f : 1.f;
     if (r.w<=edge*2 || r.h<=edge*2) return;
-    p.rounded({r.x+edge,r.y+edge,r.w-edge*2,r.h-edge*2},row.enabled ? 0xffffff : 0xe8eeec,7);
+    p.rounded({r.x+edge,r.y+edge,r.w-edge*2,r.h-edge*2},row.enabled ? colors.paper : 0xe8eeec,7);
     auto line=layout.line;
     if (line.w<1 || line.h<1) return;
     float h=std::min(line.h,row.pixels*1.35f);
     auto x=layout.x(layout.caret);
     if (row.focused && layout.caret!=layout.anchor) {
         auto a=layout.x(layout.anchor);
-        p.rounded({std::min(x,a),line.y,std::abs(x-a),h},0xc6e9e3,1);
+        p.rounded({std::min(x,a),line.y,std::abs(x-a),h},colors.selection,1);
     }
-    if (row.text.empty() && row.editor->preedit.empty()) p.text(line,row.name,row.pixels,0x637a77,false);
-    else if (layout.gap) p.singleLine(line,row.text,row.pixels,row.color,false);
-    else p.text(line,layout.visible,row.pixels,row.color,false);
+    if (row.text.empty() && row.editor->preedit.empty()) p.text(line,row.name,row.pixels,colors.muted,false);
+    else if (layout.gap) p.singleLine(line,row.text,row.pixels,colors.ink.value_or(row.color),false);
+    else p.text(line,layout.visible,row.pixels,colors.ink.value_or(row.color),false);
     if (row.focused) {
         if (layout.end>layout.begin) {
             auto left=layout.x(layout.begin);
-            p.rounded({left,line.y+h-2,layout.x(layout.end)-left,2},0x117c70,0);
+            p.rounded({left,line.y+h-2,layout.x(layout.end)-left,2},colors.focus,0);
         }
-        p.rounded({x,line.y,2,h},0x11665f,0);
+        p.rounded({x,line.y,2,h},colors.caret,0);
     }
 }
 }

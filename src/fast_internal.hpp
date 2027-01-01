@@ -1,11 +1,35 @@
 #pragma once
 #include <tessel/fast.hpp>
+#include <array>
 
+namespace tessel::detail { struct FieldLayout; }
 namespace tessel::fast::internal {
 using Index=std::int64_t;
 enum class Kind {
     Text, Rule, Panel, Image, Button, Tab, IconButton, Primary, Choice, Card,
-    Status, Badge, Avatar, Progress, Switch, Ruler, Marker, Link
+    Status, Badge, Avatar, Progress, Switch, Ruler, Marker, Link, SearchBox, Disclosure, MenuItem, Chip, Toast, Spinner, Skeleton
+};
+enum class Tone { Background, Ink, Surface, Muted, Accent, OnAccent, Border, Focus, Success, Fixed };
+struct Palette {
+    std::string name;
+    std::array<std::uint32_t,9> rgb{0xf7f7f4,0x151515,0xffffff,0x565b5d,0xffe41c,
+                                   0x151515,0xb3b3af,0x3872b7,0x2d9966};
+    std::uint32_t operator[](Tone role) const { return rgb.at(std::size_t(role)); }
+};
+enum class Anchor { Center, Left, Right, Stretch };
+struct Placement {
+    ct_rect bounds;
+    int size=0;
+    Anchor anchor=Anchor::Center;
+    int columns=1, gap=0;
+    std::optional<std::size_t> guard;
+    std::vector<std::size_t> rows;
+};
+struct Layout {
+    std::string name;
+    int maxWidth, width, height;
+    bool portrait=false,inherit=false;
+    std::vector<Placement> groups;
 };
 struct Binding {
     std::string literal, table, state;
@@ -13,6 +37,8 @@ struct Binding {
 struct Condition {
     std::string state;
     Index value=0;
+    bool negate=false;
+    bool matches(Index v) const { return (v==value)!=negate; }
 };
 struct Widget {
     Kind kind;
@@ -20,13 +46,16 @@ struct Widget {
     std::string key;
     ct_rect bounds;
     Binding text, detail, note, image;
-    Condition visible, selected;
+    std::vector<Condition> visible;
+    Condition selected;
+    std::string filter,emptyFor,progress;
+    Tone foreground=Tone::Ink, background=Tone::Background, highlight=Tone::Accent;
     std::string icon;
     std::uint32_t ink=0x151515, paper=0xf7f7f4, accent=0xffe41c;
     Face face=Face::Normal;
     int size=24, radius=0, value=0;
     bool center=false;
-    Transition enter{}, hover{};
+    Transition enter{}, hover{}, change{};
     bool button() const;
 };
 struct Wire {
@@ -39,6 +68,9 @@ struct Program {
     int width=0,height=0;
     std::uint32_t background=0xf7f7f4;
     std::vector<Widget> widgets;
+    std::vector<Palette> themes;
+    std::vector<Layout> layouts;
+    std::map<std::string,Index> progress;
     std::map<std::string,Index> initial;
     std::map<std::string,std::string> strings;
     std::map<std::string,std::vector<std::string>> tables;
@@ -47,6 +79,9 @@ struct Program {
     std::vector<Wire> wires;
 };
 Program parse(std::string_view source);
+const Layout* choose(const Program&,int width,int height);
+float scale(const Program&,const Layout*,int width,int height);
+void arrange(const Program&,int width,int height,std::span<ct_rect> bounds);
 
 struct Item {
     ct_rect bounds;
@@ -55,6 +90,10 @@ struct Item {
     bool selected, focused, pressed;
     float hover, select;
     Pose pose;
+    float progress=0, phase=0;
+    const RowSnapshot* row=nullptr;
+    const detail::FieldLayout* drag=nullptr;
+    const std::function<int(int,char32_t,char32_t)>* measure=nullptr;
 };
-void render(Picture&, const Widget&, const Item&, float scale);
+void render(Picture&, const Widget&, const Item&, float scale, const Palette&);
 }
