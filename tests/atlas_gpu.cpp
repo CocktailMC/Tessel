@@ -98,6 +98,55 @@ void run() {
     if (gpu->batches!=2 || ink!=1536)
         throw std::runtime_error("RGBA batch offsets or alpha blending incorrect");
 
+    // One opaque tile across both frame slots, with changing command counts.
+    auto makePatch=[](Uint8 shade) {
+        auto image=std::shared_ptr<SDL_Surface>(
+            SDL_CreateSurface(128,96,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
+        check(bool(image));
+        check(SDL_FillSurfaceRect(image.get(),nullptr,SDL_MapSurfaceRGBA(image.get(),shade,shade,shade,255)));
+        return image;
+    };
+    auto tile=makePatch(0);
+    auto repeat=[&](bool shared) {
+        auto base=gpu->rasterBytes;
+        for (int i=0;i<12;++i) {
+            gpu->begin(128,96);
+            for (int n=0;n<i;++n) gpu->fill({0,33,1,1},0xffffff);
+            if (shared) gpu->cachedRaster(clip,tile,1);
+            else gpu->raster(clip,tile.get(),1);
+            gpu->probe({0,0,64,32},&ink);
+            gpu->present();
+            if (ink!=2048) throw std::runtime_error("Missing RGBA pixels");
+        }
+        return gpu->rasterBytes-base;
+    };
+    auto direct=repeat(false), cached=repeat(true);
+    if (direct!=12*128*96*4 || cached!=2*128*96*4 || gpu->rasterHits!=10)
+        throw std::runtime_error("Frame slots should retain immutable rasters");
+    std::printf("12 frames: %llu direct vs %llu cached RGBA bytes\n",
+                (unsigned long long)direct,(unsigned long long)cached);
+
+    // Exercise transient and shared offsets together across a batch boundary.
+    auto white=makePatch(255);
+    gpu->begin(128,96);
+    gpu->cachedRaster({0,0,32,32},tile,1);
+    for (int n=1;n<32768;++n) gpu->fill({0,33,1,1},0xffffff);
+    gpu->cachedRaster({32,0,32,32},tile,1);
+    gpu->raster({16,0,16,32},white.get(),1);
+    gpu->probe({0,0,64,32},&ink);
+    std::weak_ptr<SDL_Surface> old=tile;
+    tile.reset();
+    gpu->present();
+    if (gpu->batches!=2 || ink!=1536) throw std::runtime_error("Mixed raster offsets incorrect");
+    for (int i=0;i<2;++i) {
+        gpu->begin(128,96);
+        if (!old.expired()) throw std::runtime_error("Retained expired Fast image");
+        gpu->cachedRaster(clip,white,1);
+        gpu->probe({0,0,64,32},&ink);
+        gpu->present();
+        if (ink) throw std::runtime_error("Reused stale RGBA pixels");
+    }
+
     // Keep the layer limit high and constrain only the actual memory budget.
     gpu.reset();
     constexpr uint64_t budget=1u<<20;

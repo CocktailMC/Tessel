@@ -7,6 +7,8 @@
 #include <array>
 #include <charconv>
 #include <cstdlib>
+#include <unordered_map>
+#include <numeric>
 
 namespace tessel {
 namespace {
@@ -52,6 +54,8 @@ struct FrameSlot {
     vk::UniqueSemaphore acquired;
     vk::UniqueFence finished;
     Buffer scene, staging;
+    struct Resident { std::weak_ptr<SDL_Surface> image; uint32_t offset=0; };
+    std::vector<Resident> residents;
 };
 
 class Vulkan final : public Renderer {
@@ -76,6 +80,22 @@ class Vulkan final : public Renderer {
     size_t batchLimit=0, maxSceneBytes=0;
     // Inline RGBA payload for rich text and pictures, outside the R8 glyph atlas.
     std::vector<uint32_t> rgba;
+    // High bit distinguishes references from transient payload offsets on
+    // the CPU only. The shaders always receive ordinary absolute offsets.
+    static constexpr uint32_t sharedBit=1u<<31;
+    std::vector<std::shared_ptr<SDL_Surface>> imagesThisFrame;
+    std::unordered_map<const SDL_Surface*,uint32_t> imageIndex;
+    size_t imageWords=0;
+    void checkRasterBudget(size_t extra) const {
+        const auto words=rgba.size()+imageWords+extra;
+        if (words>16*1024*1024 || words*4+batchLimit*sizeof(Quad)>maxSceneBytes)
+            throw std::length_error("RGBA frame exceeds budget");
+    }
+    static void copyPixels(uint32_t* dst,const SDL_Surface* s) {
+        auto pixels=static_cast<const uint8_t*>(s->pixels);
+        for (int y=0;y<s->h;++y)
+            std::memcpy(dst+size_t(y)*s->w,pixels+size_t(y)*s->pitch,size_t(s->w)*4);
+    }
     vk::ImageSubresourceRange atlasRange;
     vk::UniqueDeviceMemory atlasMemory;
     vk::UniqueImage atlas;
@@ -314,17 +334,58 @@ class Vulkan final : public Renderer {
         size_t bytes=(end-start)*sizeof(Quad);
         if (!bytes) return end;
         auto& scene=frame.scene;
-        const size_t total=bytes+rgba.size()*4;
+        // A small change in the number of hover/focus quads should not
+        // shift every raster. Place large images before volatile labels.
+        constexpr size_t page=64*1024;
+        auto align=[](size_t n) { return (n+page-1)/page*page; };
+        const size_t header=imageWords ? std::min(align(bytes),batchLimit*sizeof(Quad)) : bytes;
+        const size_t total=header+(imageWords+rgba.size())*4;
         if (total>maxSceneBytes) throw std::runtime_error("Vulkan scene exceeds storage buffer limit");
-        reserve(scene,total,vk::BufferUsageFlagBits::eStorageBuffer);
+        if (scene.size<total) {
+            frame.residents.clear();
+            reserve(scene,imageWords ? std::min(align(total),maxSceneBytes) : total,
+                    vk::BufferUsageFlagBits::eStorageBuffer);
+        }
+        std::vector<uint32_t> order(imagesThisFrame.size()), offsets(order.size());
+        std::iota(order.begin(),order.end(),0u);
+        auto words=[&](uint32_t i) {
+            const auto& s=imagesThisFrame[i];
+            return uint32_t(s->w)*s->h;
+        };
+        std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return words(a)>words(b);});
+        frame.residents.resize(order.size());
         auto dst=static_cast<uint32_t*>(device->mapMemory(*scene.memory,0,total));
         std::memcpy(dst,quads.data()+start,bytes);
+        uint32_t offset=uint32_t(header/4);
+        for (size_t i=0;i<order.size();++i) {
+            const auto index=order[i];
+            const auto& image=imagesThisFrame[index];
+            auto& slot=frame.residents[i];
+            // Only compare with this fence-protected buffer. An expired
+            // allocation cannot hit even if SDL recycles its address.
+            if (slot.offset!=offset || slot.image.lock()!=image) {
+                copyPixels(dst+offset,image.get());
+                slot={image,offset};
+#ifdef TESSEL_TESTING
+                rasterBytes+=4*words(index);
+            } else {
+                ++rasterHits;
+#endif
+            }
+            offsets[index]=offset;
+            offset+=words(index);
+        }
         if (!rgba.empty()) {
-            // Each submitted batch has a different command count. Patch only the
-            // mapped copy, leaving the source offsets stable for swapchain retries.
-            for (size_t i=start;i<end;++i)
-                if (quads[i].radius<0) dst[(i-start)*12+9]+=uint32_t(bytes/4);
-            std::memcpy(dst+bytes/4,rgba.data(),rgba.size()*4);
+            std::memcpy(dst+offset,rgba.data(),rgba.size()*4);
+#ifdef TESSEL_TESTING
+            rasterBytes+=rgba.size()*4;
+#endif
+        }
+        // Patch the mapped copy only, keeping retries and later batches valid.
+        if (imageWords || !rgba.empty()) for (size_t i=start;i<end;++i) {
+            if (quads[i].radius>=0) continue;
+            auto tile=quads[i].tile;
+            dst[(i-start)*12+9]=(tile&sharedBit) ? offsets[tile&~sharedBit] : offset+tile;
         }
         device->unmapMemory(*scene.memory);
         vk::DescriptorBufferInfo buffer(*scene.handle,0,total);
@@ -466,6 +527,7 @@ public:
     void begin(int w,int h) override {
         size[0]=float(w); size[1]=float(h);
         quads.clear(); glyphs.clear(); rgba.clear();
+        imagesThisFrame.clear(); imageIndex.clear(); imageWords=0;
         ink=nullptr;
     }
     void fill(ct_rect r,uint32_t rgb,float radius) override {
@@ -480,14 +542,23 @@ public:
     }
     void raster(ct_rect dst,SDL_Surface* s,float opacity) override {
         const size_t begin=rgba.size(), count=size_t(s->w)*s->h;
-        if (begin+count>16*1024*1024 || (begin+count)*4+batchLimit*sizeof(Quad)>maxSceneBytes)
-            throw std::length_error("RGBA frame exceeds budget");
+        checkRasterBudget(count);
         rgba.resize(begin+count);
-        auto pixels=static_cast<const uint8_t*>(s->pixels);
-        for (int y=0;y<s->h;++y)
-            std::memcpy(rgba.data()+begin+size_t(y)*s->w,pixels+size_t(y)*s->pitch,size_t(s->w)*4);
+        copyPixels(rgba.data()+begin,s);
         // A negative radius denotes an RGBA quad. The final word packs its source size.
         quads.push_back({dst,dst,uint32_t(opacity*255+.5f),uint32_t(begin),-1,
+                         uint32_t(s->w)|(uint32_t(s->h)<<16)});
+    }
+    void cachedRaster(ct_rect dst,const std::shared_ptr<SDL_Surface>& s,float opacity) override {
+        auto it=imageIndex.find(s.get());
+        if (it==imageIndex.end()) {
+            auto count=size_t(s->w)*s->h;
+            checkRasterBudget(count);
+            it=imageIndex.emplace(s.get(),uint32_t(imagesThisFrame.size())).first;
+            imagesThisFrame.push_back(s);
+            imageWords+=count;
+        }
+        quads.push_back({dst,dst,uint32_t(opacity*255+.5f),sharedBit|it->second,-1,
                          uint32_t(s->w)|(uint32_t(s->h)<<16)});
     }
     void probe(SDL_Rect r,int* result) override { area=r; ink=result; }

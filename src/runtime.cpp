@@ -180,12 +180,22 @@ void probeInk(ct_frame* f, SDL_Rect area, int* ink) {
 }
 #endif
 
-void tessel::detail::raster(ct_frame* f,ct_rect r,SDL_Surface* source,float opacity) {
-    if (!visible(r) || !(opacity>0)) return;
+static void checkRaster(const SDL_Surface* source) {
     if (!source || source->format!=SDL_PIXELFORMAT_RGBA32 || source->w<=0 || source->h<=0 ||
         source->w>65535 || source->h>65535 || source->pitch<source->w*4)
         throw std::invalid_argument("expected a valid RGBA32 raster");
+}
+// Earlier statically linked Fast clients still import this entry from the
+// shared window library. Their pixel storage is only valid during the call.
+void tessel::detail::raster(ct_frame* f,ct_rect r,SDL_Surface* source,float opacity) {
+    if (!visible(r) || !(opacity>0)) return;
+    checkRaster(source);
     f->renderer->raster(r,source,std::min(opacity,1.f));
+}
+void tessel::detail::cachedRaster(ct_frame* f,ct_rect r,const std::shared_ptr<SDL_Surface>& source,float opacity) {
+    if (!visible(r) || !(opacity>0)) return;
+    checkRaster(source.get());
+    f->renderer->cachedRaster(r,source,std::min(opacity,1.f));
 }
 void tessel::detail::translucent(ct_frame* f,ct_rect r,Uint32 c,float radius,float opacity) {
     if (visible(r) && opacity>0)

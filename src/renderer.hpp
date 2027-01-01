@@ -15,6 +15,7 @@ struct Renderer {
     uint32_t atlasPages=0;
     uint64_t atlasBytes=0;
     int partial=0;
+    uint64_t rasterBytes=0, rasterHits=0;
 #endif
     virtual ~Renderer() = default;
     virtual std::shared_ptr<Texture> upload(SDL_Surface*) = 0;
@@ -27,6 +28,11 @@ struct Renderer {
     virtual void present() = 0;
     // Optional pixel probe for integration tests. Coordinates are physical pixels.
     virtual void probe(SDL_Rect, int*) = 0;
+    // Fast owns these immutable, shared RGBA images. Ordinary raster() callers
+    // may still overwrite or destroy their pixels immediately after submission.
+    virtual void cachedRaster(ct_rect r,const std::shared_ptr<SDL_Surface>& image,float opacity) {
+        raster(r,image.get(),opacity);
+    }
 };
 std::unique_ptr<Renderer> makeVulkan(SDL_Window*);
 std::unique_ptr<Renderer> makeVulkan(SDL_Window*,int side,uint32_t maxLayers,uint64_t budgetBytes=16ull<<20);
