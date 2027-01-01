@@ -231,7 +231,7 @@ wire playLocal.Click => inbox.Post("启动请求已发出");
 
 首次按 ↓ 时如果查询尚未提交，框架还没有拿到目标键。此时若完整数据源也发生变化，Fast 只移动焦点，等用户看到新结果后重新确认。单纯改变查询或窗口大小不会取消确认。无窗口宿主在跨页操作后可用 `while (scene.column().pending()) scene.column().update(width, height);` 处理待提交的滚动和确认。后台加载的等待方式见上面的加载示例。
 
-回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。为按钮添加 `RequiresSelection` 也会改变该视图的图结构，包括本版 Lemon 启动台。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
+回放会校验初始图。加入列表确认检查后，旧版动态列表录制与新图不匹配。为按钮添加 `RequiresSelection` 或为整数状态接入 `Reset` 也会改变该视图的图结构，包括本版 Lemon 启动台。请用录制时的 SDK 和界面文件回放旧记录，升级后重新录制。
 
 `ListView` 和绑定 `Text = matches.Selected` 的控件在文字放不下时保留首尾，中间显示省略号。窄到无法容纳一个省略号时，只画行背景。搜索、`scene.text("matches.Selected")`、焦点行复制和读屏仍使用完整名称。原生预览按字形宽度估算可用空间，SVG 使用估算字宽，省略位置可能不同。原生后端会在分配位图前复核实际排版尺寸，超出单张位图预算时继续缩短显示文本。
 
@@ -351,6 +351,24 @@ Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提
 | `event Launch;` | 对外暴露 `EventOut<Unit>` |
 | `wire button.Click => index.Set(1);` | 设置一个值。`Next(n)` 与 `Previous(n)` 按 n 循环 |
 | `wire button.Click => Launch;` | 发布语义事件，一次点击可连到多个不同目标 |
+| `wire list.Key => requested.Reset;` | 选中键变化时将整数状态恢复到声明的初值 |
+
+### 目标变化时重置状态
+
+Lemon 用一个值槽保存当前目标的启动请求状态。演示实例编号、是否已绑定清单、本地选中键共同确定目标。按钮上的 `RequiresSelection` 在点击时校验目标，`Reset` 则处理请求发出后目标发生变化的情况。
+
+```csharp
+// profile、catalog、instances 和 playLocal 已经声明
+int requested = 0;
+wire (profile, catalog.Bound, instances.Key) => requested.Reset;
+wire playLocal.Click => requested.Set(1);
+```
+
+`Reset` 是值输入，无需调用括号。单个值可直接连线，多个值用括号组合。每个 `int` 只接受一条重置线，最多组合 8 个互不重复的输入。输入可用已声明的整数、主题索引 `Theme`、百分比、数据源的 `Bound` 或列表的 `Key`。事件、字符串和循环依赖会在建图前被拒绝。
+
+重置使用图的 `resetFold` 和 Batched 值线。框架在一批动作执行完后比较整组值。只要最终值与上一批不同，就恢复声明的初值，即使这一批也执行了 `Set` 或 `Next`。同一批中切走又切回原目标，重置线不会触发。换页、重新选择同一项、按原键更新名称或重排都不会清除 Lemon 的请求状态。切换目标时，通知中心仍保留已发送的历史消息。
+
+### 控件属性
 
 控件使用 `类型 名字 = new(x, y, 宽, 高) { 属性 = 值, ... };`。名称唯一，位置相对画布左上角。`Visible = page == 0` 将条件变为高度约束，不可见时退出命中和焦点路由。`Selected = current == 1` 绑定持续选择状态，焦点离开后仍保留。`Text` 也是交互控件的可访问名称，纯图标按钮也需要提供。诊断包含行列，检测无效事件端点、重复属性和线、缺失精灵、负数或越界尺寸，以及可能越界的查表。解析器不执行任意 C# 表达式或文件操作。
 

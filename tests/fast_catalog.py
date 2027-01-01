@@ -46,6 +46,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert picked["chosen"]["text"] == "雪原 工坊    /    1.21.4 Fabric" and not names(picked)
     sent = run(*catalog, "--click", "instances/1", "--click", "playLocal")
     assert sent["ready"]["text"] == "请求已发" and sent["notification"]["text"] == "启动请求已发出"
+    switched = run(*catalog, "--click", "instances/1", "--click", "playLocal",
+                   "--advance", "3300", "--click", "chosen", "--click", "instances/2")
+    assert switched["chosen"]["text"] == "demo 1" and switched["ready"]["text"] == "准备就绪"
+    assert switched["readyNote"]["text"] == "READY TO PLAY" and switched["notification"]["text"] == ""
     run(*catalog, "--click", "home", "--click", "playLocal", success=False)
     run(*catalog, "--click", "instances/31", success=False)
     run(*catalog, "--click", "identity", "--scroll", "instances", "1", success=False)

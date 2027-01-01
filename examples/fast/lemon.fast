@@ -248,6 +248,7 @@ view CocktailLemon(2160, 1350) {
     wire clearInbox.Click => inbox.Clear();
     wire dismissNotice.Click => inbox.Dismiss();
     wire launch.Click => inbox.Post("启动请求已发出");
+    wire (profile, catalog.Bound, instances.Key) => requested.Reset;
     wire current.Click => profile.Next(3);
     wire previous.Click => slide.Previous(3);
     wire next.Click => slide.Next(3);

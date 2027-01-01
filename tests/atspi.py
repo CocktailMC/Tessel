@@ -164,6 +164,7 @@ def verify_fast_catalog(window, rows, source):
     assert not state(replacement, Atspi.StateType.FOCUSED)
     assert rows["home"].do_action(0)
     wait_for(lambda: state(rows["choose"], Atspi.StateType.SHOWING))
+    wait_for(lambda: rows["ready"].get_name() == "准备就绪")
     assert not state(rows["playLocal"], Atspi.StateType.FOCUSABLE)
     assert not rows["playLocal"].do_action(0)
     assert rows["choose"].do_action(0)

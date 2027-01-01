@@ -5,6 +5,7 @@
 namespace tessel::detail { struct FieldLayout; }
 namespace tessel::fast::internal {
 using Index=std::int64_t;
+using ResetKey=std::array<Index,8>;
 using States=std::map<std::string,ValueOut<Index>>;
 using Captions=std::map<std::string,ValueOut<std::string>>;
 enum class Kind {
@@ -82,6 +83,7 @@ struct Program {
     std::vector<Layout> layouts;
     std::map<std::string,Index> progress;
     std::map<std::string,Index> initial;
+    std::map<std::string,std::vector<std::string>> resets;
     std::map<std::string,std::string> strings;
     std::map<std::string,std::vector<std::string>> tables;
     std::map<std::string,Sprite> sprites;

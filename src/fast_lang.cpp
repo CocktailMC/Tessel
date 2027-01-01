@@ -386,12 +386,51 @@ class Parser {
             if (!accept(",")) { want("}"); break; }
         }
     }
+    void resetWire(std::string id,std::string member,bool tuple) {
+        std::vector<std::string> inputs;
+        for (;;) {
+            if (inputs.size()==ResetKey{}.size()) fail("too many reset inputs");
+            if (member.empty()) {
+                if (!p.initial.contains(id) && !p.progress.contains(id)) fail("expected int or percent reset input");
+            } else {
+                if (!(member=="Key" && list(id)) && !(member=="Bound" && source(id)))
+                    fail("expected ListView.Key or source.Bound");
+                id+="."+member;
+            }
+            if (std::ranges::find(inputs,id)!=inputs.end()) fail("duplicate reset input");
+            inputs.push_back(id);
+            if (!tuple || !accept(",")) break;
+            id=word();
+            member=accept(".") ? word() : std::string{};
+        }
+        if (tuple) want(")");
+        want("=>"); auto target=word(); want("."); want("Reset");
+        if (!p.initial.contains(target) || (target=="Theme" && !p.themes.empty()))
+            fail("Reset requires a declared int target");
+        if (p.resets.contains(target)) fail("duplicate Reset binding");
+        // Reject feedback at the wire that closes the cycle, before a host
+        // starts adding its own graph nodes. Event actions are independent.
+        auto pending=inputs;
+        std::set<std::string> seen;
+        while (!pending.empty()) {
+            auto key=std::move(pending.back());
+            pending.pop_back();
+            if (key==target) fail("Reset cycle at '"+target+"'");
+            if (!seen.insert(key).second) continue;
+            auto it=p.resets.find(key);
+            if (it!=p.resets.end()) pending.insert(pending.end(),it->second.begin(),it->second.end());
+        }
+        p.resets.emplace(target,std::move(inputs));
+    }
     void wire() {
         Wire w;
         w.line=row; w.column=column;
-        w.source=word(); want(".");
+        bool tuple=accept("(");
+        w.source=word();
+        if (accept(".")) w.output=word();
+        if (tuple || w.output.empty() || w.output=="Key" || w.output=="Bound")
+            return resetWire(w.source,w.output,tuple);
         auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
-        w.output=word();
         want("=>"); w.target=word();
         if (accept(".")) {
             w.action=word(); want("(");
@@ -453,7 +492,7 @@ class Parser {
         want("{");
         bool focusable=false;
         while (!accept("}")) {
-            if (names.size()+p.wires.size()>=2048) fail("too many declarations");
+            if (names.size()+p.wires.size()+p.resets.size()>=2048) fail("too many declarations");
             control(p.layers.size()+1,width,height); want(";");
             auto& w=p.widgets.back();
             focusable|=w.button() || w.kind==Kind::SearchBox;
@@ -481,7 +520,7 @@ class Parser {
         if (accept("menu")) { overlay(true); return; }
         if (accept("dialog")) { overlay(false); return; }
         if (accept("theme")) {
-            if (!p.widgets.empty() || !p.wires.empty()) fail("declare themes before controls and wires");
+            if (!p.widgets.empty() || !p.wires.empty() || !p.resets.empty()) fail("declare themes before controls and wires");
             theme(); return;
         }
         if (accept("layout")) { layout(); return; }
@@ -619,7 +658,7 @@ public:
         want("view"); p.name=word(); want("("); p.width=number(1); want(",");
         p.height=number(1); want(")"); want("{");
         while (!accept("}")) {
-            if (names.size()+p.wires.size()>=2048) fail("too many declarations");
+            if (names.size()+p.wires.size()+p.resets.size()>=2048) fail("too many declarations");
             declaration(); want(";");
         }
         if (kind!=Token::Eof) fail("unexpected trailing input");

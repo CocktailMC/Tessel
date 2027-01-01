@@ -57,6 +57,68 @@ void malformed() {
         throw std::runtime_error(std::string("accepted invalid source: ")+part);
     }
 }
+void resetWires() {
+    for (auto wire:{
+        "wire id => id.Reset;",
+        "wire id => saved.Reset; wire saved => other.Reset; wire other => id.Reset;",
+        "wire id => saved.Reset; wire other => saved.Reset;",
+        "wire (id,id) => saved.Reset;",
+        "wire (id,missing) => saved.Reset;",
+        "wire (id,save.Click) => saved.Reset;",
+        "wire data.Key => saved.Reset;",
+        "wire list.Bound => saved.Reset;",
+        "wire list.Selected => saved.Reset;",
+        "wire save.Click => saved.Reset;",
+        "wire id => save.Reset;",
+        "wire id => saved.Set(1);",
+        "wire (a,b,c,d,e,f,g,h,id) => saved.Reset;"
+    }) {
+        try {
+            Scene s(std::string(R"(view Test(200,100) {
+                int id=0; int saved=0; int other=1;
+                int a=0; int b=0; int c=0; int d=0; int e=0; int f=0; int g=0; int h=0;
+                source data;
+                ListView list=new(0,0,100,100){Items=data};
+                Button save=new(110,0,80,50){Text="Save"};
+            )")+wire+"}");
+        } catch (const std::invalid_argument& ex) {
+            CHECK(std::string_view(ex.what()).starts_with("Fast "));
+            continue;
+        }
+        throw std::runtime_error(std::string("accepted invalid reset: ")+wire);
+    }
+    Scene s(R"(view Test(300,80) {
+        int id=0; int saved=4; int detail=2; percent load=50;
+        Button swap=new(0,0,90,80){Text="Swap"};
+        Button save=new(100,0,90,80){Text="Save"};
+        Button more=new(200,0,90,80){Text="More"};
+        wire swap.Click=>id.Next(2);
+        wire save.Click=>saved.Set(1);
+        wire more.Click=>detail.Next(4);
+        wire saved=>detail.Reset;
+        wire (id,load)=>saved.Reset;
+    })");
+    auto& ui=s.column();
+    auto& g=s.graph();
+    auto frame=[&]{ui.update(300,80);};
+    auto value=[&](auto name){return g.read(s.state(name));};
+    frame();
+    CHECK(value("saved")==4 && value("detail")==2);
+    CHECK(ui.invoke("save")); frame();
+    CHECK(ui.invoke("more")); frame();
+    CHECK(value("saved")==1 && value("detail")==3);
+    // Only the final tuple matters. A round trip in one batch is a no-op.
+    CHECK(ui.invoke("swap") && ui.invoke("swap")); frame();
+    CHECK(value("id")==0 && value("saved")==1 && value("detail")==3);
+    // A changed key wins over actions in the same batch, in either order.
+    CHECK(ui.invoke("swap") && ui.invoke("save")); frame();
+    CHECK(value("saved")==4 && value("detail")==2);
+    CHECK(ui.invoke("save") && ui.invoke("swap")); frame();
+    CHECK(value("saved")==4 && !ui.pending());
+    CHECK(ui.invoke("save")); frame();
+    s.setProgress("load",51); frame();
+    CHECK(value("saved")==4 && !ui.pending());
+}
 void motion() {
     for (auto m:{Motion::Fade,Motion::Rise,Motion::Drop,Motion::SlideLeft,Motion::SlideRight,
                  Motion::Zoom,Motion::Pop,Motion::Bounce,Motion::Shake,Motion::Lift,Motion::Press,
@@ -332,6 +394,7 @@ int main(int argc,char** argv) try {
     std::ifstream file(argv[1],std::ios::binary);
     const std::string code{std::istreambuf_iterator<char>(file),{}};
     malformed();
+    resetWires();
     motion();
     launcher(code);
     replay(code);

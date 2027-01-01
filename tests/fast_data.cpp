@@ -429,12 +429,49 @@ void lemonLaunch(const std::string& code) {
     a.s.setItems("catalog",ListModel({{65537,"雪原"},{81,"新山谷"}})); frame();
     CHECK(a.row("chosen").name=="新山谷" && a.g.read(count)==1 && a.g.read(key)==81);
     CHECK(a.value("requested")==1 && a.s.notifications().size()==1);
+    // Reselecting the same instance or refreshing its label keeps its status.
+    CHECK(a.ui.invoke("chosen")); frame();
+    CHECK(a.ui.invoke("instances/81")); frame();
+    a.s.setItems("catalog",ListModel({{81,"山谷 2"},{65537,"雪原"}})); frame();
+    CHECK(a.row("ready").name=="请求已发" && a.value("requested")==1);
+    CHECK(a.ui.invoke("chosen")); frame();
+    CHECK(a.ui.focus(a.row("instances/65537").id));
+    a.ui.route({InputKind::Enter}); frame();
+    CHECK(a.row("chosen").name=="雪原" && a.value("requested")==0);
+    CHECK(a.row("ready").name=="准备就绪" && a.row("readyNote").name=="READY TO PLAY");
+    CHECK(a.s.notifications().size()==1 && a.g.read(count)==1);
+    CHECK(a.ui.invoke("playLocal")); frame();
+    CHECK(a.value("requested")==1 && a.g.read(key)==65537);
+    a.s.loadAsync("catalog",[](std::stop_token){return ListModel({{81,"山谷"}});});
+    until([&]{if (a.g.pending()) frame(); return !a.g.runningTasks() && !a.g.pending();});
+    CHECK(a.value("instances.NoSelection") && a.row("choose").canFocus());
+    CHECK(a.row("ready").name=="准备就绪" && !a.value("requested") && a.s.notifications().size()==2);
     App replay(code);
     auto [calls,launched]=monitor(replay);
     replay.ui.replay(a.g.stopRecording());
-    CHECK(replay.g.read(calls)==1 && replay.g.read(launched)==81);
+    CHECK(replay.g.read(calls)==2 && replay.g.read(launched)==65537 && !replay.value("requested"));
     CHECK(replay.s.notifications()==a.s.notifications());
     CHECK(svg(replay.s.sample(0,true))==svg(a.s.sample(0,true)));
+}
+
+void demoStatus(const std::string& code) {
+    App a(code);
+    auto click=[&](const char* key){CHECK(a.ui.invoke(key)); a.frame(1440,900);};
+    a.frame(1440,900);
+    click("launch");
+    click("alpine");
+    CHECK(a.value("requested")==1);
+    click("current");
+    CHECK(!a.value("requested") && a.row("readyNote").text=="READY TO PLAY");
+    click("launch");
+    click("workshop");
+    CHECK(!a.value("requested") && a.row("ready").text=="准备就绪");
+    click("launch");
+    // Binding a catalog replaces the demo even with no local selection.
+    a.s.setItems("catalog",numbers(2)); a.frame(420,810);
+    CHECK(a.value("catalog.Bound") && a.value("instances.NoSelection"));
+    CHECK(!a.value("requested") && a.row("ready").name=="准备就绪");
+    CHECK(a.s.notifications().size()==3);
 }
 
 void lemonRefresh(const std::string& code) {
@@ -689,6 +726,7 @@ int main(int argc,char** argv) try {
     longLabels(code);
     lemonRefresh(code);
     lemonLaunch(code);
+    demoStatus(code);
     selectionButtons();
     searchBatch(code);
     emptySearch();

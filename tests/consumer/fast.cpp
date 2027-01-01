@@ -2,12 +2,15 @@
 int main() {
     tessel::fast::Scene scene(R"(view App(240,80) {
         source data;
+        int openedFlag=0;
         string caption="Ready";
         Button test=new(0,0,240,80){Text=caption, Hover=Lift(120), Visible=data.Unbound};
         ListView list=new(0,0,120,80){Items=data, Visible=data.Bound};
         Button open=new(120,0,120,80){Text="Open", RequiresSelection=list};
         event Submit;
         wire test.Click => Submit;
+        wire open.Click => openedFlag.Set(1);
+        wire list.Key => openedFlag.Reset;
     })");
     auto& g=scene.graph();
     auto& view=scene.column();
@@ -26,5 +29,9 @@ int main() {
     view.update(240,80);
     if (!view.invoke("open")) return 4;
     view.update(240,80);
-    return g.read(opened.value)!=7 || g.read(scene.state("list.Key"))!=7 || g.read(scene.items("data")).size()!=1;
+    if (g.read(opened.value)!=7 || g.read(scene.state("list.Key"))!=7 || g.read(scene.items("data")).size()!=1) return 5;
+    if (!g.read(scene.state("openedFlag"))) return 6;
+    scene.setItems("data",{});
+    view.update(240,80);
+    return g.read(scene.state("openedFlag"))!=0;
 }

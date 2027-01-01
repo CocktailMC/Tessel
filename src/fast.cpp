@@ -303,15 +303,40 @@ struct Scene::Impl {
             themeInput=g.events<Index>("fast/themeRequest");
             actions["Theme"].push_back(*themeInput);
         }
+        std::map<std::string,ValueIn<ResetKey>> resets;
         for (const auto& [id,initial]:p.initial) {
-            auto state=g.fold<Index,Index>("fast/state/"+id,initial,[this](Index old,Index op) {
+            auto reduce=[this](Index old,Index op) {
                 if (op<0) return -(op+1); // a host theme request
                 const auto& w=p.wires.at(op);
                 if (w.action=="Set") return w.value;
                 return (old+(w.action=="Next" ? 1 : w.value-1))%w.value;
-            });
-            g.wire(join(g,"fast/input/"+id,actions[id]),state.in,p.actionPolicy());
-            values.emplace(id,state.value);
+            };
+            auto bind=[&](auto state) {
+                g.wire(join(g,"fast/input/"+id,actions[id]),state.in,p.actionPolicy());
+                values.emplace(id,state.value);
+            };
+            if (p.resets.contains(id)) {
+                auto state=g.resetFold<ResetKey,Index,Index>("fast/state/"+id,
+                    [initial](const ResetKey&){return initial;},reduce);
+                resets.emplace(id,state.reset);
+                bind(state);
+            } else bind(g.fold<Index,Index>("fast/state/"+id,initial,reduce));
+        }
+        // Bind after all states exist. Batched value wires compare the final
+        // tuple once, after actions, including changes to other reset folds.
+        for (const auto& [id,inputs]:p.resets) {
+            auto base="fast/reset/"+id+"/";
+            auto first=g.map<Index,ResetKey>(base+"0",[](Index n){return ResetKey{n};});
+            g.wire(values.at(inputs.front()),first.in);
+            auto key=first.out;
+            for (std::size_t i=1;i<inputs.size();++i) {
+                auto add=g.combine<ResetKey,Index,ResetKey>(base+std::to_string(i),
+                    [i](ResetKey key,Index n){key[i]=n; return key;});
+                g.wire(key,add.left);
+                g.wire(values.at(inputs[i]),add.right);
+                key=add.out;
+            }
+            g.wire(key,resets.at(id));
         }
         if (!p.navigator.empty() || !p.layers.empty())
             navigation.build(p,view,values,join(g,"fast/nav/triggers",nav));
