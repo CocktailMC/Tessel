@@ -73,7 +73,7 @@ def verify(root):
     source = root / "consumer"
     source.mkdir()
     shutil.copy(repo / "tests/consumer/CMakeLists.txt", source)
-    for name in ("flow.cpp", "flow.c", "search_list.cpp"):
+    for name in ("flow.cpp", "flow.c", "search_list.cpp", "lemon_manager.cpp"):
         shutil.copy(repo / "examples" / name, source)
     for lang in (["CXX", "C"] if c23 == "1" else ["CXX"]):
         dest = root / lang
@@ -87,6 +87,7 @@ def verify(root):
         pick(dest / "bin" / "pick")
         if lang == "CXX":
             run(dest / "bin" / ("search" + suffix), "--verify")
+            run(dest / "bin" / ("manager" + suffix), "--inspect", stdout=subprocess.PIPE)
 
     if cargo and not cargo.endswith("-NOTFOUND"):
         crate = prefix / datadir / "CocktailTessel" / "rust"

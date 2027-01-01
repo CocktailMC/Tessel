@@ -4,6 +4,12 @@
 
 [安装与独立项目接入](docs/install.md)介绍如何用 `cmake --install` 安装搜索应用、CMake 包和 Rust 绑定。只试用文件搜索时可以选择无窗口构建，无需 SDL、Vulkan 或字体。
 
+## P5.1 布局与 Lemon 版本管理预览
+
+[命名布局](docs/boxes.md)支持横排、纵排、网格、嵌套和弹性尺寸。C++20 可以按行键指定矩形，默认列布局与原有接口继续可用。
+
+[Lemon 接入示例](docs/lemon.md)可在左栏搜索已安装实例，在右栏切换存档、Mods、资源包和光影。默认使用内置数据，也可导入 Lemon 导出的只读目录清单。在 GUI 构建目录运行 `./build/lemon_manager "$FONT"`，无窗口构建可用 `./build-graph/lemon_manager --svg > build-graph/manager.svg`。
+
 ## 架构
 
 | 层 | 实现 |

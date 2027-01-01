@@ -1,6 +1,7 @@
 #include <tessel/column.hpp>
 #include <algorithm>
 #include <array>
+#include "boxes.hpp"
 #include "debug_text.hpp"
 #include "drawing.hpp"
 #include "editor.hpp"
@@ -360,6 +361,13 @@ struct Column::State {
     std::optional<Entry> entry;
     ViewStats stats{};
     Arrange arrange;
+    std::optional<Box> plan;
+    void validatePlan(const Box& layout,bool allowRemoved) const {
+        if (!editing) return detail::BoxPass::validate(layout,keys,allowRemoved);
+        auto live=keys;
+        std::erase_if(live,[&](auto& item){return !graph.alive(rows[item.second].scope);});
+        detail::BoxPass::validate(layout,live,allowRemoved);
+    }
     std::vector<ct_rect> boxes;
     std::vector<std::size_t> targets;
     std::vector<std::pair<std::size_t,float>> constraints;
@@ -415,7 +423,12 @@ struct Column::State {
             boxes.push_back({pad,y,std::max(0.f,width-2*pad),h});
             y += h+style.gap;
         }
-        if (arrange) graph.project([&]{ arrange(width,height,boxes); });
+        if (plan) {
+            std::vector<float> before;
+            before.reserve(rows.size());
+            for (auto& row:rows) before.push_back(row.style.before);
+            detail::BoxPass::arrange(*plan,keys,style,width,height,before,boxes);
+        } else if (arrange) graph.project([&]{ arrange(width,height,boxes); });
         for (auto& b : boxes) {
             if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.w) ||
                 !std::isfinite(b.h) || b.x<0 || b.y<0 || b.w<0 || b.h<0)
@@ -473,6 +486,7 @@ struct Column::State {
     }
     void check(const std::string& key, RowStyle s, bool list = false) const {
         if (building || graph.editing() != editing || (initialized && !editing)) throw std::logic_error("column already initialized");
+        if (plan && !editing) throw std::logic_error("bind boxes after adding all rows");
         if (nextId==std::numeric_limits<std::uint64_t>::max()) throw std::overflow_error("row id exhausted");
         auto full = graph.qualify(key);
         auto it = keys.find(full);
@@ -715,7 +729,17 @@ void Column::bindSearch(ValueOut<std::string> query,EventOut<std::int64_t> activ
 void Column::setLayout(Arrange layout) {
     if (state->building || state->initialized || graph().editing() || graph().scope().generation())
         throw std::logic_error("layout requires initial root scope");
+    state->plan.reset();
     state->arrange = std::move(layout);
+}
+void Column::setBoxes(Box layout) {
+    auto& s=*state;
+    if (s.building || graph().editing()!=s.editing || (s.initialized && !s.editing) || graph().scope().generation())
+        throw std::logic_error("bind boxes at root before update or in a column edit");
+    s.validatePlan(layout,false);
+    s.plan=std::move(layout);
+    s.arrange={};
+    s.layoutDirty=true;
 }
 void Column::setLabelPaint(const std::string& key,std::function<RowPaint()> prepare) {
     setPaint(key,{});
@@ -757,7 +781,10 @@ void Column::withRows(const std::function<void()>& build) {
 void Column::edit(const std::function<void()>& changes) {
     withRows([&]{
         state->editing = true;
-        graph().edit(changes);
+        graph().edit([&] {
+            changes();
+            if (state->plan) state->validatePlan(*state->plan,true);
+        });
         state->editing = false;
     });
     synchronize();

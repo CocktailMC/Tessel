@@ -6,7 +6,7 @@ set(tessel_targets tessel_graph tessel_flow)
 set(tessel_tools flow_cpp search_list)
 set(tessel_headers
     include/tessel/graph.h include/tessel/flow.hpp include/tessel/graph.hpp
-    include/tessel/column.hpp include/tessel/counter_panel.hpp include/tessel/model_position.hpp
+    include/tessel/column.hpp include/tessel/boxes.hpp include/tessel/counter_panel.hpp include/tessel/model_position.hpp
     include/tessel/paint.hpp include/tessel/recording.hpp include/tessel/search_panel.hpp include/tessel/tessel.h)
 set(tessel_needs_systemd OFF)
 if(NOT CMAKE_INSTALL_DEFAULT_COMPONENT_NAME)

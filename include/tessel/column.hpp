@@ -193,7 +193,8 @@ struct Snapshot {
     std::vector<RowSnapshot> rows; // reading, painting and Tab order
 };
 
-// One window, one vertical layout pass. Graph must outlive its column.
+class Box;
+// One window, one layout pass. Graph must outlive its column.
 // Route against the last published snapshot, then commit once per input batch.
 class Column {
     friend class Graph;
@@ -257,6 +258,8 @@ public:
     // The placeholder is shared by painting and accessibility. Model labels stay unchanged.
     KeyedListPorts keyedList(std::string key, RowStyle, std::size_t maxRows, std::string emptyLabel);
     void setLayout(Arrange);
+    // Opt-in named layout. See <tessel/boxes.hpp>. Bind after adding the rows.
+    void setBoxes(Box);
     void setPaint(const std::string& key, RowPaint);
     ViewStats stats() const;
     void bindHeight(const std::string& key, ValueOut<float>);

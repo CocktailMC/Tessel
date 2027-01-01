@@ -1,4 +1,4 @@
-"""Run with panels, search_list or Flow. Both search apps support file, overflow and collision tests."""
+"""Run with panels, search_list, lemon_manager or Flow."""
 import subprocess
 import sys
 import tempfile
@@ -60,6 +60,29 @@ def verify_panels(rows):
     click("reset")
     verify(0, 10)
     print("AT-SPI focus, independent actions and shared reset passed")
+
+
+def verify_manager(window, rows):
+    def contents():
+        return [r.get_name() for r in children(window) if r.get_accessible_id().startswith("contents/")]
+
+    field = rows["search"]
+    left = field.get_extents(Atspi.CoordType.WINDOW)
+    right = rows["saves"].get_extents(Atspi.CoordType.WINDOW)
+    assert left.x + left.width < right.x and left.y == right.y
+    assert field.set_text_contents("建筑")
+    wait_for(lambda: rows["matches"].get_name().endswith("1"))
+    assert rows["instances/2"].do_action(0)
+    wait_for(lambda: contents() == ["林间车站"])
+    assert rows["mods"].do_action(0)
+    wait_for(lambda: contents() == ["building-tools.jar"])
+    item = next(r for r in children(window) if r.get_accessible_id().startswith("contents/"))
+    assert item.grab_focus() and item.do_action(0)
+    wait_for(lambda: rows["hint"].get_name().endswith("building-tools.jar"))
+    assert rows["shaderpacks"].do_action(0)
+    wait_for(lambda: rows["section"].get_name().endswith("0 项") and not contents())
+    assert "building-tools.jar" not in rows["hint"].get_name()
+    print("AT-SPI Lemon layout, instance filter, selection and empty category passed")
 
 
 def verify_list(rows):
@@ -291,6 +314,7 @@ overflow = sys.argv[2:3] == ["--search-overflow"]
 collision = sys.argv[2:3] == ["--search-collision"]
 is_file = overflow or collision or sys.argv[2:3] == ["--search-file"]
 is_search = Path(sys.argv[1]).name == "search_list"
+is_manager = Path(sys.argv[1]).name == "lemon_manager"
 is_flow_search = not is_search and (is_file or sys.argv[2:3] == ["--search"])
 if is_file:
     tmp = tempfile.TemporaryDirectory()
@@ -311,7 +335,7 @@ else:
 try:
     app = wait_for(find_app)
     title = "Flow Search" if is_flow_search else "Search" if is_search else "List" if is_list else "Text" if is_text else "Panels"
-    assert app.get_name() == f"Tessel {title}"
+    assert app.get_name() == ("Lemon | 版本管理" if is_manager else f"Tessel {title}")
     window = app.get_child_at_index(0)
     rows = {r.get_accessible_id(): r for r in children(window)}
     print("AT-SPI:", {key: r.get_name()[:60] for key, r in rows.items()}, flush=True)
@@ -324,6 +348,8 @@ try:
         if collision:
             # A different writer acquires the path while the window is open.
             tape.write_bytes(b"other session")
+    elif is_manager:
+        verify_manager(window, rows)
     elif is_flow_search:
         verify_flow_search(window, rows)
     elif is_search:
