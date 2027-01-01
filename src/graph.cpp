@@ -280,7 +280,7 @@ struct Graph::Impl {
         void changed(Id i) {
             auto& n = g.nodes[i];
             if (computesValue(n.op)) publish(n.out, compute(n));
-            else samples.insert(i);
+            else if (boundary(n.op)) samples.insert(i);
         }
         void deliver(const Message& m) {
             horizon = m.horizon;
@@ -301,6 +301,9 @@ struct Graph::Impl {
                 break;
             case Op::FilterMap:
                 if (auto event = n.eval(m.data, {}); event.has_value()) publish(n.out, event);
+                break;
+            case Op::FilterMapWith:
+                if (auto event = n.eval(get(n.first), m.data); event.has_value()) publish(n.out, event);
                 break;
             case Op::Relay: publish(n.out, m.data); break;
             case Op::DelayEvent: next.push_back({n.out, m.data, {}, horizon, origin}); break;
@@ -857,7 +860,7 @@ std::string Graph::inspect(bool values) const {
 void Graph::writeGraph(detail::JsonOutput& out,bool values) const {
     auto& g = *impl;
     if (g.busy || g.editing) throw std::logic_error("inspection requires a safe point");
-    constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes","resetFold"};
+    constexpr const char* names[] = {"source","map","fold","merge","effect","filterMap","delay","delayEvent","changes","resetFold","filterMapWith"};
     using quote = detail::JsonQuote;
     out << "{\"version\":1,\"frame\":" << g.frame << ",\"revision\":" << g.revision
         << ",\"queued\":" << g.external.size()+g.deferred.size() << ",\"nodes\":[";

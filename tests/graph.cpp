@@ -286,6 +286,54 @@ void resetFold() {
     rejects("cycle",[&]{loop.validate();});
 }
 
+void filterMapWith() {
+    for (auto policy:{Immediate,Batched,Deferred}) {
+        Graph g;
+        auto context=g.source("limit",2);
+        auto event=g.events<int>("input");
+        auto gate=g.filterMapWith<int,int,std::string>("gate",[](int limit,int n)->std::optional<std::string>{
+            if (n<0) throw std::invalid_argument("negative event");
+            if (n>limit) return {};
+            return std::to_string(n);
+        });
+        auto log=g.fold<std::string>("log",std::string{},std::plus<std::string>{});
+        g.wire(context,gate.left,policy);
+        g.wire(event,gate.right,Batched);
+        g.wire(gate.out,log.in);
+        g.validate();
+        CHECK(g.inspect().find("filterMapWith")!=std::string::npos && !g.pending());
+        g.emit(event,3);
+        g.emit(event,2);
+        g.emit(event,2);
+        g.set(context,3);
+        g.tick();
+        auto first=std::string(policy==Immediate?"322":"22");
+        CHECK(g.read(log.value)==first && g.pending()==(policy==Deferred));
+        g.emit(event,3);
+        g.tick();
+        CHECK(g.read(log.value)==first+"3" && !g.pending());
+        g.set(context,9);
+        g.tick();
+        if (policy==Deferred) g.tick();
+        CHECK(g.read(log.value)==first+"3" && !g.pending());
+        g.set(context,0);
+        g.emit(event,1);
+        g.emit(event,-1);
+        rejects("negative event",[&]{g.tick();});
+        CHECK(g.read(context)==9 && g.read(log.value)==first+"3");
+        g.discardInputs();
+        CHECK(!g.pending());
+    }
+    Graph loop;
+    auto trigger=loop.events<int>("trigger");
+    auto fold=loop.fold<int>("sum",0,std::plus<int>{});
+    auto gate=loop.filterMapWith<int,int,int>("gate",std::plus<int>{});
+    loop.wire(fold.value,gate.left);
+    loop.wire(trigger,gate.right);
+    loop.wire(gate.out,fold.in);
+    rejects("cycle",[&]{loop.validate();});
+}
+
 void rollback() {
     Graph g;
     auto e = g.events("source");
@@ -312,6 +360,7 @@ int main() try {
     feedback();
     changes();
     resetFold();
+    filterMapWith();
     rollback();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

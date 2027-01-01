@@ -79,7 +79,7 @@ struct GraphStats {
 // Single writer. validate() initializes values and seals topology.
 // Only source outputs accept set/emit. read() observes committed snapshots.
 class Graph {
-    enum class Op { Source, Compute, Fold, Relay, Effect, FilterMap, Delay, DelayEvent, Changes, ResetFold };
+    enum class Op { Source, Compute, Fold, Relay, Effect, FilterMap, Delay, DelayEvent, Changes, ResetFold, FilterMapWith };
     using Any = std::any;
     using Eval = std::function<Any(const Any&, const Any&)>;
     using Equal = bool (*)(const Any&, const Any&);
@@ -235,6 +235,17 @@ public:
                 return result ? Any(std::move(*result)) : Any{};
             });
         return {port<EventIn<A>>(i), port<EventOut<B>>(i+1)};
+    }
+    // Only an event triggers evaluation. It samples the value already delivered
+    // to the left input, including any Immediate updates in this transaction.
+    template<class V, class E, class R, class F>
+    Binary<ValueIn<V>, EventIn<E>, EventOut<R>> filterMapWith(std::string key, F f) {
+        auto i = add(std::move(key), Op::FilterMapWith, {value<V>("value"), event<E>("in"), event<R>("out")}, {},
+            [f](const Any& value, const Any& event) -> Any {
+                std::optional<R> result = f(as<V>(value), as<E>(event));
+                return result ? Any(std::move(*result)) : Any{};
+            });
+        return {port<ValueIn<V>>(i), port<EventIn<E>>(i+1), port<EventOut<R>>(i+2)};
     }
     template<class E> Binary<EventIn<E>, EventIn<E>, EventOut<E>> merge(std::string key) {
         auto i = add(std::move(key), Op::Relay, {event<E>("left"), event<E>("right"), event<E>("out")});
