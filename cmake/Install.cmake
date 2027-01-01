@@ -56,6 +56,10 @@ install(TARGETS ${tessel_targets} EXPORT CocktailTesselTargets
     INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(TARGETS ${tessel_tools} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/tessel")
 install(FILES ${tessel_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/tessel")
+# The bindings can be redistributed separately from the SDK. Keep a copy
+# of the same notices with each, without duplicating sources in the tree.
+install(FILES LICENSE NOTICE DESTINATION "${tessel_data_dir}")
+install(FILES LICENSE NOTICE DESTINATION "${tessel_data_dir}/rust")
 # The installed Cargo crate follows the moved prefix, including lib64 layouts.
 file(RELATIVE_PATH tessel_lib_from_crate "${CMAKE_INSTALL_FULL_DATADIR}/CocktailTessel/rust" "${CMAKE_INSTALL_FULL_LIBDIR}")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tessel-libdir.txt" CONTENT "${tessel_lib_from_crate}\n")
