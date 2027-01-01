@@ -1,4 +1,4 @@
-#include "fast_internal.hpp"
+#include "fast_navigation.hpp"
 #include "editor.hpp"
 #include <algorithm>
 #include <cmath>
@@ -66,6 +66,7 @@ struct Player {
     std::uint64_t entry=0;
     std::string image, prior;
     std::uint64_t swapped=0;
+    Index notification=0;
 };
 std::string folded(std::string value) {
     for (auto& c:value) if (c>='A' && c<='Z') c=char(c+'a'-'A');
@@ -99,7 +100,11 @@ struct Scene::Impl {
     std::map<std::string,ValueOut<Index>> values;
     std::map<std::string,ValueOut<std::string>> strings;
     std::map<std::string,EventOut<Unit>> outputs;
+    Navigation navigation;
+    Notifications notices;
     std::vector<Player> players;
+    std::vector<std::size_t> order;
+    detail::LayerStack drawn;
     std::optional<std::uint64_t> last;
     std::optional<EventOut<Index>> themeInput;
     std::vector<Widget> styled;
@@ -149,6 +154,11 @@ struct Scene::Impl {
                 if (!show) show=condition;
                 else show=combine(*show,condition,w.key+"/and"+std::to_string(seq++));
             };
+            if (w.layer) {
+                auto visible=g.map<Index,bool>(w.key+"/layer",[](Index open){return open!=0;});
+                g.wire(values.at(p.layers.at(w.layer-1).name+".Open"),visible.in);
+                require(visible.out);
+            }
             for (const auto& match:w.visible) {
                 auto test=g.map<Index,bool>(w.key+"/visible"+std::to_string(seq++),
                     [match](Index value){return match.matches(value);});
@@ -212,15 +222,27 @@ struct Scene::Impl {
             } else if (w.button()) clicks.emplace(w.key,view.button(w.key,w.text.literal,style).activate);
             else if (w.text.state.empty()) view.text(w.key,w.text.literal,style);
             else captions.emplace(w.key,view.textLabel(w.key,style));
+            using detail::Semantic;
+            if (w.kind==Kind::Toast) detail::LayerRoutes::tag(view,w.key,Semantic::Notification);
+            if (w.layer) {
+                const auto& layer=p.layers[w.layer-1];
+                if (w.key==layer.name)
+                    detail::LayerRoutes::tag(view,w.key,layer.anchor ? Semantic::Menu : Semantic::Dialog);
+                else if (layer.anchor && w.kind==Kind::MenuItem)
+                    detail::LayerRoutes::tag(view,w.key,Semantic::MenuItem);
+            }
         }
         std::map<std::string,std::vector<EventOut<Unit>>> events;
         std::map<std::string,std::vector<EventOut<Index>>> actions;
+        std::vector<EventOut<Index>> nav,alerts;
         for (std::size_t i=0;i<p.wires.size();++i) {
             auto& w=p.wires[i];
             if (w.action.empty()) { events[w.target].push_back(clicks.at(w.source)); continue; }
             auto op=g.filterMap<Unit,Index>("fast/wire"+std::to_string(i),[i](Unit){return Index(i);});
             g.wire(clicks.at(w.source),op.in,Policy::Immediate);
-            actions[w.target].push_back(op.out);
+            if (w.type==Wire::Target::Notices) alerts.push_back(op.out);
+            else if (w.type!=Wire::Target::Ordinary) nav.push_back(op.out);
+            else actions[w.target].push_back(op.out);
         }
         for (const auto& name:p.events) outputs.emplace(name,join(g,"fast/out/"+name,events[name]));
         if (!p.themes.empty()) {
@@ -237,6 +259,10 @@ struct Scene::Impl {
             g.wire(join(g,"fast/input/"+id,actions[id]),state.in,Policy::Immediate);
             values.emplace(id,state.value);
         }
+        if (!p.navigator.empty() || !p.layers.empty())
+            navigation.build(p,view,values,join(g,"fast/nav/triggers",nav));
+        if (!p.inbox.empty())
+            notices.build(p,g,values,strings,join(g,"fast/notifications/triggers",alerts));
         visibility();
         for (const auto& w:p.widgets) {
             if (!w.selected.state.empty()) {
@@ -275,11 +301,42 @@ struct Scene::Impl {
         Picture pic{snapshot.width,snapshot.height,false,{}};
         pic.commands.reserve(capacity);
         pic.commands.push_back({Command::Kind::Box,{0,0,float(pic.width),float(pic.height)},colors[Tone::Background]});
-        for (std::size_t i=0;i<players.size();++i) {
+        auto layers=navigation.stack ? g.read(*navigation.stack) : detail::LayerStack{};
+        if (order.empty() || drawn!=layers) {
+            order.clear();
+            for (std::size_t i=0;i<players.size();++i) {
+                if (!p.widgets[i].layer) order.push_back(i);
+                else if (!snapshot.rows[i].bounds.h) players[i]={};
+            }
+            for (const auto& entry:layers.entries) {
+                auto& layer=p.layers.at(entry.id-1);
+                for (auto i=layer.panel;i<layer.end;++i) order.push_back(i);
+            }
+            drawn=std::move(layers);
+        }
+        for (auto i:order) {
             const auto& w=styled[i];
             const auto& r=snapshot.rows[i];
             auto& a=players[i];
             if (r.bounds.w<=0 || r.bounds.h<=0) { a={}; continue; }
+            auto unit=s;
+            if (w.layer) {
+                const auto& layer=p.layers.at(w.layer-1);
+                unit=layerScale(p,layer,pic.width,pic.height);
+                if (i==layer.panel) {
+                    if (!layer.anchor) pic.commands.push_back({Command::Kind::Box,
+                        {0,0,float(pic.width),float(pic.height)},0x070912,0,{},0,Face::Normal,false,{},.49f});
+                    auto b=r.bounds;
+                    pic.commands.push_back({Command::Kind::Box,
+                        {b.x-3,b.y+3,b.w+6,b.h+4},0x080a12,12,{},0,Face::Normal,false,{},.18f});
+                    pic.commands.push_back({Command::Kind::Box,
+                        {b.x-1,b.y-1,b.w+2,b.h+2},colors[Tone::Border],11});
+                }
+            }
+            if (w.kind==Kind::Toast && notices.active && w.text.state==p.inbox+".Message") {
+                auto id=g.read(*notices.active);
+                if (a.notification!=id) { a.notification=id; a.entry=last ? now : 0; }
+            }
             auto key=lookup(w.image);
             bool selected=r.selected.value_or(false);
             if (!a.shown || key!=a.image) {
@@ -324,12 +381,12 @@ struct Scene::Impl {
                     auto t=std::max(0.f,float(since)-w.change.delay)/w.change.duration;
                     auto alpha=evaluate(Motion::Crossfade,t).opacity;
                     old.pose.opacity*=1-alpha;
-                    render(pic,w,old,s,colors);
+                    render(pic,w,old,unit,colors);
                     item.pose.opacity*=alpha;
                     pic.animating=true;
                 }
             }
-            render(pic,w,item,s,colors);
+            render(pic,w,item,unit,colors);
         }
         capacity=std::max(capacity,pic.commands.size());
         last=now;
@@ -358,6 +415,39 @@ void Scene::setProgress(std::string_view name,int percent) {
     if (percent<0 || percent>100 || !impl->p.progress.contains(std::string(name)))
         throw std::invalid_argument("expected declared percent field and value 0..100");
     graph().set(state(name),Index(percent));
+}
+void Scene::navigate(std::string_view name) {
+    const auto& pages=impl->p.pages;
+    auto it=std::ranges::find(pages,name);
+    if (it==pages.end()) throw std::invalid_argument("unknown page: "+std::string(name));
+    graph().emit(*impl->navigation.request,detail::LayerRoutes::go-Index(it-pages.begin()));
+}
+void Scene::back() {
+    if (impl->navigation.request) graph().emit(*impl->navigation.request,detail::LayerRoutes::back);
+}
+void Scene::forward() {
+    if (impl->navigation.request) graph().emit(*impl->navigation.request,detail::LayerRoutes::forward);
+}
+std::string Scene::page() const {
+    auto& p=impl->p;
+    return p.navigator.empty()?std::string{}:p.pages.at(impl->g.read(state(p.navigator)));
+}
+std::string Scene::activeLayer() const {
+    auto id=impl->navigation.stack ? impl->g.read(*impl->navigation.stack).active() : 0;
+    return id ? impl->p.layers.at(id-1).name : std::string{};
+}
+void Scene::notify(std::string message) {
+    if (!impl->notices.post || message.empty() || message.size()>1024)
+        throw std::invalid_argument("expected a notification center and 1..1024 bytes");
+    detail::validateText(message);
+    graph().emit(*impl->notices.post,std::move(message));
+}
+std::vector<Notification> Scene::notifications() const {
+    if (!impl->notices.inbox) return {};
+    return impl->g.read(*impl->notices.inbox).items;
+}
+int Scene::advanceTime(std::uint64_t now) {
+    return impl->notices.advance(graph(),now,impl->p.timeout);
 }
 Column& Scene::column() { return impl->view; }
 Graph& Scene::graph() { return impl->g; }

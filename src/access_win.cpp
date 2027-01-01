@@ -1,5 +1,6 @@
 #include "access.hpp"
 #include "access_text.hpp"
+#include "layers.hpp"
 #include "editor.hpp"
 #include <SDL3/SDL.h>
 #ifndef NOMINMAX
@@ -27,6 +28,7 @@ struct Item {
     std::optional<ListPosition> position{};
     std::string value{};
     bool composing=false;
+    Semantic semantic=Semantic::Default;
 };
 using Items = std::vector<Item>;
 enum class Operation { Focus, Invoke, SetValue };
@@ -121,8 +123,16 @@ public:
         switch (property) {
         case UIA_ControlTypePropertyId:
             out->vt=VT_I4;
-            out->lVal=!id ? UIA_PaneControlTypeId : button ? UIA_ButtonControlTypeId :
-                      it->field ? UIA_EditControlTypeId : UIA_TextControlTypeId;
+            switch (it->semantic) {
+            case Semantic::Menu: out->lVal=UIA_MenuControlTypeId; break;
+            case Semantic::MenuItem: out->lVal=UIA_MenuItemControlTypeId; break;
+            case Semantic::Dialog: out->lVal=UIA_PaneControlTypeId; break;
+            case Semantic::Notification: out->lVal=UIA_StatusBarControlTypeId; break;
+            case Semantic::Default:
+                out->lVal=!id ? UIA_PaneControlTypeId : button ? UIA_ButtonControlTypeId :
+                          it->field ? UIA_EditControlTypeId : UIA_TextControlTypeId;
+                break;
+            }
             break;
         case UIA_NamePropertyId: case UIA_AutomationIdPropertyId:
             out->vt=VT_BSTR;
@@ -139,6 +149,9 @@ public:
                 if (!out->bstrVal) return E_OUTOFMEMORY;
             }
             break;
+#ifdef UIA_IsDialogPropertyId
+        case UIA_IsDialogPropertyId: flag(it->semantic==Semantic::Dialog); break;
+#endif
         case UIA_IsKeyboardFocusablePropertyId: flag((button || it->field) && it->enabled); break;
         case UIA_PositionInSetPropertyId: case UIA_SizeOfSetPropertyId:
             if (it->position) {
@@ -297,7 +310,8 @@ public:
             items->push_back({row.id,std::move(label),row.key,
                 {p.x+b.x*sx,p.y+b.y*sy,b.w*sx,b.h*sy},row.role==Role::Button,
                 row.enabled && b.w>0 && b.h>0,row.focused,row.editor.has_value(),row.position,
-                row.editor ? row.text : std::string{},row.editor && !row.editor->preedit.empty()});
+                row.editor ? row.text : std::string{},row.editor && !row.editor->preedit.empty(),
+                LayerRoutes::semantic(ui,row)});
         }
         auto old=shared->snapshot();
         { std::lock_guard lock(shared->mutex); shared->items=items; }

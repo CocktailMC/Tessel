@@ -60,6 +60,13 @@ def verify(root):
     assert "高山生存".encode() not in phone.stdout
     run(tools / ("tessel-fast" + suffix), sample.with_name("adaptive.fast"), "--size", "360", "420",
         "--click", "dark", "--query", "query", "樱", "--click", "petal")
+    inbox = run(tools / ("tessel-fast" + suffix), sample, "--click", "identity", "--key", "Enter",
+                "--key", "Tab", "--key", "Enter", "--advance", "3200", "--click", "notices",
+                "--svg", stdout=subprocess.PIPE)
+    assert "已切换本地用户".encode() in inbox.stdout and "通知中心".encode() in inbox.stdout
+    draft = run(tools / ("tessel-fast" + suffix), sample.with_name("navigation.fast"), "--click", "more",
+                "--key", "Enter", "--key", "Tab", "--key", "Enter", "--svg", stdout=subprocess.PIPE)
+    assert "草稿已保存".encode() in draft.stdout
     pick(tools / "flow_cpp")
     run(tools / ("search_list" + suffix), "--verify")
     if c23 == "1":

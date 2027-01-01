@@ -157,7 +157,7 @@ struct Brush {
                 if (w.radius) border(0,0,width,h,c,w.radius);
             }
             icon(w.icon,(width-mark)/2,(h-mark)/2,mark,c);
-            if (w.icon=="Bell") box(width*.58f,h*.19f,h*.22f,h*.22f,w.accent,h*.11f);
+            if (w.icon=="Bell" && (w.selected.state.empty() || active)) box(width*.58f,h*.19f,h*.22f,h*.22f,w.accent,h*.11f);
             break;
         case Avatar:
             mark=std::min(h*.61f,width);

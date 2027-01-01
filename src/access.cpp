@@ -1,6 +1,7 @@
 #include "access.hpp"
 #ifdef TESSEL_ATSPI
 #include "access_text.hpp"
+#include "layers.hpp"
 #include "editor.hpp"
 #include "sd_bus.hpp"
 #include <algorithm>
@@ -38,13 +39,17 @@ struct Object {
     std::optional<ListPosition> position{};
     std::optional<AccessibleText> field{};
     unsigned highStates() const { return field ? 1u<<(38-32) : 0; } // selectable text
-    bool button() const { return role == 43; }
+    bool button() const { return role==43 || role==35; }
     const char* parent() const { return role == 75 || role == 23 ? root : window; }
     const char* roleName() const {
         switch (role) {
         case 75: return "application";
         case 23: return "frame";
         case 43: return "push button";
+        case 16: return "dialog";
+        case 35: return "menu item";
+        case 41: return "popup menu";
+        case 101: return "notification";
         case 79: return "entry";
         default: return "label";
         }
@@ -268,9 +273,17 @@ public:
                 if (*r.selected) states |= 1u<<23; // ATSPI_STATE_SELECTED
             }
             if (r.pressed) states |= 1u<<20;
+            auto role=r.role==Role::Button ? 43u : r.editor ? 79u : 29u;
+            switch (LayerRoutes::semantic(ui,r)) {
+            case Semantic::Menu: role=41; break;
+            case Semantic::MenuItem: role=35; break;
+            case Semantic::Dialog: role=16; if (r.enabled) states|=1u<<16; break;
+            case Semantic::Notification: role=101; break;
+            case Semantic::Default: break;
+            }
             auto label = r.role==Role::Number ? r.name+" "+r.text : r.name;
             next.push_back({"/org/a11y/atspi/accessible/r"+std::to_string(r.id),
-                std::move(label),r.key,r.role==Role::Button ? 43u : r.editor ? 79u : 29u,
+                std::move(label),r.key,role,
                 states,int(next.size())-2,0,r.id,r.bounds,r.position});
             if (r.editor) next.back().field.emplace(r);
         }

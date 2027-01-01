@@ -1096,7 +1096,7 @@ void Graph::play(std::string_view tape,Column* ui) {
             require(ui!=nullptr);
             if (op=="route") {
                 int k; Input e{};
-                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::ListEnd)
+                require(bool(in>>k>>e.x>>e.y>>e.shift>>e.repeat) && k>=0 && k<=int(InputKind::Forward)
                         && std::isfinite(e.x) && std::isfinite(e.y));
                 e.kind=InputKind(k);
                 if (e.kind==InputKind::Scroll) require(bool(in>>e.lines));

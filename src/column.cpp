@@ -5,6 +5,7 @@
 #include "debug_text.hpp"
 #include "drawing.hpp"
 #include "editor.hpp"
+#include "layers.hpp"
 #include "two_way.hpp"
 #include <cmath>
 #include <fstream>
@@ -351,6 +352,9 @@ struct Column::State {
         std::optional<Field> field{};
         std::function<RowPaint()> labelPaint{};
         std::optional<ValueOut<bool>> selected{};
+        std::size_t layer=0;
+        bool changesLayer=false;
+        detail::Semantic semantic=detail::Semantic::Default;
     };
     Graph& graph;
     ColumnStyle style;
@@ -463,9 +467,48 @@ struct Column::State {
     }
     struct Domain { Scope scope; std::optional<std::uint64_t> restore; };
     std::vector<Domain> domains;
+    std::optional<detail::LayerRoutes> routes;
+    detail::LayerStack layers;
+    bool changingLayer=false;
+
+    bool inMenu() const {
+        return layers.active() && routes->layers.at(layers.active()-1).menu;
+    }
+    void request(std::int64_t op) {
+        if (!routes || changingLayer) return;
+        graph.internalSend(routes->request.erase(),op);
+        changingLayer=true;
+    }
+    // Resolve the destination against the new layout, before publishing any
+    // accessibility state or drawing. No synthetic focus operations on tape.
+    std::optional<std::uint64_t> enterLayer() {
+        changingLayer=false;
+        if (!routes) return {};
+        const auto& next=std::any_cast<const detail::LayerStack&>(graph.internalRead(routes->stack.erase()));
+        if (layers==next) {
+            if (!layers.active() || !focus) return {};
+            // A menu command (e.g. Mark all read) may remove itself.
+            auto box=boxes.at(keys.at(target(*focus).key));
+            if (box.w>0 && box.h>0) return {};
+        }
+        std::string key;
+        if (layers.page!=next.page && next.page<routes->pages.size()) key=routes->pages[next.page];
+        else if (next.entries.size()<layers.entries.size()) key=layers.entries[next.entries.size()].opener;
+        cancel();
+        setFocus({});
+        layers=next;
+        std::optional<std::uint64_t> first;
+        for (std::size_t i=0;i<rows.size();++i) {
+            const auto& row=rows[i];
+            if (!allowed(row) || (row.role!=Role::Button && !row.field) || !boxes[i].w || !boxes[i].h) continue;
+            if (row.key==key) return row.id;
+            if (!first) first=row.id;
+        }
+        return first;
+    }
     std::uint64_t revision = 0, nextId = 1;
     bool allowed(const Row& row) const {
-        return domains.empty() || graph.within(row.scope,domains.back().scope);
+        return row.layer==layers.active() && (domains.empty() || graph.within(row.scope,domains.back().scope));
     }
     void refreshDomain(std::optional<std::uint64_t> restore = {}) {
         setFocus({});
@@ -532,7 +575,13 @@ struct Column::State {
         if (r.list) {
             if (a == Action::ReleaseInside || a == Action::Keyboard || a == Action::Invoke)
                 graph.internalSend(r.list->activate.erase(),std::int64_t(view.rows[i].id-r.id));
-        } else graph.internalSend(r.route->erase(), a);
+        } else {
+            graph.internalSend(r.route->erase(), a);
+            if (r.changesLayer && (a==Action::Invoke || a==Action::Keyboard || a==Action::ReleaseInside)) {
+                changingLayer=true;
+                interactionDirty=true; // also republish if the caller discards the pending graph batch
+            }
+        }
     }
     void cancel() {
         drag.reset();
@@ -893,6 +942,7 @@ void Column::popFocus() {
 }
 bool Column::focus(std::uint64_t id) {
     synchronize();
+    if (state->changingLayer) return false;
     auto& s = *state;
     for (std::size_t i=0;i<s.view.rows.size();++i)
         if (s.view.rows[i].id == id && s.view.rows[i].canFocus()) {
@@ -906,7 +956,7 @@ bool Column::focus(std::uint64_t id) {
 bool Column::focusSearch() {
     synchronize();
     auto& s=*state;
-    if (!s.initialized || s.capture || s.drag || !s.composition.preedit.empty()) return false;
+    if (!s.initialized || s.changingLayer || s.capture || s.drag || !s.composition.preedit.empty()) return false;
     const auto* origin=s.focus ? &s.target(*s.focus) : nullptr;
     std::uint64_t id=0;
     // Search the declared lists, never their potentially large item models.
@@ -941,7 +991,7 @@ const RowSnapshot* Column::focusedField() const {
 }
 bool Column::editText(TextEdit e) {
     using enum EditKind;
-    if (!focusedField()) return false;
+    if (!focusedField() || state->changingLayer) return false;
     auto& s=*state;
     if (!detail::validEdit(e.kind,!e.text.empty(),e.start,e.length,e.extend))
         throw std::invalid_argument("invalid edit");
@@ -1047,7 +1097,7 @@ void detail::TextDrag::route(Column& ui,Input in,const Advance& measure,std::uin
     auto& s=*ui.state;
     if (in.kind==Down) {
         auto row=ui.focusedField();
-        if (!row || s.capture || !s.composition.preedit.empty() || !row->editor->preedit.empty()) return;
+        if (!row || !contains(row->bounds,in.x,in.y) || s.capture || !s.composition.preedit.empty() || !row->editor->preedit.empty()) return;
         auto layout=layoutField(*row,measure);
         int pos=layout.hit(in.x);
         layout.reveal(*row,pos,measure);
@@ -1087,6 +1137,25 @@ bool detail::TextDrag::scroll(Column& ui,const Advance& measure,std::uint64_t no
     drag->due=now+repeatMs;
     return true;
 }
+void detail::LayerRoutes::tag(Column& c,const std::string& key,Semantic role) {
+    auto& s=*c.state;
+    s.rows.at(s.keys.at(key)).semantic=role;
+}
+detail::Semantic detail::LayerRoutes::semantic(const Column& c,const RowSnapshot& row) {
+    const auto& s=*c.state;
+    auto it=s.keys.find(row.key);
+    return it==s.keys.end()?Semantic::Default:s.rows[it->second].semantic;
+}
+void detail::LayerRoutes::bind(Column& c,const std::vector<std::size_t>& membership,
+                               const std::vector<std::string>& triggers) && {
+    auto& s=*c.state;
+    if (s.initialized || s.routes || s.rows.size()!=membership.size())
+        throw std::logic_error("invalid layer binding");
+    for (std::size_t i=0;i<membership.size();++i) s.rows[i].layer=membership[i];
+    for (auto& key:triggers) s.rows.at(s.keys.at(key)).changesLayer=true;
+    s.routes=std::move(*this);
+}
+
 void Column::route(Input in) {
     synchronize();
     auto& s = *state;
@@ -1098,6 +1167,8 @@ void Column::route(Input in) {
         graph().note(line.str());
     }
     using enum InputKind;
+    // Do not reuse a snapshot that is about to lose its input domain.
+    if (s.changingLayer && in.kind!=Blur && in.kind!=Leave && in.kind!=Move) return;
     if (in.kind == Move && !s.interactionDirty) {
         s.x = in.x;
         s.y = in.y;
@@ -1109,8 +1180,15 @@ void Column::route(Input in) {
     }
     s.interactionDirty = true;
     switch (in.kind) {
+    case Back: case Forward:
+        if (s.routes && !in.repeat && s.composition.preedit.empty())
+            s.request(in.kind==Back ? detail::LayerRoutes::back : detail::LayerRoutes::forward);
+        break;
     case ArrowUp: case ArrowDown: case PageUp: case PageDown: case ListHome: case ListEnd:
-        s.navigate(in.kind);
+        if (s.inMenu() && !s.capture && s.composition.preedit.empty()) {
+            if (in.kind==ListHome || in.kind==ListEnd) s.setFocus({});
+            s.tab(in.kind==ArrowUp || in.kind==ListEnd || in.kind==PageUp);
+        } else s.navigate(in.kind);
         break;
     case Scroll:
         // Wheel events target the list viewport (including gaps). A regular
@@ -1132,7 +1210,15 @@ void Column::route(Input in) {
         s.x = in.x;
         s.y = in.y;
         if (in.kind == Down && !s.capture) {
-            s.setFocus(s.hit());
+            auto hit=s.hit();
+            if (!hit && s.layers.active()) {
+                const auto& panel=s.routes->layers.at(s.layers.active()-1);
+                auto box=s.boxes.at(s.keys.at(panel.panel));
+                if (panel.menu && (in.x<box.x || in.x>=box.x+box.w || in.y<box.y || in.y>=box.y+box.h))
+                    s.request(detail::LayerRoutes::dismiss);
+                break;
+            }
+            s.setFocus(hit);
             if (s.focus && s.view.rows[*s.focus].canInvoke()) s.capture=s.focus;
             if (s.capture) s.send(*s.capture, Action::Press);
         } else if (in.kind == Up && s.capture) {
@@ -1141,11 +1227,16 @@ void Column::route(Input in) {
         }
         break;
     case Blur:
+        if (s.inMenu()) s.request(detail::LayerRoutes::dismiss);
         s.cancel();
         s.setFocus({});
         [[fallthrough]];
     case Leave: s.x = s.y = -1; break;
-    case Cancel: s.cancel(); s.composition={}; s.cancelNavigation(); break;
+    case Cancel:
+        if (!in.repeat && s.layers.active() && s.composition.preedit.empty() && !s.capture && !s.drag)
+            s.request(detail::LayerRoutes::dismiss);
+        s.cancel(); s.composition={}; s.cancelNavigation();
+        break;
     case Tab: if (!in.repeat) s.tab(in.shift); break;
     case Enter: case Space:
         if (s.focus && !in.repeat) {
@@ -1153,8 +1244,10 @@ void Column::route(Input in) {
             if (s.entry) {
                 ++s.entry->confirms;
             } else if (r.field) {
-                if (in.kind==Enter && s.composition.preedit.empty())
+                if (in.kind==Enter && s.composition.preedit.empty()) {
                     s.graph.internalSend(r.field->submit.erase(),Unit{});
+                    if (r.changesLayer) s.changingLayer=true;
+                }
             } else if (!s.confirmations.empty() || (s.navigation && s.navigation->id!=s.view.rows[*s.focus].id)) {
                 // Never invoke the old row while waiting for the next viewport.
                 s.confirmations.push_back(s.navigation ? s.navigation->id : s.view.rows[*s.focus].id);
@@ -1170,6 +1263,7 @@ bool Column::invoke(std::uint64_t id) {
 }
 bool Column::invoke(const std::string& key) {
     synchronize();
+    if (state->changingLayer) return false;
     for (std::size_t i=0; i<state->view.rows.size(); ++i) {
         auto& row = state->view.rows[i];
         if (row.key == key && row.canInvoke()) {
@@ -1221,7 +1315,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     State::Target focus, capture;
     decltype(s.viewports) viewports;
     bool waiting=false;
-    std::optional<std::uint64_t> entryId;
+    auto entryId=s.enterLayer();
     if (s.entry) {
         auto& row=s.owner(s.entry->owner);
         auto v=s.viewport(row,s.boxes[s.keys.at(row.key)]);
@@ -1366,7 +1460,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     s.initialized = true;
     s.interactionDirty = false;
     s.edited=false;
-    if (entryId && focus && s.view.rows[*focus].id==entryId)
+    if (s.entry && entryId && focus && s.view.rows[*focus].id==entryId)
         for (std::size_t i=0;i<s.entry->confirms;++i) s.send(*focus,Action::Keyboard);
     if (!waiting || !focus) {
         // A key press on an offscreen destination becomes actionable only

@@ -42,7 +42,7 @@ void keyEdges(SDL_Surface* image,Uint32 key,int tolerance) {
         if (y+1<h) visit(x,y+1);
     }
 }
-struct Player final : detail::Animator {
+struct Player final : detail::Animator,detail::FrameTimer {
     Scene& scene;
     const Options& options;
     std::map<std::tuple<Face,int,Uint32,std::string>,Surface> text;
@@ -90,6 +90,7 @@ struct Player final : detail::Animator {
         charge(std::size_t(result->pitch)*result->h);
         return text.emplace(std::move(key),std::move(result)).first->second;
     }
+    int schedule(std::uint64_t elapsed) override { return scene.advanceTime(elapsed); }
     bool draw(Frame f,const Snapshot&,std::uint64_t elapsed) override {
         auto pic=scene.sampleMeasured(elapsed,options.reducedMotion,[&](int size,char32_t prev,char32_t cp) {
             return detail::glyphAdvance(f.raw,size,prev,cp);

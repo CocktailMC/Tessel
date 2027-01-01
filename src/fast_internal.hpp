@@ -42,6 +42,7 @@ struct Condition {
 };
 struct Widget {
     Kind kind;
+    std::size_t layer=0;
     int line=0, column=0;
     std::string key;
     ct_rect bounds;
@@ -58,8 +59,14 @@ struct Widget {
     Transition enter{}, hover{}, change{};
     bool button() const;
 };
+struct Layer {
+    std::string name;
+    std::optional<std::size_t> anchor;
+    std::size_t panel, end;
+};
 struct Wire {
-    std::string source, target, action;
+    std::string source, target, action, message;
+    enum class Target { Ordinary, Navigation, Layer, Notices } type=Target::Ordinary;
     Index value=0;
     int line=0, column=0;
 };
@@ -77,11 +84,16 @@ struct Program {
     std::map<std::string,Sprite> sprites;
     std::vector<std::string> events;
     std::vector<Wire> wires;
+    std::vector<Layer> layers;
+    std::string navigator,inbox;
+    std::vector<std::string> pages;
+    int capacity=0,timeout=0;
 };
 Program parse(std::string_view source);
 const Layout* choose(const Program&,int width,int height);
 float scale(const Program&,const Layout*,int width,int height);
 void arrange(const Program&,int width,int height,std::span<ct_rect> bounds);
+float layerScale(const Program&,const Layer&,int width,int height);
 
 struct Item {
     ct_rect bounds;

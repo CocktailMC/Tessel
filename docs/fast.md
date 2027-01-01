@@ -28,7 +28,7 @@ view Pick(480, 240) {
 
 ```sh
 cmake -S . -B build-graph -DTESSEL_BUILD_GUI=OFF
-cmake --build build-graph --target tessel-fast fast_test -j2
+cmake --build build-graph --target tessel-fast fast_test fast_navigation_test -j2
 ctest --test-dir build-graph -R '^fast' --output-on-failure
 ./build-graph/tessel-fast examples/fast/counter.fast --click advance --inspect
 ./build-graph/tessel-fast examples/fast/motion.fast --svg --time 400 > build-graph/motion.svg
@@ -120,6 +120,90 @@ wire mode.Click => Theme.Next();
 
 `--theme`、`--progress`、`--query` 和 `--click` 按命令行顺序逐个提交。`--query` 替换可见搜索框的内容，空字符串清空。启动前的 `--set` 用于字符串源。原生窗口或 SVG 看到的是这些操作提交之后的首帧。
 
+## 页面导航、菜单与对话框
+
+[独立示例](../examples/fast/navigation.fast)只用一个文件演示保存草稿的流程。在 [Lemon](../examples/fast/lemon.fast) 中点击头像可打开用户菜单，选择“切换本地用户”后，应用会要求确认。铃铛打开通知中心。示例的用户切换只更新会话内的本地演示数据。
+
+```csharp
+view Demo(480, 300) {
+    navigator page = [Home, Settings];
+    notifications inbox(4, 3200);
+    event Saved;
+    Button more = new(330, 20, 130, 46) { Text = "操作", Paper = #ffe41c };
+    Link back = new(20, 20, 100, 46) { Text = "后退", Visible = page.CanBack };
+    Text title = new(20, 86, 300, 50) { Text = "设置", Visible = page == Settings };
+    Toast feedback = new(20, 218, 440, 54) { Text = inbox.Message, Visible = inbox.Showing };
+
+    menu actions("操作", more, 206, 126) {
+        MenuItem save = new(12, 12, 182, 46) { Text = "保存草稿", Size = 17 };
+        MenuItem prefs = new(12, 68, 182, 46) { Text = "设置", Size = 17 };
+    };
+    dialog confirm("确认保存", 316, 156) {
+        Text prompt = new(20, 16, 276, 54) { Text = "保存当前草稿？" };
+        Button cancel = new(20, 86, 128, 48) { Text = "取消", Size = 16 };
+        Button ok = new(164, 86, 132, 48) { Text = "确认", Size = 16, Paper = #ffe41c };
+    };
+
+    wire more.Click => actions.Open();
+    wire save.Click => confirm.Open();
+    wire prefs.Click => page.Go(Settings);
+    wire back.Click => page.Back();
+    wire cancel.Click => confirm.Close();
+    wire ok.Click => confirm.CloseAll();
+    wire ok.Click => Saved;
+    wire ok.Click => inbox.Post("已保存");
+}
+```
+
+一个视图最多声明一个 `navigator`。第一页是初始页，路由名在视图中唯一。页面值槽保存从 0 开始的索引，因此 `titles[page]`、`page == Settings` 和原有数字比较均可使用。页面切换保留图、搜索词、选中项和主题。
+
+| 操作 | 行为 |
+| --- | --- |
+| `page.Go(Settings)` | 进入新页面，清除前进分支，重复进入当前页不会增加历史 |
+| `page.Replace(Settings)` | 替换当前历史项 |
+| `page.Reset(Home)` | 只保留指定页面 |
+| `page.Back()`、`page.Forward()` | 在最多 64 项的历史中移动，越界时保持原页 |
+| `page.CanBack`、`page.CanForward` | 绑定历史按钮的 Visible 或 Selected |
+| `actions.Open()`、`confirm.Open()` | 打开弹层。菜单由指定锚点的 Click 打开，模态框可从菜单或页面打开 |
+| `confirm.Close()`、`confirm.CloseAll()` | 关闭当前层，或从当前层关闭整组弹层。只有本层控件能发起关闭 |
+
+`menu` 和 `dialog` 的首个参数是辅助技术名称。子项坐标相对于弹层左上角，在同一个视图里仍用全局唯一的控件名和普通槽连线。菜单跟随锚点，空间不足时向上展开或贴近窗口边缘。锚点在新断点消失时菜单居中。模态框居中显示，有独立遮罩。弹层使用逻辑像素，空间不足时整体缩小，不参与页面网格。弹层里至少放一个可聚焦控件，建议始终保留取消操作。
+
+**焦点与点击规则**
+
+- 进入弹层时，按声明顺序聚焦第一个可用控件。Tab 和 Shift+Tab 只在最上层循环。菜单支持上下键、Home、End、回车和空格。
+- 点击菜单外部会收起菜单，本次点击不会传给背景。模态框忽略外部点击。窗口失焦收起顶层菜单，保留模态框。
+- Esc 先取消指针捕获或输入法组合，再次按下才关闭顶层。关闭后聚焦打开它的控件，控件已隐藏时退回首个可用项。切页时优先选择绑定目标页的 Tab。
+- 编辑框外可用 Alt+左、Alt+右。后退优先关闭顶层，弹层存在时忽略前进。页面内容中的显式导航会关闭弹层。
+- 一个触发槽最多发起一次页面或弹层切换，仍可同时连到业务事件和值更新。提交新快照前不接受旧页面的再次激活。连续自动化操作之间调用 `column().update`。
+- 菜单、模态框和页面通过图中的历史值槽驱动。焦点、命中、键盘和辅助技术共享同一份行快照。几何分组只用于定位和限制输入范围。
+
+## 通知管理与时间
+
+`notifications inbox(4, 3200);` 声明一个通知中心，保存最近 4 条消息，每条提示停留 3200 毫秒。每个视图最多一个中心，容量为 1 到 32，停留时间为 0 到 60000 毫秒。0 表示手动关闭。提示按先入先出显示，历史按最新优先排列，容量满时淘汰最早消息。
+
+| 表达式 | 用途 |
+| --- | --- |
+| `inbox.Post("已保存")` | 将非空、单行、最多 1024 字节的 UTF-8 文本加入历史和提示队列 |
+| `inbox.Message`、`inbox.Showing` | 当前提示文字和可见条件 |
+| `inbox.Item(0)`、`inbox.Has(0)` | 最新记录及其存在条件。索引须小于声明的容量 |
+| `inbox.Empty`、`inbox.HasUnread`、`inbox.Unread` | 空状态、是否有未读消息和未读数文本 |
+| `inbox.Dismiss()` | 收起当前提示，保留历史和未读状态 |
+| `inbox.ReadAll()`、`inbox.Clear()` | 将历史标为已读，或清空历史与提示队列 |
+
+Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提示的时钟继续运行，历史仍能从铃铛查看。新消息与关闭、到期事件都通过图排队。过期事件带有对应消息的序号，延迟送达时不会关闭别的提示。
+
+原生窗口自动安排下一次唤醒。无窗口宿主先提交输入，再调用 `scene.advanceTime(elapsedMs)`。它使用单调毫秒时钟，返回下次到期还需等待的毫秒数。返回 -1 表示没有定时任务，返回 0 表示已排入到期事件，调用 `column().update` 后重新安排计时。单独调用 `sample` 只做视觉采样。录制文件保存到期事件，回放时无需实时时钟。
+
+```sh
+./build-graph/tessel-fast examples/fast/navigation.fast --click more --key Enter --svg > build-graph/modal.svg
+./build-graph/tessel-fast examples/fast/lemon.fast --size 420 810 --click identity --key Enter --key Tab --key Enter --advance 3200 --click notices --svg > build-graph/inbox.svg
+./build-graph/tessel-fast examples/fast/lemon.fast --go Library --query search forge --go Resources --key Back --inspect
+./build-graph/tessel-fast examples/fast/lemon.fast --size 850 570 --notify "资源已就绪" --tap 650 30 --inspect
+```
+
+`--tap X Y` 依次发送按下和释放。`--key` 可用 Esc、Tab、ShiftTab、Enter、Space、Up、Down、Home、End、Back、Forward。`--advance` 仅在无窗口模式推进通知时钟，`--time` 选择动画采样时刻。C++20 宿主可用 `navigate`、`back`、`forward` 和 `notify` 排入事件，用 `page()`、`activeLayer()`、`notifications()` 读取提交后的结果。
+
 ## 声明与校验
 
 每个文件有一个 `view 名称(宽, 高) { ... }`。声明按照源码顺序定义绘制顺序和焦点顺序，使用 `//` 写行注释。标识符使用 ASCII 字母、数字和下划线，首字符不能是数字。字符串为单行 UTF-8，允许转义引号与反斜线。文件上限 1 MiB，单个字符串最多 1024 字节。坐标和尺寸为整数，画布每边为 1 至 16384。
@@ -199,7 +283,7 @@ void preview(std::string_view source) {
 
 ## 验收与限制
 
-`tests/fast.cpp` 验证解析、事件顺序、命中、延迟、动画反向、选择、可访问名称和回放。SDK 迁移测试会重新构建外部项目。Linux 下可在有 AT-SPI 的桌面额外执行以下验证。
+`tests/fast_navigation.cpp` 覆盖导航、模态隔离、通知计时和跨断点回放。`tests/fast.cpp` 验证解析、事件顺序、命中、延迟、动画反向、选择、可访问名称和回放。SDK 迁移测试会重新构建外部项目。Linux 下可在有 AT-SPI 的桌面额外执行以下验证。
 
 ```sh
 python3 tests/atspi.py ./build/tessel-fast examples/fast/lemon.fast --run "$FONT" --reduce-motion

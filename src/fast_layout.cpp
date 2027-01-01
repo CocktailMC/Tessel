@@ -12,6 +12,11 @@ float scale(const Program& p,const Layout* l,int width,int height) {
     return std::min(float(width)/(l?l->width:p.width),float(height)/(l?l->height:p.height));
 }
 
+float layerScale(const Program& p,const Layer& l,int width,int height) {
+    const auto& b=p.widgets[l.panel].bounds;
+    auto margin=std::min({12.f,width*.05f,height*.05f});
+    return std::min({1.f,(width-2*margin)/b.w,(height-2*margin)/b.h});
+}
 void arrange(const Program& p,int width,int height,std::span<ct_rect> bounds) {
     if (bounds.size()!=p.widgets.size()) throw std::logic_error("Fast owns its view rows");
     auto l=choose(p,width,height);
@@ -24,12 +29,12 @@ void arrange(const Program& p,int width,int height,std::span<ct_rect> bounds) {
             dest[i]=bounds[i].h ? ct_rect{dx/2+s*b.x,dy/2+s*b.y,s*b.w,s*b.h} : ct_rect{};
         }
     };
-    if (!l) return base(bounds);
+    if (!l && p.layers.empty()) return base(bounds);
     // Column supplies the committed visibility heights. Collapse hidden grid
     // cells without changing keys, event routes, or the graph's focus order.
     std::vector<ct_rect> result(bounds.size());
-    if (l->inherit) base(result);
-    for (const auto& group:l->groups) {
+    if (!l || l->inherit) base(result);
+    if (l) for (const auto& group:l->groups) {
         if (group.guard && !bounds[*group.guard].h) {
             for (auto i:group.rows) result[i]={};
             continue;
@@ -49,6 +54,28 @@ void arrange(const Program& p,int width,int height,std::span<ct_rect> bounds) {
             float top=y+(s*b.h+gap)*(visible/group.columns);
             result[i]={left,top,cell,s*b.h};
             ++visible;
+        }
+    }
+    // Overlay geometry is local. It cannot consume page tracks or inherit a
+    // desktop artboard's scale in a narrow viewport.
+    for (const auto& layer:p.layers) {
+        if (!bounds[layer.panel].h) continue;
+        auto margin=std::min({12.f,width*.05f,height*.05f});
+        auto k=layerScale(p,layer,width,height);
+        auto panel=p.widgets[layer.panel].bounds;
+        float w=panel.w*k,h=panel.h*k;
+        float x=(width-w)/2,y=(height-h)/2;
+        if (layer.anchor && result[*layer.anchor].h>0) {
+            auto b=result[*layer.anchor];
+            x=b.x+b.w/2>width*.5f ? b.x+b.w-w : b.x;
+            y=b.y+b.h+6;
+            if (y+h+margin>height && b.y>height-b.y-b.h) y=b.y-6-h;
+            x=std::clamp(x,margin,std::max(margin,width-margin-w));
+            y=std::clamp(y,margin,std::max(margin,height-margin-h));
+        }
+        for (auto i=layer.panel;i<layer.end;++i) {
+            auto b=p.widgets[i].bounds;
+            result[i]=bounds[i].h ? ct_rect{x+b.x*k,y+b.y*k,b.w*k,b.h*k} : ct_rect{};
         }
     }
     std::ranges::copy(result,bounds.begin());

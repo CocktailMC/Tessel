@@ -48,6 +48,11 @@ using Assets = std::map<std::string,std::string>;
 // SVG images reference explicitly supplied URLs only. Omit assets to draw placeholders.
 std::string svg(const Picture&, const Assets& urls = {});
 
+struct Notification {
+    std::string text;
+    bool unread;
+    bool operator==(const Notification&) const = default;
+};
 class Scene {
     struct Impl;
     std::unique_ptr<Impl> impl;
@@ -62,6 +67,16 @@ public:
     std::string theme() const;
     std::string layout() const;
     void setProgress(std::string_view key, int percent);
+    void navigate(std::string_view page);
+    void back();
+    void forward();
+    std::string page() const;
+    std::string activeLayer() const;
+    void notify(std::string message);
+    std::vector<Notification> notifications() const;
+    // Call after update. Returns milliseconds until the next toast timeout,
+    // -1 for idle or 0 if a dismissal was queued for the next update.
+    int advanceTime(std::uint64_t elapsedMs);
     Column& column();
     Graph& graph();
     ValueOut<std::int64_t> state(std::string_view key) const;

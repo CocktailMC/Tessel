@@ -113,6 +113,10 @@ bool dispatch(Column& c, const SDL_Event& e,SDL_Window* window,ct_frame* raw) {
             constexpr auto segment=SDL_KMOD_CTRL;
 #endif
             auto mods=e.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI|SDL_KMOD_ALT|SDL_KMOD_MODE);
+            if ((mods & SDL_KMOD_ALT) && !(mods & ~SDL_KMOD_ALT) && !c.focusedField()) {
+                key.kind=e.key.key==SDLK_LEFT ? Back : Forward;
+                break;
+            }
             if (mods & ~segment) return false; // Includes AltGr and Ctrl+Alt.
             bool left=e.key.key==SDLK_LEFT;
             auto kind=mods ? (left ? EditKind::SegmentLeft : EditKind::SegmentRight)
@@ -178,6 +182,8 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
     bool redraw = true, animating=false;
     const auto start=SDL_GetTicks();
     auto paintedAt=start;
+    auto timer=dynamic_cast<detail::FrameTimer*>(client.animation);
+    std::optional<Uint64> deadline;
     bool captured = false;
     struct TextSession {
         SDL_Window* window;
@@ -223,6 +229,11 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             if (client.animation) {
                 paintedAt=SDL_GetTicks();
                 animating=client.animation->draw(f,view,paintedAt-start);
+                if (timer) {
+                    auto wait=timer->schedule(paintedAt-start);
+                    deadline.reset();
+                    if (wait>0) deadline=paintedAt+wait;
+                }
             } else paintFrame(f,view,layout);
 #ifdef TESSEL_TESTING
             bool stop = client.probe && client.probe(f,view,client.data);
@@ -244,8 +255,14 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             auto wait=16-int(std::min<Uint64>(16,SDL_GetTicks()-paintedAt));
             timeout=timeout<0 ? wait : std::min(wait,timeout);
         }
+        if (deadline) {
+            auto now=SDL_GetTicks();
+            int wait=*deadline>now ? int(*deadline-now) : 0;
+            timeout=timeout<0 ? wait : std::min(timeout,wait);
+        }
         bool ready=timeout<0 ? SDL_WaitEvent(&e) :
                    timeout==0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e,timeout);
+        if (deadline && SDL_GetTicks()>=*deadline) redraw=true;
         if (!ready && timeout<0) throw std::runtime_error(SDL_GetError());
         // Bound intake so a continuous motion stream cannot starve presentation.
         for (int i=0; ready && i<256; ++i) {

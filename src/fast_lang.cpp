@@ -145,11 +145,18 @@ class Parser {
         return {x,y,w,h};
     }
     std::string state() {
-        if (!p.initial.contains(token)) fail("expected declared int state");
+        if (!p.initial.contains(token) && (p.navigator.empty() || token!=p.navigator)) fail("expected declared int state");
         return word();
     }
     Binding binding(bool field=false) {
         if (kind==Token::String) return {literal(),{},{}};
+        if (field && !p.inbox.empty() && token==p.inbox) {
+            auto key=word(); want(".");
+            if (accept("Message")) return {{},{},key+".Message"};
+            if (accept("Unread")) return {{},{},key+".Unread"};
+            want("Item"); want("("); int i=number(0,p.capacity-1); want(")");
+            return {{},{},key+".Item"+std::to_string(i)};
+        }
         if (field && (p.strings.contains(token) || p.progress.contains(token))) return {{},{},word()};
         if (!p.tables.contains(token)) fail("expected string or string[] lookup");
         auto table=word(); want("["); auto key=state(); want("]");
@@ -161,11 +168,31 @@ class Parser {
         word();
         return it-p.themes.begin();
     }
+    Index pageName() {
+        auto it=std::ranges::find(p.pages,token);
+        if (it==p.pages.end()) fail("unknown page '"+token+"'");
+        word();
+        return it-p.pages.begin();
+    }
     Condition condition() {
+        if (!p.inbox.empty() && token==p.inbox) {
+            auto key=word(); want(".");
+            if (accept("Has")) {
+                want("("); int i=number(0,p.capacity-1); want(")");
+                return {key+".Has"+std::to_string(i),1};
+            }
+            if (token!="Showing" && token!="Empty" && token!="HasUnread") fail("expected notification predicate");
+            return {key+"."+word(),1};
+        }
         bool percent=p.progress.contains(token);
         auto key=percent ? word() : state();
+        if (key==p.navigator && accept(".")) {
+            if (token!="CanBack" && token!="CanForward") fail("expected navigation predicate");
+            return {key+"."+word(),1};
+        }
         bool negate=accept("!=");
         if (!negate) want("==");
+        if (key==p.navigator) return {key,kind==Token::Word ? pageName() : number(0,int(p.pages.size())-1),negate};
         auto n=key=="Theme" && !p.themes.empty() && kind==Token::Word ? themeName() : number(0,percent ? 100 : 16384);
         return {key,n,negate};
     }
@@ -214,6 +241,7 @@ class Parser {
         std::set<std::size_t> used;
         auto place=[&](Placement& spec) {
             auto it=std::ranges::find(p.widgets,token,&Widget::key);
+            if (it!=p.widgets.end() && it->layer) fail("overlay items use local coordinates");
             if (it==p.widgets.end()) fail("unknown layout item '"+token+"'");
             std::size_t index=it-p.widgets.begin();
             if (!used.insert(index).second) fail("layout item placed twice");
@@ -333,16 +361,88 @@ class Parser {
         want(src!=p.widgets.end() && src->kind==Kind::SearchBox ? "Submit" : "Click");
         want("=>"); w.target=word();
         if (accept(".")) {
-            if (token!="Set" && token!="Next" && token!="Previous") fail("expected Set, Next or Previous");
             w.action=word(); want("(");
-            if (w.target=="Theme" && !p.themes.empty()) {
-                w.value=w.action=="Set" ? themeName() : Index(p.themes.size());
-            } else w.value=number(w.action=="Set" ? 0 : 1);
+            auto layer=std::ranges::find(p.layers,w.target,&Layer::name);
+            if (layer!=p.layers.end()) {
+                w.type=Wire::Target::Layer;
+                w.value=layer-p.layers.begin()+1;
+                if (w.action!="Open" && w.action!="Close" && w.action!="CloseAll") fail("expected Open, Close or CloseAll");
+                if (src==p.widgets.end()) fail("declare the trigger before its wire");
+                if (w.action!="Open" && src->layer!=std::size_t(w.value)) fail("only the owning layer can close itself");
+                if (w.action=="Open" && layer->anchor && p.widgets[*layer->anchor].key!=w.source)
+                    fail("menu must open from its anchor");
+            } else if (w.target==p.navigator) {
+                w.type=Wire::Target::Navigation;
+                if (w.action=="Go" || w.action=="Replace" || w.action=="Reset") w.value=pageName();
+                else if (w.action!="Back" && w.action!="Forward") fail("unknown navigation operation");
+            } else if (w.target==p.inbox) {
+                w.type=Wire::Target::Notices;
+                if (w.action=="Post") {
+                    w.message=literal();
+                    if (w.message.empty()) fail("empty notification");
+                } else if (w.action!="ReadAll" && w.action!="Dismiss" && w.action!="Clear")
+                    fail("unknown notification operation");
+            } else {
+                if (w.action!="Set" && w.action!="Next" && w.action!="Previous") fail("expected Set, Next or Previous");
+                if (w.target=="Theme" && !p.themes.empty()) {
+                    w.value=w.action=="Set" ? themeName() : Index(p.themes.size());
+                } else w.value=number(w.action=="Set" ? 0 : 1);
+            }
             want(")");
         }
         p.wires.push_back(w);
     }
+    void overlay(bool menu) {
+        Layer layer{declare(),{},p.widgets.size(),0};
+        want("(");
+        auto label=literal();
+        if (label.empty()) fail("overlay needs an accessible name");
+        want(",");
+        if (menu) {
+            auto it=std::ranges::find(p.widgets,token,&Widget::key);
+            if (it==p.widgets.end() || !it->button()) fail("expected menu anchor button");
+            layer.anchor=it-p.widgets.begin();
+            word(); want(",");
+        }
+        int width=number(1); want(","); int height=number(1); want(")");
+        Widget panel{};
+        panel.kind=Kind::Panel;
+        panel.key=layer.name;
+        panel.text.literal=label;
+        panel.layer=p.layers.size()+1;
+        panel.bounds={0,0,float(width),float(height)};
+        panel.background=Tone::Surface;
+        panel.radius=10;
+        p.widgets.push_back(std::move(panel));
+        want("{");
+        bool focusable=false;
+        while (!accept("}")) {
+            if (names.size()+p.wires.size()>=2048) fail("too many declarations");
+            control(p.layers.size()+1,width,height); want(";");
+            auto& w=p.widgets.back();
+            focusable|=w.button() || w.kind==Kind::SearchBox;
+        }
+        if (!focusable) fail("overlay needs a focusable control");
+        layer.end=p.widgets.size();
+        p.layers.push_back(std::move(layer));
+    }
     void declaration() {
+        if (accept("navigator")) {
+            if (!p.navigator.empty()) fail("duplicate navigator");
+            p.navigator=declare(); want("="); want("[");
+            do p.pages.push_back(declare()); while (accept(","));
+            want("]");
+            maximum[p.navigator]=Index(p.pages.size()-1);
+            return;
+        }
+        if (accept("notifications")) {
+            if (!p.inbox.empty()) fail("duplicate notification center");
+            p.inbox=declare(); want("("); p.capacity=number(1,32); want(",");
+            p.timeout=number(0,60000); want(")");
+            return;
+        }
+        if (accept("menu")) { overlay(true); return; }
+        if (accept("dialog")) { overlay(false); return; }
         if (accept("theme")) {
             if (!p.widgets.empty() || !p.wires.empty()) fail("declare themes before controls and wires");
             theme(); return;
@@ -381,7 +481,11 @@ class Parser {
             want(")");
             return;
         }
+        control(0,p.width,p.height);
+    }
+    void control(std::size_t layer,int width,int height) {
         Widget w{};
+        w.layer=layer;
         w.line=row; w.column=column;
         w.kind=symbol<Kind>(types);
         w.key=declare();
@@ -391,7 +495,7 @@ class Parser {
             w.kind==Kind::SearchBox || w.kind==Kind::Skeleton) w.background=Tone::Surface;
         want("="); want("new"); want("(");
         w.bounds=rectangle(); want(")");
-        if (w.bounds.x+w.bounds.w>p.width || w.bounds.y+w.bounds.h>p.height)
+        if (w.bounds.x+w.bounds.w>width || w.bounds.y+w.bounds.h>height)
             fail("bounds exceed design surface");
         if (accept("{")) style(w);
         if (w.kind==Kind::SearchBox && (w.text.literal.empty() || w.enter.duration))
@@ -415,11 +519,17 @@ class Parser {
             return a.maxWidth==b.maxWidth ? a.portrait>b.portrait : a.maxWidth<b.maxWidth;
         });
         std::set<std::pair<std::string,std::string>> edges;
+        std::set<std::string> transitions;
         for (const auto& w:p.wires) {
             row=w.line; column=w.column;
             auto src=std::ranges::find(p.widgets,w.source,&Widget::key);
             if (src==p.widgets.end() || (!src->button() && src->kind!=Kind::SearchBox)) fail("no Click output on '"+w.source+"'");
             if (!edges.emplace(w.source,w.target).second) fail("duplicate wire");
+            if (w.type!=Wire::Target::Ordinary) {
+                if (w.type!=Wire::Target::Notices && !transitions.insert(w.source).second)
+                    fail("only one navigation or layer transition per trigger");
+                continue;
+            }
             if (w.action.empty()) {
                 if (std::ranges::find(p.events,w.target)==p.events.end()) fail("expected event target '"+w.target+"'");
             } else {

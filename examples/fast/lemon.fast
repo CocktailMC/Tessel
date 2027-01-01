@@ -20,10 +20,10 @@ view CocktailLemon(2160, 1350) {
     string runtime = "Java 21";
     string memorySize = "6 GB 内存";
     string modCount = "6 个模组";
-    int page = 0;
+    navigator page = [Home, Library, Resources, Settings];
     int profile = 0;
     int slide = 0;
-    int alerts = 0;
+    notifications inbox(4, 3200);
     int user = 0;
     int quiet = 0;
     int requested = 0;
@@ -53,27 +53,27 @@ view CocktailLemon(2160, 1350) {
 
     Image brand = new(81, 26, 72, 72) { Image = "logo", Enter = Pop(440) };
     Text title = new(171, 36, 247, 60) { Text = "Cocktail Lemon", Size = 37, Face = Display };
-    Tab home = new(735, 0, 140, 130) { Text = "启动台", Face = Bold, Selected = page == 0, Hover = Underline(140) };
-    Tab library = new(917, 0, 140, 130) { Text = "实例库", Selected = page == 1, Hover = Underline(140) };
-    Tab store = new(1104, 0, 148, 130) { Text = "资源中心", Selected = page == 2, Hover = Underline(140) };
-    Tab preferences = new(1279, 0, 140, 130) { Text = "设置", Selected = page == 3, Hover = Underline(140) };
-    IconButton notices = new(1671, 36, 58, 58) { Text = "通知", Icon = Bell, Size = 29, Hover = Shake(380) };
+    Tab home = new(735, 0, 140, 130) { Text = "启动台", Face = Bold, Selected = page == Home, Hover = Underline(140) };
+    Tab library = new(917, 0, 140, 130) { Text = "实例库", Selected = page == Library, Hover = Underline(140) };
+    Tab store = new(1104, 0, 148, 130) { Text = "资源中心", Selected = page == Resources, Hover = Underline(140) };
+    Tab preferences = new(1279, 0, 140, 130) { Text = "设置", Selected = page == Settings, Hover = Underline(140) };
+    IconButton notices = new(1671, 36, 58, 58) { Text = "通知", Icon = Bell, Selected = inbox.HasUnread, Size = 29, Hover = Shake(380) };
     Rule separator = new(1766, 42, 2, 48) { Ink = Theme.Border };
     Avatar identity = new(1816, 20, 256, 90) { Text = account[user], Image = "avatar", Size = 26, Hover = Lift(160) };
     Rule top = new(84, 129, 1992, 2) { Enter = Wipe(410) };
 
-    Status ready = new(85, 204, 150, 46) { Text = labels[requested], Size = 23, Face = Bold, Accent = Theme.Success, Visible = page == 0 };
-    Rule dash = new(238, 227, 58, 2) { Ink = Theme.Border, Visible = page == 0 };
-    Text readyNote = new(316, 205, 350, 44) { Text = status[requested], Size = 21, Face = Mono, Ink = Theme.Muted, Visible = page == 0 };
-    Text game = new(68, 242, 805, 245) { Text = "Minecraft", Size = 200, Face = Display, Enter = Rise(530, 40), Visible = page == 0 };
-    Text edition = new(54, 449, 810, 192) { Text = "Java Edition", Size = 182, Face = Serif, Enter = Rise(560, 90), Visible = page == 0 };
-    Marker star = new(862, 454, 136, 136) { Icon = Star, Ink = Theme.Accent, Size = 80, Enter = Pop(570, 240), Visible = page == 0 };
-    Choice current = new(85, 668, 224, 74) { Text = names[profile], Icon = Cube, Face = Bold, Size = 31, Hover = Lift(150), Visible = page == 0 };
-    Rule pipe = new(341, 687, 2, 36) { Ink = Theme.Border, Visible = page == 0 };
-    Text engine = new(381, 674, 520, 62) { Text = engines[profile], Size = 28, Ink = Theme.Muted, Visible = page == 0 };
-    Primary launch = new(84, 773, 516, 114) { Text = "启动游戏", Size = 34, Accent = Theme.Accent, Enter = Rise(460, 150), Hover = Lift(155), Visible = page == 0 };
-    IconButton folder = new(624, 773, 114, 114) { Text = "打开目录", Icon = Folder, Size = 34, Radius = 2, Hover = Grow(160), Visible = page == 0 };
-    IconButton configure = new(759, 773, 114, 114) { Text = "实例设置", Icon = Sliders, Size = 34, Radius = 2, Hover = Grow(160), Visible = page == 0 };
+    Status ready = new(85, 204, 150, 46) { Text = labels[requested], Size = 23, Face = Bold, Accent = Theme.Success, Visible = page == Home };
+    Rule dash = new(238, 227, 58, 2) { Ink = Theme.Border, Visible = page == Home };
+    Text readyNote = new(316, 205, 350, 44) { Text = status[requested], Size = 21, Face = Mono, Ink = Theme.Muted, Visible = page == Home };
+    Text game = new(68, 242, 805, 245) { Text = "Minecraft", Size = 200, Face = Display, Enter = Rise(530, 40), Visible = page == Home };
+    Text edition = new(54, 449, 810, 192) { Text = "Java Edition", Size = 182, Face = Serif, Enter = Rise(560, 90), Visible = page == Home };
+    Marker star = new(862, 454, 136, 136) { Icon = Star, Ink = Theme.Accent, Size = 80, Enter = Pop(570, 240), Visible = page == Home };
+    Choice current = new(85, 668, 224, 74) { Text = names[profile], Icon = Cube, Face = Bold, Size = 31, Hover = Lift(150), Visible = page == Home };
+    Rule pipe = new(341, 687, 2, 36) { Ink = Theme.Border, Visible = page == Home };
+    Text engine = new(381, 674, 520, 62) { Text = engines[profile], Size = 28, Ink = Theme.Muted, Visible = page == Home };
+    Primary launch = new(84, 773, 516, 114) { Text = "启动游戏", Size = 34, Accent = Theme.Accent, Enter = Rise(460, 150), Hover = Lift(155), Visible = page == Home };
+    IconButton folder = new(624, 773, 114, 114) { Text = "打开目录", Icon = Folder, Size = 34, Radius = 2, Hover = Grow(160), Visible = page == Home };
+    IconButton configure = new(759, 773, 114, 114) { Text = "实例设置", Icon = Sliders, Size = 34, Radius = 2, Hover = Grow(160), Visible = page == Home };
 
     Image hero = new(1019, 204, 1007, 674) { Text = "山谷与林间小屋", Image = photos[slide], Enter = SlideLeft(560, 90), Change = Crossfade(360) };
     Ruler scale = new(2039, 368, 34, 362);
@@ -86,44 +86,43 @@ view CocktailLemon(2160, 1350) {
     Text counter = new(1832, 875, 132, 51) { Text = position[slide], Size = 21, Face = Mono, Center = true };
     IconButton next = new(1972, 870, 61, 61) { Text = "下一张插画", Icon = Right, Size = 28, Hover = Press(135) };
 
-    Text pageTitle = new(84, 220, 840, 145) { Text = headings[page], Face = Bold, Size = 92, Visible = page != 0, Enter = Glide(280) };
-    Text hint = new(86, 367, 860, 56) { Text = hints[page], Ink = Theme.Muted, Size = 30, Visible = page != 0 };
+    Text pageTitle = new(84, 220, 840, 145) { Text = headings[page], Face = Bold, Size = 92, Visible = page != Home, Enter = Glide(280) };
+    Text hint = new(86, 367, 860, 56) { Text = hints[page], Ink = Theme.Muted, Size = 30, Visible = page != Home };
 
-    SearchBox search = new(84, 461, 772, 80) { Text = "搜索实例", Visible = page == 1 };
+    SearchBox search = new(84, 461, 772, 80) { Text = "搜索实例", Visible = page == Library };
     MenuItem pickAlpine = new(84, 569, 772, 80) {
-        Text = "高山生存    /    1.21.4    Fabric", Filter = search, Visible = page == 1, Selected = profile == 0, Hover = Lift(160)
+        Text = "高山生存    /    1.21.4    Fabric", Filter = search, Visible = page == Library, Selected = profile == 0, Hover = Lift(160)
     };
     MenuItem pickCherry = new(84, 663, 772, 80) {
-        Text = "樱庭物语    /    1.21.1    原版", Filter = search, Visible = page == 1, Selected = profile == 1, Hover = Lift(160)
+        Text = "樱庭物语    /    1.21.1    原版", Filter = search, Visible = page == Library, Selected = profile == 1, Hover = Lift(160)
     };
     MenuItem pickWorkshop = new(84, 757, 772, 80) {
-        Text = "机械工坊    /    1.20.1    Forge", Filter = search, Visible = page == 1, Selected = profile == 2, Hover = Lift(160)
+        Text = "机械工坊    /    1.20.1    Forge", Filter = search, Visible = page == Library, Selected = profile == 2, Hover = Lift(160)
     };
-    Text empty = new(84, 580, 772, 80) { Text = "没有匹配的实例", Ink = Theme.Muted, EmptyFor = search, Visible = page == 1 };
-    Link select = new(84, 850, 470, 56) { Text = "返回启动台  ↗", Visible = page == 1, Face = Bold, Hover = Lift(160) };
+    Text empty = new(84, 580, 772, 80) { Text = "没有匹配的实例", Ink = Theme.Muted, EmptyFor = search, Visible = page == Library };
+    Link select = new(84, 850, 470, 56) { Text = "返回启动台  ↗", Visible = page == Library, Face = Bold, Hover = Lift(160) };
 
-    Chip packs = new(84, 468, 210, 72) { Text = "资源包", Visible = page == 2, Selected = category == 0 };
-    Chip shaders = new(318, 468, 210, 72) { Text = "光影", Visible = page == 2, Selected = category == 1 };
+    Chip packs = new(84, 468, 210, 72) { Text = "资源包", Visible = page == Resources, Selected = category == 0 };
+    Chip shaders = new(318, 468, 210, 72) { Text = "光影", Visible = page == Resources, Selected = category == 1 };
     Disclosure details = new(84, 593, 725, 64) {
-        Text = categories[category], Size = 32, Face = Bold, Visible = page == 2, Selected = expanded == 1
+        Text = categories[category], Size = 32, Face = Bold, Visible = page == Resources, Selected = expanded == 1
     };
-    Spinner loading = new(84, 697, 48, 48) { Text = "载入中", Accent = Theme.Ink, Visible = page == 2 && expanded == 1 && download != 100 };
-    Skeleton skeleton = new(146, 708, 314, 24) { Paper = Theme.Border, Accent = Theme.Surface, Visible = page == 2 && expanded == 1 && download != 100 };
+    Spinner loading = new(84, 697, 48, 48) { Text = "载入中", Accent = Theme.Ink, Visible = page == Resources && expanded == 1 && download != 100 };
+    Skeleton skeleton = new(146, 708, 314, 24) { Paper = Theme.Border, Accent = Theme.Surface, Visible = page == Resources && expanded == 1 && download != 100 };
     Status finished = new(84, 697, 380, 48) {
-        Text = "已完成", Accent = Theme.Success, Visible = page == 2 && expanded == 1 && download == 100
+        Text = "已完成", Accent = Theme.Success, Visible = page == Resources && expanded == 1 && download == 100
     };
     Text percentLabel = new(700, 697, 109, 48) {
-        Text = download, Face = Mono, Size = 28, Center = true, Visible = page == 2 && expanded == 1
+        Text = download, Face = Mono, Size = 28, Center = true, Visible = page == Resources && expanded == 1
     };
     Progress transfer = new(84, 786, 725, 19) {
-        Text = "资源进度", Paper = Theme.Border, Value = download, Change = Smooth(420), Enter = Wipe(460), Visible = page == 2 && expanded == 1
+        Text = "资源进度", Paper = Theme.Border, Value = download, Change = Smooth(420), Enter = Wipe(460), Visible = page == Resources && expanded == 1
     };
 
-    Switch silent = new(84, 564, 573, 48) { Text = "静音通知", Visible = page == 3, Selected = quiet == 1 };
-    Switch themeMode = new(84, 678, 573, 48) { Text = "深色外观", Visible = page == 3, Selected = Theme == Dark };
-    Toast notification = new(1575, 145, 432, 56) {
-        Text = "暂无新消息", Accent = Theme.Success, Visible = alerts == 1 && quiet == 0, Enter = Spring(360)
-    };
+    Switch silent = new(84, 564, 573, 48) { Text = "静音通知", Visible = page == Settings, Selected = quiet == 1 };
+    Switch themeMode = new(84, 678, 573, 48) { Text = "深色外观", Visible = page == Settings, Selected = Theme == Dark };
+    IconButton goBack = new(494, 30, 70, 70) { Text = "后退", Icon = Left, Visible = page.CanBack, Hover = Press(130) };
+    IconButton goForward = new(574, 30, 70, 70) { Text = "前进", Icon = Right, Visible = page.CanForward, Hover = Press(130) };
 
     Rule bottom = new(84, 962, 1992, 2);
     Text recent = new(84, 995, 180, 73) { Text = "最近游玩", Face = Bold, Size = 40 };
@@ -152,12 +151,63 @@ view CocktailLemon(2160, 1350) {
     Text build = new(1649, 1274, 421, 50) { Text = "COCKTAIL LEMON  /  V1.0.0  /////////", Size = 18, Face = Mono, Ink = Theme.Muted };
     Rule signature = new(2061, 1288, 14, 21) { Ink = Theme.Accent };
 
-    wire home.Click => page.Set(0);
-    wire library.Click => page.Set(1);
-    wire store.Click => page.Set(2);
-    wire preferences.Click => page.Set(3);
-    wire notices.Click => alerts.Next(2);
-    wire identity.Click => user.Next(2);
+    Toast notification = new(1520, 145, 424, 58) {
+        Text = inbox.Message, Accent = Theme.Success, Visible = inbox.Showing && quiet == 0, Enter = Spring(360)
+    };
+    Button dismissNotice = new(1944, 145, 64, 58) {
+        Text = "关闭", Size = 18, Ink = Theme.Muted, Paper = Theme.Surface, Visible = inbox.Showing && quiet == 0
+    };
+
+    menu accountMenu("用户菜单", identity, 258, 224) {
+        Text accountName = new(18, 10, 220, 42) { Text = account[user], Face = Bold, Size = 19 };
+        Rule userLine = new(16, 56, 226, 1) { Ink = Theme.Border };
+        MenuItem changeUser = new(12, 68, 234, 44) { Text = "切换本地用户", Size = 16, Hover = Press(120) };
+        MenuItem userSettings = new(12, 118, 234, 44) { Text = "启动器设置", Size = 16, Hover = Press(120) };
+        MenuItem closeAccount = new(12, 168, 234, 44) { Text = "关闭菜单", Ink = Theme.Muted, Size = 16 };
+    };
+    dialog switchPrompt("确认切换用户", 368, 221) {
+        Rule dialogMark = new(24, 23, 48, 5) { Ink = Theme.Accent, Enter = Wipe(210) };
+        Text question = new(24, 41, 320, 40) { Text = "切换本地用户？", Size = 24, Face = Bold, Enter = Rise(190) };
+        Text explain = new(24, 88, 320, 35) { Text = "当前实例和启动器设置将保留。", Size = 16, Ink = Theme.Muted };
+        Button cancelSwitch = new(24, 150, 148, 46) { Text = "取消", Size = 16, Paper = Theme.Background };
+        Button confirmSwitch = new(186, 150, 158, 46) {
+            Text = "确认切换", Face = Bold, Size = 16, Ink = Theme.OnAccent, Paper = Theme.Accent, Hover = Press(120)
+        };
+    };
+    menu notificationCenter("通知中心", notices, 344, 340) {
+        Text inboxTitle = new(20, 14, 128, 40) { Text = "通知中心", Face = Bold, Size = 21 };
+        Text unread = new(149, 14, 38, 40) { Text = inbox.Unread, Face = Mono, Size = 17, Center = true };
+        MenuItem closeInbox = new(246, 14, 80, 38) { Text = "关闭", Size = 15 };
+        Rule inboxLine = new(20, 62, 304, 1) { Ink = Theme.Border };
+        Text emptyInbox = new(20, 135, 304, 42) { Text = "暂无消息", Center = true, Size = 17, Ink = Theme.Muted, Visible = inbox.Empty };
+        Text msg0 = new(20, 76, 304, 41) { Text = inbox.Item(0), Size = 16, Visible = inbox.Has(0) };
+        Text msg1 = new(20, 124, 304, 41) { Text = inbox.Item(1), Size = 16, Visible = inbox.Has(1) };
+        Text msg2 = new(20, 172, 304, 41) { Text = inbox.Item(2), Size = 16, Visible = inbox.Has(2) };
+        Text msg3 = new(20, 220, 304, 41) { Text = inbox.Item(3), Size = 16, Visible = inbox.Has(3) };
+        Button readInbox = new(20, 278, 146, 44) { Text = "全部已读", Size = 15, Paper = Theme.Accent, Ink = Theme.OnAccent, Visible = inbox.HasUnread };
+        Button clearInbox = new(178, 278, 146, 44) { Text = "清空记录", Size = 15, Paper = Theme.Background, Visible = inbox.Has(0) };
+    };
+
+    wire goBack.Click => page.Back();
+    wire goForward.Click => page.Forward();
+    wire home.Click => page.Go(Home);
+    wire library.Click => page.Go(Library);
+    wire store.Click => page.Go(Resources);
+    wire preferences.Click => page.Go(Settings);
+    wire identity.Click => accountMenu.Open();
+    wire changeUser.Click => switchPrompt.Open();
+    wire closeAccount.Click => accountMenu.Close();
+    wire userSettings.Click => page.Go(Settings);
+    wire cancelSwitch.Click => switchPrompt.Close();
+    wire confirmSwitch.Click => switchPrompt.CloseAll();
+    wire confirmSwitch.Click => user.Next(2);
+    wire confirmSwitch.Click => inbox.Post("已切换本地用户");
+    wire notices.Click => notificationCenter.Open();
+    wire closeInbox.Click => notificationCenter.Close();
+    wire readInbox.Click => inbox.ReadAll();
+    wire clearInbox.Click => inbox.Clear();
+    wire dismissNotice.Click => inbox.Dismiss();
+    wire launch.Click => inbox.Post("启动请求已发出");
     wire current.Click => profile.Next(3);
     wire previous.Click => slide.Previous(3);
     wire next.Click => slide.Next(3);
@@ -165,16 +215,16 @@ view CocktailLemon(2160, 1350) {
     wire launch.Click => requested.Set(1);
     wire folder.Click => OpenFolder;
     wire configure.Click => OpenProfile;
-    wire configure.Click => page.Set(3);
-    wire all.Click => page.Set(1);
-    wire select.Click => page.Set(0);
+    wire configure.Click => page.Go(Settings);
+    wire all.Click => page.Go(Library);
+    wire select.Click => page.Go(Home);
     wire search.Submit => Search;
     wire pickAlpine.Click => profile.Set(0);
     wire pickCherry.Click => profile.Set(1);
     wire pickWorkshop.Click => profile.Set(2);
-    wire pickAlpine.Click => page.Set(0);
-    wire pickCherry.Click => page.Set(0);
-    wire pickWorkshop.Click => page.Set(0);
+    wire pickAlpine.Click => page.Go(Home);
+    wire pickCherry.Click => page.Go(Home);
+    wire pickWorkshop.Click => page.Go(Home);
     wire packs.Click => category.Set(0);
     wire shaders.Click => category.Set(1);
     wire details.Click => expanded.Next(2);
@@ -198,14 +248,15 @@ view CocktailLemon(2160, 1350) {
         next = new(368, 204, 40, 46, 18, Right);
         counter = new(311, 336, 91, 32, 13, Right);
         ready = new(18, 336, 126, 32, 14, Left);
-        readyNote = new(144, 336, 154, 32, 13, Left);
+        goBack = new(195, 336, 46, 41, 16);
+        goForward = new(248, 336, 46, 41, 16);
         current = new(18, 376, 150, 44, 19, Left);
         engine = new(186, 376, 216, 44, 16, Right);
         launch = new(18, 431, 249, 56, 20, Stretch);
         folder = new(279, 431, 56, 56, 20, Right);
         configure = new(346, 431, 56, 56, 20, Right);
 
-        pageTitle = new(18, 339, 370, 48, 32, Left);
+        pageTitle = new(18, 339, 174, 48, 32, Left);
         hint = new(18, 391, 384, 34, 16, Stretch);
         search = new(18, 446, 384, 48, Stretch);
         grid(18, 509, 384, 52, 1, 9, 16) { pickAlpine, pickCherry, pickWorkshop };
@@ -220,7 +271,8 @@ view CocktailLemon(2160, 1350) {
         transfer = new(18, 656, 384, 14, Stretch);
         silent = new(18, 460, 370, 38, 18, Left);
         themeMode = new(18, 535, 370, 38, 18, Left);
-        notification = new(108, 116, 294, 44, 15, Right);
+        notification = new(66, 116, 278, 44, 15, Right);
+        dismissNotice = new(344, 116, 58, 44, 14, Right);
 
         if (ready.Visible) {
             bottom = new(18, 507, 384, 1, Stretch);
@@ -240,7 +292,9 @@ view CocktailLemon(2160, 1350) {
         identity = new(692, 6, 138, 48, 15, Right);
         top = new(20, 60, 810, 1, Stretch);
         ready = new(20, 85, 105, 28, 15, Left);
-        readyNote = new(138, 85, 190, 28, 14, Left);
+        readyNote = new(133, 85, 141, 28, 14, Left);
+        goBack = new(285, 78, 44, 42, 16, Left);
+        goForward = new(334, 78, 44, 42, 16, Left);
         game = new(18, 124, 353, 92, 80, Left);
         edition = new(13, 206, 348, 85, 76, Left);
         current = new(20, 292, 143, 44, 18, Left);
@@ -254,7 +308,7 @@ view CocktailLemon(2160, 1350) {
         counter = new(697, 367, 81, 44, 14, Right);
         next = new(785, 367, 45, 44, 16, Right);
 
-        pageTitle = new(20, 81, 360, 55, 35, Left);
+        pageTitle = new(20, 81, 245, 55, 35, Left);
         hint = new(20, 140, 357, 28, 16, Left);
         search = new(20, 179, 356, 43, Left);
         grid(20, 230, 356, 42, 1, 6, 16, Left) { pickAlpine, pickCherry, pickWorkshop };
@@ -269,7 +323,8 @@ view CocktailLemon(2160, 1350) {
         transfer = new(20, 361, 357, 14, Left);
         silent = new(20, 207, 338, 32, 17, Left);
         themeMode = new(20, 275, 338, 32, 17, Left);
-        notification = new(601, 69, 225, 44, 15, Right);
+        notification = new(539, 69, 232, 44, 15, Right);
+        dismissNotice = new(771, 69, 55, 44, 14, Right);
 
         bottom = new(20, 416, 810, 1, Stretch);
         recent = new(20, 420, 133, 45, 21, Left);

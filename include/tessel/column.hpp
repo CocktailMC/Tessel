@@ -8,7 +8,7 @@
 namespace tessel {
 enum class InputKind {
     Move, Down, Up, Leave, Blur, Tab, Enter, Space, Cancel, Scroll,
-    ArrowUp, ArrowDown, PageUp, PageDown, ListHome, ListEnd
+    ArrowUp, ArrowDown, PageUp, PageDown, ListHome, ListEnd, Back, Forward
 };
 struct Input {
     InputKind kind;
@@ -161,7 +161,7 @@ struct KeyedListPorts {
     EventOut<std::int64_t> scroll, activate; // relative lines, stable item key
 };
 struct Painter;
-namespace detail { struct Drawing; struct TextDrag; }
+namespace detail { struct Drawing; struct TextDrag; struct LayerRoutes; }
 enum class Role { Text, Number, Button, TextField };
 struct ListPosition {
     std::int64_t index, count; // zero-based display position in the current result set
@@ -201,6 +201,7 @@ class Box;
 class Column {
     friend class Graph;
     friend struct detail::TextDrag;
+    friend struct detail::LayerRoutes;
     friend struct SearchPanel;
     // Recover the structure of a formatted label from its existing inputs.
     // This may only decorate the row's text: equal text reuses its drawing.

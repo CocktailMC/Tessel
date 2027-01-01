@@ -93,7 +93,35 @@ def verify_fast(rows):
     assert rows["pickWorkshop"].do_action(0)
     wait_for(lambda: rows["current"].get_name() == "机械工坊")
     assert not has("search", Atspi.StateType.FOCUSABLE)
-    print("Fast theme, search, dynamic labels, selection and visibility passed")
+    assert rows["identity"].do_action(0)
+    wait_for(lambda: has("changeUser", Atspi.StateType.FOCUSED))
+    assert rows["accountMenu"].get_role() == Atspi.Role.POPUP_MENU
+    assert rows["changeUser"].get_role() == Atspi.Role.MENU_ITEM
+    assert rows["changeUser"].do_action(0)
+    wait_for(lambda: has("cancelSwitch", Atspi.StateType.FOCUSED))
+    assert rows["switchPrompt"].get_role() == Atspi.Role.DIALOG
+    assert has("switchPrompt", Atspi.StateType.MODAL)
+    for key in ("home", "launch", "changeUser"):
+        assert not has(key, Atspi.StateType.FOCUSABLE)
+        assert not rows[key].grab_focus() and not rows[key].do_action(0)
+    assert rows["cancelSwitch"].do_action(0)
+    wait_for(lambda: has("changeUser", Atspi.StateType.FOCUSED))
+    assert rows["changeUser"].do_action(0)
+    wait_for(lambda: has("confirmSwitch", Atspi.StateType.FOCUSABLE))
+    assert rows["confirmSwitch"].do_action(0)
+    wait_for(lambda: has("identity", Atspi.StateType.FOCUSED))
+    assert rows["identity"].get_name() == "本地用户"
+    assert rows["notification"].get_role() == Atspi.Role.NOTIFICATION
+    assert rows["notices"].do_action(0)
+    wait_for(lambda: has("closeInbox", Atspi.StateType.FOCUSED))
+    assert rows["msg0"].get_name() == "已切换本地用户"
+    assert rows["readInbox"].do_action(0)
+    wait_for(lambda: rows["unread"].get_name() == "0")
+    assert rows["clearInbox"].do_action(0)
+    wait_for(lambda: has("emptyInbox", Atspi.StateType.SHOWING))
+    assert rows["closeInbox"].do_action(0)
+    wait_for(lambda: has("notices", Atspi.StateType.FOCUSED))
+    print("Fast search, selection, nested focus, dialog isolation and notifications passed")
 
 
 def verify_manager(window, rows):

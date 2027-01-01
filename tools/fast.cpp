@@ -21,6 +21,7 @@ int main(int argc,char** argv) try {
     if (argc<2 || std::string_view(argv[1])=="--help") {
         std::cout<<"tessel-fast FILE.fast [--check|--svg|--inspect|--run FONT] [--size W H]\n"
                    "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
+                   "    [--go PAGE] [--key NAME] [--notify TEXT] [--advance MS] [--tap X Y]\n"
                    "    [--theme NAME] [--progress FIELD 0..100] [--query SEARCHBOX TEXT]\n"
                    "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n";
         return argc<2 ? 2 : 0;
@@ -50,18 +51,44 @@ int main(int argc,char** argv) try {
         else if (opt=="--display") display=next();
         else if (opt=="--serif") serif=next();
         else if (opt=="--mono") mono=next();
-        else if (opt=="--progress" || opt=="--query") actions.push_back({opt,next(),next()});
+        else if (opt=="--progress" || opt=="--query" || opt=="--tap") actions.push_back({opt,next(),next()});
         else if (opt=="--set") { auto id=next(); scene.graph().set(scene.text(id),next()); }
         else if (opt=="--asset") { auto id=next(); files[id]=next(); }
         else if (opt=="--reduce-motion") reduce=true;
-        else if (opt=="--click" || opt=="--theme") actions.push_back({opt,next(),{}});
+        else if (opt=="--click" || opt=="--theme" || opt=="--go" || opt=="--notify" ||
+                 opt=="--advance" || opt=="--key") actions.push_back({opt,next(),{}});
         else throw std::invalid_argument("unknown option "+opt);
     }
     view.update(width,height);
+    std::uint64_t clock=0;
+    const std::map<std::string,InputKind> keys{
+        {"Esc",InputKind::Cancel},{"Tab",InputKind::Tab},{"ShiftTab",InputKind::Tab},
+        {"Enter",InputKind::Enter},{"Space",InputKind::Space},{"Up",InputKind::ArrowUp},
+        {"Down",InputKind::ArrowDown},{"Home",InputKind::ListHome},{"End",InputKind::ListEnd},
+        {"Back",InputKind::Back},{"Forward",InputKind::Forward}};
     for (const auto& [op,key,value]:actions) {
         if (op=="--theme") scene.setTheme(key);
         else if (op=="--progress") scene.setProgress(key,integer(value,0,100));
-        else if (op=="--query") {
+        else if (op=="--go") scene.navigate(key);
+        else if (op=="--notify") scene.notify(key);
+        else if (op=="--advance") {
+            if (mode=="--run") throw std::invalid_argument("--advance requires headless mode");
+            auto end=clock+integer(key,0,3600000);
+            while (clock<end) {
+                auto wait=scene.advanceTime(clock);
+                if (wait<0 || clock+wait>end) { clock=end; break; }
+                clock+=wait;
+                if (wait) scene.advanceTime(clock);
+                view.update(width,height);
+            }
+        } else if (op=="--key") {
+            if (!keys.contains(key)) throw std::invalid_argument("unknown key: "+key);
+            view.route({keys.at(key),0,0,key=="ShiftTab"});
+        } else if (op=="--tap") {
+            auto x=float(integer(key,0,width-1)),y=float(integer(value,0,height-1));
+            view.route({InputKind::Down,x,y});
+            view.route({InputKind::Up,x,y});
+        } else if (op=="--query") {
             const auto& rows=view.snapshot().rows;
             auto row=std::ranges::find(rows,key,&RowSnapshot::key);
             if (row==rows.end() || row->role!=Role::TextField || !view.focus(row->id))

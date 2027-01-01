@@ -1,0 +1,40 @@
+using Tessel.Fast;
+
+view Workspace(572, 306) {
+    navigator page = [Projects, Preferences];
+    notifications updates(3, 3000);
+    event Saved;
+    int revision = 0;
+    string[] titles = ["项目草稿", "偏好设置"];
+    string[] status = ["有未保存的更改", "已保存在本次会话"];
+
+    Text title = new(28, 22, 292, 54) { Text = titles[page], Size = 29, Face = Bold };
+    Link back = new(324, 22, 88, 54) { Text = "← 后退", Size = 16, Visible = page.CanBack };
+    Button more = new(424, 22, 120, 54) { Text = "操作  ▾", Size = 18, Paper = #ffe41c };
+    Rule line = new(28, 92, 516, 2);
+    Text state = new(28, 118, 516, 50) { Text = status[revision], Size = 21, Visible = page == Projects };
+    Text info = new(28, 118, 516, 50) { Text = "提示会在 3 秒后自动收起", Size = 20, Visible = page == Preferences };
+    Toast toast = new(28, 222, 516, 56) {
+        Text = updates.Message, Visible = updates.Showing, Size = 17, Accent = #22825c, Enter = Rise(250)
+    };
+
+    menu actions("操作", more, 206, 126) {
+        MenuItem save = new(12, 12, 182, 46) { Text = "保存草稿", Size = 17 };
+        MenuItem settings = new(12, 68, 182, 46) { Text = "偏好设置", Size = 17 };
+    };
+    dialog prompt("确认保存", 330, 160) {
+        Text question = new(20, 16, 290, 50) { Text = "保存当前草稿？", Size = 22, Face = Bold };
+        Button cancel = new(20, 90, 132, 48) { Text = "取消", Size = 16 };
+        Button confirm = new(170, 90, 140, 48) { Text = "确认", Paper = #ffe41c, Size = 16 };
+    };
+
+    wire more.Click => actions.Open();
+    wire settings.Click => page.Go(Preferences);
+    wire back.Click => page.Back();
+    wire save.Click => prompt.Open();
+    wire cancel.Click => prompt.Close();
+    wire confirm.Click => prompt.CloseAll();
+    wire confirm.Click => revision.Set(1);
+    wire confirm.Click => Saved;
+    wire confirm.Click => updates.Post("草稿已保存");
+}
