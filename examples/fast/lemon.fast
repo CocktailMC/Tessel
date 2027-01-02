@@ -351,7 +351,7 @@ view CocktailLemon(2160, 1350) {
         ram = new(133, 771, 118, 30, 13);
         mods = new(298, 771, 104, 30, 13, Right);
     };
-    layout Compact(1023, 850, 570) {
+    layout Compact(1023, 850, 570, OrHeight(620)) {
         brand = new(20, 13, 34, 34, Left);
         title = new(63, 13, 137, 35, 20, Left);
         grid(233, 2, 360, 58, 4, 0, 16) { home, library, store, preferences };
@@ -377,8 +377,8 @@ view CocktailLemon(2160, 1350) {
 
         pageTitle = new(20, 81, 245, 55, 35, Left);
         hint = new(20, 140, 232, 28, 16, Left);
-        search = new(20, 179, 356, 43, Left);
-        instances = new(20, 230, 356, 264, 16, Left);
+        search = new(20, 179, 356, 43, Stretch);
+        instances = new(20, 230, 356, 264, 16, Stretch);
         matches = new(185, 88, 66, 42, 17, Left);
         busy = new(204, 91, 34, 34, Left);
         grid(260, 130, 116, 42, 1, 0, 16, Left) { refresh, stop };
@@ -390,7 +390,7 @@ view CocktailLemon(2160, 1350) {
         localLabel = new(20, 442, 106, 45, 21, Left);
         localCount = new(136, 442, 100, 45, 21, Left);
         browse = new(675, 442, 155, 45, 16, Right);
-        grid(20, 230, 356, 42, 1, 6, 16, Left) { pickAlpine, pickCherry, pickWorkshop };
+        grid(20, 230, 356, 42, 1, 6, 16, Stretch) { pickAlpine, pickCherry, pickWorkshop };
         empty = new(20, 230, 356, 42, 16, Left);
         select = new(20, 369, 171, 42, 16, Left);
         grid(20, 190, 236, 44, 2, 12, 16, Left) { packs, shaders };

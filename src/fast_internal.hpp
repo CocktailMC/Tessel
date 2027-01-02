@@ -31,6 +31,7 @@ struct Placement {
 struct Layout {
     std::string name;
     int maxWidth, width, height;
+    int orHeight=0;
     bool portrait=false,inherit=false;
     std::vector<Placement> groups;
 };

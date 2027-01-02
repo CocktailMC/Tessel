@@ -42,6 +42,8 @@ void malformed() {
         "Text a=new(0,0,1,1){ Text=\"bad\\n\" };",
         "Text a=new(0,0,1,1){ Text=\"\xc0\x81\" };",
         "Text a=new(0,0,20,200);",
+        "layout A(100,100,100,OrHeight(0)) {}",
+        "layout A(100,100,100,OrHeight(16385)) {}",
         "int a=0; Text a=new(0,0,1,1);",
         "int i=1; string[] t=[\"only\"]; Text a=new(0,0,1,1){ Text=t[i] };",
         "int i=0; string[] t=[\"only\"]; Button a=new(0,0,1,1){ Text=t[i] }; wire a.Click=>i.Next(2);",
@@ -287,8 +289,17 @@ void adaptive(const std::string& code) {
 void geometry(const std::string& code) {
     Scene s(code);
     auto& ui=s.column();
+    ui.update(1337,543);
+    CHECK(s.layout()=="Compact" && row(ui,"launch").bounds.h>=44);
+    ui.update(1337,620);
+    CHECK(s.layout()=="Compact");
+    ui.update(1337,621);
+    CHECK(s.layout()=="Desktop");
+    ui.update(320,560);
+    CHECK(s.layout()=="Phone");
     for (auto [w,h]:{std::pair{320,640},{390,844},{420,810},{600,720},{700,900},
-                       {850,570},{900,620},{1023,760},{1023,1023},{1024,820},{1440,900},{2160,1350}}) {
+                       {617,1337},{850,570},{900,620},{1023,760},{1023,1023},{1024,820},
+                       {1337,543},{1337,617},{1440,900},{2160,1350}}) {
         ui.update(w,h);
         for (auto page:{"home","library","store","preferences"}) {
             CHECK(ui.invoke(page));

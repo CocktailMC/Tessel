@@ -133,6 +133,7 @@ std::vector<std::string> windowFonts(const char* primary) {
 
 struct ct_frame {
     tessel::Renderer* renderer;
+    SDL_Window* mobileWindow=nullptr;
     const std::vector<std::string> paths;
     std::string backend;
     std::map<int,tessel::detail::Font> fonts;
@@ -163,6 +164,12 @@ int ct_height(ct_frame* f) { return f->height; }
 const char* ct_backend(ct_frame* f) { return f->backend.c_str(); }
 const char* ct_error() { return error.data(); }
 void ct_quit(ct_frame* f) { f->quit=true; }
+
+float tessel::detail::pixelDensity(ct_frame* f) {
+    if (!f->mobileWindow) return 1;
+    float scale=SDL_GetWindowPixelDensity(f->mobileWindow);
+    return std::isfinite(scale) ? std::clamp(scale,1.f,3.f) : 1.f;
+}
 
 void ct_fill(ct_frame* f,ct_rect rect,uint32_t rgb) {
     ct_fill_rounded(f,rect,rgb,0);
@@ -307,6 +314,8 @@ int tessel::detail::runWindow(const char* title,int w,int h,const char* font,ct_
 #endif
             throw std::invalid_argument("Unsupported TESSEL_RENDERER");
         auto flags=SDL_WINDOW_RESIZABLE | (std::string_view(driver)=="vulkan" ? SDL_WINDOW_VULKAN : 0);
+        const bool mobile=loop && tessel::detail::mobileMode();
+        if (mobile) flags|=SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_MAXIMIZED;
         auto win=own<SDL_DestroyWindow>(SDL_CreateWindow(title,w,h,flags));
         std::unique_ptr<tessel::Renderer> renderer;
 #ifdef _WIN32
@@ -316,6 +325,7 @@ int tessel::detail::runWindow(const char* title,int w,int h,const char* font,ct_
 #endif
             renderer=tessel::makeVulkan(win.get());
         ct_frame f(renderer.get(),font,driver);
+        if (mobile) f.mobileWindow=win.get();
         if (loop) {
             loop(win.get(),&f,data);
             return 0;

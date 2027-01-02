@@ -1,9 +1,15 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <cstdlib>
 #include <memory>
 #include <tessel/tessel.h>
 
 namespace tessel::detail {
+inline bool mobileMode() {
+    const auto value=std::getenv("TESSEL_MOBILE");
+    return value && value[0]=='1' && !value[1];
+}
+float pixelDensity(ct_frame*);
 // Shared platform setup. Legacy ct_draw clients retain their original event loop.
 using WindowLoop = void (*)(SDL_Window*, ct_frame*, void*);
 int runWindow(const char*, int, int, const char*, ct_draw, void*, WindowLoop);

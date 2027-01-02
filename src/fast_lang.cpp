@@ -258,7 +258,9 @@ class Parser {
         want("("); l.maxWidth=number(1); want(","); l.width=number(1); want(","); l.height=number(1);
         if (accept(",")) {
             if (accept("Portrait")) l.portrait=true;
-            else {
+            else if (accept("OrHeight")) {
+                want("("); l.orHeight=number(1); want(")");
+            } else {
                 want("Inherit");
                 if (l.width!=p.width || l.height!=p.height) fail("Inherit requires the original view dimensions");
                 l.inherit=true;

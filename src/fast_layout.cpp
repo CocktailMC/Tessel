@@ -4,9 +4,11 @@
 
 namespace tessel::fast::internal {
 const Layout* choose(const Program& p,int width,int height) {
-    // Narrowest matching interval wins. A portrait override wins a tie.
+    // Rules are sorted by width limit, with portrait first on ties.
+    // A height alternative must beat a later catch-all desktop layout.
     for (const auto& l:p.layouts)
-        if (width<=l.maxWidth && (!l.portrait || width<=height)) return &l;
+        if ((width<=l.maxWidth || (l.orHeight && height<=l.orHeight)) &&
+            (!l.portrait || width<=height)) return &l;
     return nullptr;
 }
 float scale(const Program& p,const Layout* l,int width,int height) {

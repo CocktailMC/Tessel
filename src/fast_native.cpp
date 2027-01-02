@@ -77,8 +77,8 @@ struct Player final : detail::Animator,detail::FrameTimer {
         if (sprite.key) keyEdges(part.get(),*sprite.key,sprite.tolerance);
         return images.emplace(key,std::move(part)).first->second;
     }
-    Surface label(const Command& c) {
-        auto key=std::make_tuple(c.face,c.pixels,c.color,c.text);
+    Surface label(const Command& c,int pixels) {
+        auto key=std::make_tuple(c.face,pixels,c.color,c.text);
         if (auto it=text.find(key);it!=text.end()) return it->second;
         auto font=options.font;
         if (c.face==Face::Display && !options.display.empty()) font=options.display;
@@ -86,12 +86,13 @@ struct Player final : detail::Animator,detail::FrameTimer {
         if (c.face==Face::Mono && !options.mono.empty()) font=options.mono;
         int style=c.face==Face::Bold || (c.face==Face::Display && options.display.empty()) ? 1 :
                   c.face==Face::Serif && options.serif.empty() ? 2 : 0;
-        auto result=own(detail::typeset(font.c_str(),options.font.c_str(),c.pixels,style,c.text.c_str(),c.color));
+        auto result=own(detail::typeset(font.c_str(),options.font.c_str(),pixels,style,c.text.c_str(),c.color));
         charge(std::size_t(result->pitch)*result->h);
         return text.emplace(std::move(key),std::move(result)).first->second;
     }
     int schedule(std::uint64_t elapsed) override { return scene.advanceTime(elapsed); }
     bool draw(Frame f,const Snapshot&,std::uint64_t elapsed) override {
+        const float density=detail::pixelDensity(f.raw);
         auto pic=scene.sampleMeasured(elapsed,options.reducedMotion,[&](int size,char32_t prev,char32_t cp) {
             return detail::glyphAdvance(f.raw,size,prev,cp);
         });
@@ -105,15 +106,19 @@ struct Player final : detail::Animator,detail::FrameTimer {
                     f.text(dst,cmd.text,cmd.pixels,cmd.color);
                     continue;
                 }
-                surface=label(cmd);
+                // Rasterize at the backing surface density. Keep geometry,
+                // hit testing and the editor's caret in logical units.
+                int pixels=std::clamp(int(std::round(cmd.pixels*density)),1,512);
+                surface=label(cmd,pixels);
                 bool fit=cmd.face==Face::Display || cmd.face==Face::Serif;
-                float ratio=std::min(1.f,dst.h/surface->h);
+                float ratio=std::min(float(cmd.pixels)/pixels,dst.h/surface->h);
                 float width=fit ? dst.w : std::min(dst.w,surface->w*ratio);
                 float height=surface->h*ratio;
                 if (cmd.center) dst.x+=(dst.w-width)/2;
                 dst.y+=(dst.h-height)/2;
                 dst.w=width; dst.h=height;
-                dst.x=std::round(dst.x); dst.y=std::round(dst.y);
+                dst.x=std::round(dst.x*density)/density;
+                dst.y=std::round(dst.y*density)/density;
             }
             if (surface) detail::cachedRaster(f.raw,dst,surface,cmd.opacity);
             else if (cmd.opacity<1) detail::translucent(f.raw,dst,cmd.color,cmd.radius,cmd.opacity);
