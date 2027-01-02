@@ -377,8 +377,8 @@ void run(const char* title,int w,int h,const char* font,Column& c) {
     launch(title,w,h,font,{c});
 }
 #ifdef TESSEL_TESTING
-void detail::runProbed(const char* title,int w,int h,const char* font,Column& c,FrameProbe probe,void* data) {
-    launch(title,w,h,font,{c,nullptr,probe,data});
+void detail::runProbed(const char* title,int w,int h,const char* font,Column& c,FrameProbe probe,void* data,Animator* animation) {
+    launch(title,w,h,font,{c,animation,probe,data});
 }
 #endif
 }

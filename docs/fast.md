@@ -87,6 +87,34 @@ TESSEL_MOBILE=1 ./build/mobile_test examples/fast/lemon.fast "$FONT"
 
 `mobile_test` 使用临时实例，在真实窗口中注入 SDL 触控事件，检查跨帧滑动、筛选与刷新、弹窗打断、点按去重及录制回放。它会自动退出。手工验收可按[清单预览](lemon.md#p56-启动台接入)传入测试清单，在横竖屏之间切换，确认滑动时页面保持在实例库，点按一项后才返回启动台。
 
+### 窗口测试
+
+本机 GUI 构建可以给 CTest 指定中文字体。默认不注册这组测试。已有图形会话时，在仓库根目录运行以下命令。测试会短暂打开窗口，运行期间请保持焦点。
+
+```sh
+FONT="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
+cmake -S . -B build -DTESSEL_BUILD_GUI=ON -DBUILD_TESTING=ON -DTESSEL_WINDOW_TEST_FONT="$FONT"
+cmake --build build --target native_test mobile_test -j2
+ctest --test-dir build -L '^window$' --no-tests=error --output-on-failure
+```
+
+| 用例 | 验证内容 |
+| --- | --- |
+| `window_native` | 桌面模式中触摸和鼠标事件同时到达只计数一次，覆盖键盘、输入法组合文字、指针捕获、列表与热重连 |
+| `window_mobile` | 在窗口管理器给定的尺寸下运行 Lemon，使用 Fast 原生绘制器和减弱动效模式，回放后比对页面、选择键、首行、通知与 SVG |
+| `window_reflow` | 从 420 × 810 竖窗切到 1337 × 543 横窗再切回。回读两种布局的实例库标签像素，检查按住时改变尺寸、失焦后抬手、再次点按与选择保留 |
+
+CTest 为每个进程单独设置 `TESSEL_MOBILE`。同一次并行测试中，这三个窗口依次使用显示器，每项超时 90 秒。强制全屏的窗口管理器可能拒绝调整尺寸，此时可以用 `-R '^window_mobile$'` 单独测试触控。尺寸切换和 SDL 事件注入无法验证传感器旋转及实体触屏。
+
+Linux 没有桌面会话时，用以下命令代替上面的 `ctest` 命令。需要 `xvfb-run`、`xauth`、`dbus-run-session` 和支持 X11 的 Vulkan 驱动，可使用 Mesa lavapipe。
+
+```sh
+SDL_VIDEO_DRIVER=x11 xvfb-run -a -s "-noreset -screen 0 1600x1024x24" dbus-run-session -- \
+  ctest --test-dir build -L '^window$' --no-tests=error --output-on-failure
+```
+
+字体路径保存在构建目录中。用 `cmake -S . -B build -DTESSEL_WINDOW_TEST_FONT=` 关闭注册，或用 `ctest --test-dir build -LE '^window$'` 临时排除窗口组。
+
 ## 响应式布局
 
 从[八个控件的实例选择器](../examples/fast/adaptive.fast)开始。把窗口宽度从 720 改为 360，横排的选项会变成一列。输入“樱”，剩下的选项会移到第一个位置。调整窗口只重排已有行，事件槽、输入法、选中状态和可见控件的焦点沿用同一张图。

@@ -1,18 +1,42 @@
 #include "native_test.hpp"
+#include "renderer.hpp"
 #include "window.hpp"
 #include <tessel/fast.hpp>
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <string_view>
 
 using namespace tessel;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(std::to_string(__LINE__)+": "+#x); } while (false)
 namespace {
 struct Probe {
     fast::Scene& scene;
+    bool reflow;
     int step=0;
     ct_rect origin{};
+    int ink=0,area=0;
+    Uint64 sampleTime=0;
 };
+SDL_Window* onlyWindow() {
+    int count=0;
+    auto windows=SDL_GetWindows(&count);
+    auto win=count==1 ? windows[0] : nullptr;
+    SDL_free(windows);
+    CHECK(win);
+    return win;
+}
+void resizeWindow(int width,int height) {
+    auto win=onlyWindow();
+    if (SDL_GetWindowFlags(win)&SDL_WINDOW_MAXIMIZED)
+        CHECK(SDL_RestoreWindow(win) && SDL_SyncWindow(win));
+    CHECK(SDL_SetWindowSize(win,width,height) && SDL_SyncWindow(win));
+    int w,h;
+    CHECK(SDL_GetWindowSize(win,&w,&h));
+    if (w!=width || h!=height)
+        throw std::runtime_error("Window manager returned "+std::to_string(w)+"x"+std::to_string(h)+
+            " instead of "+std::to_string(width)+"x"+std::to_string(height));
+}
 ListModel catalog(std::uint32_t base) {
     std::vector<ListItem> rows;
     for (std::uint32_t i=1;i<=50;++i)
@@ -21,6 +45,7 @@ ListModel catalog(std::uint32_t base) {
 }
 bool probe(Frame f,const Snapshot& view,void* data) {
     auto& test=*static_cast<Probe*>(data);
+    test.sampleTime=SDL_GetTicks(); // Never sample earlier than the native player.
     auto& scene=test.scene;
     auto& ui=scene.column();
     auto value=[&](const char* key){return scene.graph().read(scene.state(key));};
@@ -28,6 +53,23 @@ bool probe(Frame f,const Snapshot& view,void* data) {
         auto it=std::ranges::find(view.rows,key,&RowSnapshot::key);
         CHECK(it!=view.rows.end() && it->canFocus());
         return it->bounds;
+    };
+    auto probeTab=[&] {
+        // The active tab has dark lettering on light paper. Read the physical
+        // pixels after layout, independently of the input coordinate mapping.
+        int w,h;
+        CHECK(SDL_GetWindowSizeInPixels(onlyWindow(),&w,&h));
+        auto r=rect("library");
+        SDL_Rect pixels{int(r.x*w/view.width),int(r.y*h/view.height),
+                        int(r.w*w/view.width),int(r.h*h/view.height)};
+        test.area=pixels.w*pixels.h;
+        test.ink=0;
+        probeInk(f.raw,pixels,&test.ink);
+    };
+    auto checkTab=[&] {
+        std::cout<<scene.layout()<<" "<<view.width<<"x"<<view.height<<" tab ink "
+                 <<test.ink<<"/"<<test.area<<std::endl;
+        CHECK(test.ink>10 && test.ink<test.area/2);
     };
     auto finger=[&](SDL_EventType type,ct_rect b,float dy=0,SDL_FingerID id=1) {
         SDL_Event e{};
@@ -55,12 +97,15 @@ bool probe(Frame f,const Snapshot& view,void* data) {
     switch (++test.step) {
     case 1: case 2:
         // Give the compositor time to configure a maximized Wayland surface.
+        if (test.reflow && test.step==2) resizeWindow(420,810);
         window(SDL_EVENT_WINDOW_EXPOSED);
         break;
     case 3: {
         std::cout<<f.backend()<<" "<<view.width<<"x"<<view.height<<" density="
                  <<detail::pixelDensity(f.raw)<<" "<<scene.layout()<<std::endl;
+        if (test.reflow) CHECK(view.width==420 && view.height==810 && scene.layout()=="Phone");
         if (view.width>1023 && view.height<=620) CHECK(scene.layout()=="Compact");
+        if (test.reflow) probeTab();
         auto r=rect("instances/3");
         finger(SDL_EVENT_FINGER_DOWN,r);
         finger(SDL_EVENT_FINGER_MOTION,r,-r.h*1.3f);
@@ -68,6 +113,7 @@ bool probe(Frame f,const Snapshot& view,void* data) {
         break;
     }
     case 4: {
+        if (test.reflow) checkTab();
         CHECK(scene.page()=="Library" && value("instances.First")==2 && value("instances.Key")==-1);
         CHECK(!ui.captured());
         auto r=rect("instances/4");
@@ -197,29 +243,80 @@ bool probe(Frame f,const Snapshot& view,void* data) {
     }
     case 27:
         CHECK(!ui.captured() && value("instances.NoSelection") && scene.page()=="Library");
-        CHECK(rect("instances/305").h>0);
+        CHECK(value("instances.First")==0 && rect("instances/305").h>0);
+        if (!test.reflow) return true;
+        finger(SDL_EVENT_FINGER_DOWN,rect("instances/305"));
+        break;
+    case 28:
+        CHECK(ui.captured());
+        // Keep the same key visible so that only the resize cancels the tap.
+        resizeWindow(1337,543);
+        break;
+    case 29:
+        CHECK(view.width==1337 && view.height==543 && scene.layout()=="Compact");
+        CHECK(!ui.captured());
+        probeTab();
+        finger(SDL_EVENT_FINGER_UP,rect("instances/305"));
+        window(SDL_EVENT_WINDOW_EXPOSED);
+        break;
+    case 30:
+        checkTab();
+        CHECK(scene.page()=="Library" && value("instances.NoSelection"));
+        startDrag("instances/305");
+        break;
+    case 31:
+        CHECK(value("instances.First")==1);
+        window(SDL_EVENT_WINDOW_FOCUS_LOST);
+        finishDrag();
+        break;
+    case 32:
+        CHECK(value("instances.First")==1 && !ui.captured());
+        CHECK(std::ranges::none_of(view.rows,&RowSnapshot::focused));
+        finger(SDL_EVENT_FINGER_DOWN,rect("instances/305"));
+        break;
+    case 33:
+        CHECK(ui.captured());
+        window(SDL_EVENT_WINDOW_FOCUS_LOST);
+        finger(SDL_EVENT_FINGER_UP,rect("instances/305"));
+        break;
+    case 34:
+        CHECK(!ui.captured() && value("instances.NoSelection") && scene.page()=="Library");
+        finger(SDL_EVENT_FINGER_DOWN,rect("instances/305"));
+        finger(SDL_EVENT_FINGER_UP,rect("instances/305"));
+        break;
+    case 35:
+        CHECK(scene.page()=="Home" && value("instances.Key")==305);
+        resizeWindow(420,810);
+        break;
+    case 36:
+        CHECK(scene.layout()=="Phone" && value("instances.Key")==305 && !ui.captured());
+        CHECK(scene.page()=="Home" && rect("playLocal").w>0 && scene.notifications().size()==1);
         return true;
     }
     return false;
 }
 }
 int main(int argc,char** argv) try {
-    CHECK(argc==3 && detail::mobileMode());
+    CHECK((argc==3 || (argc==4 && std::string_view(argv[3])=="--reflow")) && detail::mobileMode());
     std::ifstream file(argv[1],std::ios::binary);
     CHECK(file);
     std::string code{std::istreambuf_iterator<char>(file),{}};
     fast::Scene scene(code);
-    Probe test{scene};
+    Probe test{scene,argc==4};
     scene.column().record(true);
     scene.setItems("catalog",catalog(0));
     scene.navigate("Library");
-    detail::runProbed("Tessel mobile input",850,570,argv[2],scene.column(),probe,&test);
-    CHECK(test.step==27);
+    fast::Options options;
+    options.font=argv[2];
+    options.reducedMotion=true;
+    fast::runProbed(scene,850,570,options,probe,&test);
+    CHECK(test.step==(test.reflow ? 36 : 27));
     fast::Scene replay(code);
     replay.column().replay(scene.graph().stopRecording());
-    CHECK(replay.notifications()==scene.notifications() && replay.page()=="Library");
-    CHECK(replay.graph().read(replay.state("instances.First"))==0);
-    CHECK(fast::svg(replay.sample(0,true))==fast::svg(scene.sample(0,true)));
+    CHECK(replay.notifications()==scene.notifications() && replay.page()==scene.page());
+    for (auto key : {"instances.Key","instances.First"})
+        CHECK(replay.graph().read(replay.state(key))==scene.graph().read(scene.state(key)));
+    CHECK(fast::svg(replay.sample(test.sampleTime,true))==fast::svg(scene.sample(test.sampleTime,true)));
     std::cout<<"Mobile input and replay passed\n";
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

@@ -1,6 +1,9 @@
 #include <tessel/fast_native.hpp>
 #include "animated.hpp"
 #include "window.hpp"
+#ifdef TESSEL_TESTING
+#include "native_test.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <tuple>
@@ -132,4 +135,10 @@ void run(Scene& scene,int width,int height,const Options& options) {
     Player player{scene,options};
     detail::runAnimated(scene.name().c_str(),width,height,options.font.c_str(),scene.column(),player);
 }
+#ifdef TESSEL_TESTING
+void runProbed(Scene& scene,int width,int height,const Options& options,detail::FrameProbe probe,void* data) {
+    Player player{scene,options};
+    detail::runProbed(scene.name().c_str(),width,height,options.font.c_str(),scene.column(),probe,data,&player);
+}
+#endif
 }

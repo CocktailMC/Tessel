@@ -378,6 +378,17 @@ bool probe(Frame f, const Snapshot& view, void* ptr) {
         std::cout << f.backend() << std::endl;
         require(value == "0","bad initial value");
         probeInk(f.raw,{10,10,100,40},&t.ink);
+        // Desktop SDL may deliver both raw touch and the corresponding mouse
+        // click. Only the mouse path should increment the counter here.
+        for (auto type : {SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_UP}) {
+            SDL_Event event{};
+            event.type=type;
+            event.tfinger.touchID=42;
+            event.tfinger.fingerID=1;
+            event.tfinger.x=50.f/view.width;
+            event.tfinger.y=80.f/view.height;
+            require(SDL_PushEvent(&event),SDL_GetError());
+        }
         push(SDL_EVENT_MOUSE_BUTTON_DOWN,50);
         push(SDL_EVENT_MOUSE_BUTTON_UP,500);
         push(SDL_EVENT_MOUSE_BUTTON_DOWN,50);

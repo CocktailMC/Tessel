@@ -114,6 +114,8 @@ SDL_VIDEO_DRIVER=x11 ./build/smoke "$FONT"
 SDL_VIDEO_DRIVER=wayland ./build/smoke "$FONT"
 ```
 
+要让 CTest 一并验证桌面输入、Lemon 触控和横竖屏重排，可设置 `-DTESSEL_WINDOW_TEST_FONT="$FONT"`。默认不打开窗口。已有桌面和 Linux Xvfb 的运行命令见 [Fast 窗口测试](docs/fast.md#窗口测试)。
+
 ### C23
 
 CMake 检测到支持 C23 的 C 编译器时默认构建 [C23 计数器](examples/counter.c)。可通过 `-DTESSEL_BUILD_C23=ON` 显式启用。应用只需包含 `<tessel/tessel.h>` 并链接 tessel 动态库，核心仍由 C++20 编译。使用 `ct_run` 的最后一个参数传递应用状态，文本对齐可选 `CT_ALIGN_LEFT`、`CT_ALIGN_CENTER` 或 `CT_ALIGN_RIGHT`。
