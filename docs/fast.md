@@ -67,7 +67,7 @@ cmp "$out/before.svg" "$out/after.svg"
 
 `--record` 和 `--replay` 只能选一个，均支持 `--check`、`--inspect`、`--svg`。录制、回放和 `--resize` 仅用于无窗口模式。`--advance` 触发的到期事件会进入录制。回放后可以用 `--time`、`--reduce-motion` 重新采样最终画面，图集路径由 `--asset` 另行提供。要逐字节比较 SVG，请保持这些选项一致。
 
-**录制含有明文输入和列表内容，包括当前屏幕以外的行。** 请只使用可信的本地样本，把文件留在私有目录中。命令行与 `Column::record(true)` 共用格式，回放需要完整的最终视图和匹配的 SDK 与界面。校验范围包括初始图、模型和行快照，颜色、插画等绘制差异请另行比较 SVG。命令行回归测试可用 `ctest --test-dir build-graph -R '^fast_replay$' --output-on-failure` 单独运行。
+**录制含有明文输入、输入法预编辑和列表内容，包括当前屏幕以外的行。** 请只使用可信的本地样本，把文件留在私有目录中。命令行与 `Column::record(true)` 共用格式，回放需要完整的最终视图和匹配的 SDK 与界面。校验范围包括初始图、模型和行快照，颜色、插画等绘制差异请另行比较 SVG。命令行回归测试可用 `ctest --test-dir build-graph -R '^fast_(replay|keys)$' --output-on-failure` 单独运行。
 
 ## 原生预览
 
@@ -204,6 +204,28 @@ wire mode.Click => Theme.Next();
 ```
 
 `--theme`、`--progress`、`--query` 和 `--click` 按命令行顺序逐个提交。`--query` 替换可见搜索框的内容，空字符串清空。启动前的 `--set` 用于字符串源。原生窗口或 SVG 看到的是这些操作提交之后的首帧。
+
+### 用键盘验证搜索
+
+`--key Find` 与原生 Ctrl+F（macOS 用 Cmd+F）共用 `Column::focusSearch()`。它在当前焦点域中找到搜索框并全选已有内容。`--type TEXT` 将非空的单行文本插入光标处或替换选区。没有可用目标时命令会报错，例如弹窗遮住搜索框，或同时显示多个搜索框且没有一个获得焦点。已知目标键时仍可用 `--query ID TEXT` 直接替换。
+
+下面的例子先输入“高山”，从末尾反向选中这两个字，切换到窄窗后提交“樱”。候选卡只剩“樱庭物语”。底部的当前实例仍是“高山生存”，点击候选卡后才会改变。
+
+```sh
+./build-graph/tessel-fast examples/fast/adaptive.fast --size 720 320 \
+  --key Find --type 高山 --key ShiftHome --compose ying --resize 360 420 \
+  --type 樱 --svg > build-graph/search-keys.svg
+```
+
+去掉最后一行的 `--type 樱` 并改用 `--inspect`，可看到查询框的 `text` 仍为“高山”，`preedit` 为 `ying`，`anchor` 为 2，`caret` 为 0。无窗口命令 `--compose TEXT` 模拟输入法预编辑，期间不会改变筛选结果。可用 `--compose ""` 或 `--key Esc` 取消。每条命令单独提交，原生窗口还可在同一批中接收多个按键。
+
+| `--key` 参数 | 有焦点的搜索框中的行为 |
+| --- | --- |
+| `Home`、`End` | 光标移到开头、末尾。按 `Down` 进入列表后，这两个键转为首项、末项导航。菜单沿用首末项导航 |
+| `Left`、`Right`、`SegmentLeft`、`SegmentRight` | 按 Unicode 标量或文本片段移动。给这四个键和 Home、End 加上 `Shift` 前缀可扩展选区，例如 `ShiftLeft` |
+| `SelectAll`、`Backspace`、`Delete`、`Undo`、`Redo` | 全选、向前删除、向后删除、撤销、重做。清空可用 `--key SelectAll --key Backspace` |
+
+文本、选区和预编辑通过现有编辑器处理，录制保存解析后的焦点与编辑操作。输入空格用 `--type " "`，`--key Space` 继续用于激活按钮或确认列表项。
 
 ## 动态数据源与虚拟列表
 
@@ -451,7 +473,7 @@ Lemon 用 `Visible = inbox.Showing && quiet == 0` 控制静音。静音期间提
 ./build-graph/tessel-fast examples/fast/lemon.fast --size 850 570 --click launch --click cherry --click launch --advance 6500 --click notices --inspect
 ```
 
-`--tap X Y` 依次发送按下和释放。`--key` 可用 Esc、Tab、ShiftTab、Enter、Space、Up、Down、Home、End、Back、Forward。`--advance` 仅在无窗口模式推进通知时钟，`--time` 选择动画采样时刻。C++20 宿主可用 `navigate`、`back`、`forward` 和 `notify` 排入事件，用 `page()`、`activeLayer()`、`notifications()` 读取提交后的结果。
+`--tap X Y` 依次发送按下和释放。`--key` 可用 Esc、Tab、ShiftTab、Enter、Space、Up、Down、Home、End、PageUp、PageDown、Back、Forward 和[搜索与编辑键](#用键盘验证搜索)。`--advance` 仅在无窗口模式推进通知时钟，`--time` 选择动画采样时刻。C++20 宿主可用 `navigate`、`back`、`forward` 和 `notify` 排入事件，用 `page()`、`activeLayer()`、`notifications()` 读取提交后的结果。
 
 ## 声明与校验
 

@@ -11,6 +11,8 @@
 #include <charconv>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <string_view>
 
 using namespace tessel;
 namespace {
@@ -41,6 +43,43 @@ int integer(std::string_view s,int min,int max) {
         throw std::invalid_argument("numeric argument out of range");
     return value;
 }
+void edit(Column& view,TextEdit input) {
+    if (!view.editText(std::move(input)))
+        throw std::invalid_argument("text edit requires an available focused field");
+}
+void press(Column& view,const std::string& key) {
+    if (key=="Find") {
+        if (!view.focusSearch()) throw std::invalid_argument("Find has no available search target");
+        return;
+    }
+    static const std::map<std::string_view,InputKind> navigation{
+        {"Esc",InputKind::Cancel},{"Tab",InputKind::Tab},{"ShiftTab",InputKind::Tab},
+        {"Enter",InputKind::Enter},{"Space",InputKind::Space},{"Up",InputKind::ArrowUp},
+        {"Down",InputKind::ArrowDown},{"Home",InputKind::ListHome},{"End",InputKind::ListEnd},
+        {"PageUp",InputKind::PageUp},{"PageDown",InputKind::PageDown},
+        {"Back",InputKind::Back},{"Forward",InputKind::Forward}};
+    // Each CLI action publishes its view before the next key. Down has
+    // already resolved the list focus when Home or End arrives.
+    if (auto it=navigation.find(key); it!=navigation.end() &&
+        ((key!="Home" && key!="End") || !view.focusedField())) {
+        view.route({it->second,0,0,key=="ShiftTab"});
+        return;
+    }
+    static const std::map<std::string_view,EditKind> moves{
+        {"Home",EditKind::Home},{"End",EditKind::End},{"Left",EditKind::Left},{"Right",EditKind::Right},
+        {"SegmentLeft",EditKind::SegmentLeft},{"SegmentRight",EditKind::SegmentRight}};
+    static const std::map<std::string_view,EditKind> commands{
+        {"SelectAll",EditKind::SelectAll},{"Backspace",EditKind::Backspace},{"Delete",EditKind::DeleteForward},
+        {"Undo",EditKind::Undo},{"Redo",EditKind::Redo}};
+    constexpr std::string_view prefix="Shift";
+    std::string_view move=key;
+    const bool shift=move.starts_with(prefix);
+    if (shift) move.remove_prefix(prefix.size());
+    if (auto it=moves.find(move); it!=moves.end())
+        edit(view,{it->second,{},-1,0,shift});
+    else if (auto cmd=commands.find(key); cmd!=commands.end()) edit(view,{cmd->second});
+    else throw std::invalid_argument("unknown key: "+key);
+}
 }
 int main(int argc,char** argv) try {
     if (argc<2 || std::string_view(argv[1])=="--help") {
@@ -48,10 +87,14 @@ int main(int argc,char** argv) try {
                    "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
                    "    [--go PAGE] [--key NAME] [--notify TEXT] [--advance MS] [--tap X Y]\n"
                    "    [--theme NAME] [--progress FIELD 0..100] [--query SEARCHBOX TEXT]\n"
+                   "    [--type TEXT] [--compose PREEDIT (headless only)]\n"
                    "    [--catalog SOURCE PATH] [--lines SOURCE PATH] [--wait] [--scroll LIST LINES]\n"
                    "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n"
                    "    [--resize W H]... [--record NEW.tape | --replay FILE.tape] (headless only)\n"
-                   "Recordings include text and list data. Replay uses the recorded size and inputs.\n";
+                   "Use --key Find to focus search and select its text. --type replaces the selection.\n"
+                   "Use SelectAll, Backspace, Delete, Undo or Redo to edit text.\n"
+                   "Prefix Left, Right, Home, End, SegmentLeft or SegmentRight with Shift to extend a selection.\n"
+                   "Recordings include text, preedit and list data. Replay uses the recorded size and inputs.\n";
         return argc<2 ? 2 : 0;
     }
     std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
@@ -95,7 +138,8 @@ int main(int argc,char** argv) try {
         else if (opt=="--asset") { auto id=next(); files[id]=next(); }
         else if (opt=="--reduce-motion") reduce=true;
         else if (opt=="--click" || opt=="--theme" || opt=="--go" || opt=="--notify" ||
-                 opt=="--advance" || opt=="--key") actions.push_back({opt,next(),{}});
+                 opt=="--advance" || opt=="--key" || opt=="--type" || opt=="--compose")
+            actions.push_back({opt,next(),{}});
         else throw std::invalid_argument("unknown option "+opt);
     }
     auto output=[&]() {
@@ -122,12 +166,6 @@ int main(int argc,char** argv) try {
     for (const auto& [key,value]:initial) scene.graph().set(scene.text(key),value);
     view.update(width,height);
     std::uint64_t clock=0;
-    const std::map<std::string,InputKind> keys{
-        {"Esc",InputKind::Cancel},{"Tab",InputKind::Tab},{"ShiftTab",InputKind::Tab},
-        {"Enter",InputKind::Enter},{"Space",InputKind::Space},{"Up",InputKind::ArrowUp},
-        {"Down",InputKind::ArrowDown},{"Home",InputKind::ListHome},{"End",InputKind::ListEnd},
-        {"PageUp",InputKind::PageUp},{"PageDown",InputKind::PageDown},
-        {"Back",InputKind::Back},{"Forward",InputKind::Forward}};
     struct Binding {
         std::filesystem::path path;
         std::shared_ptr<CatalogKeys> catalog;
@@ -177,9 +215,13 @@ int main(int argc,char** argv) try {
                 if (wait) scene.advanceTime(clock);
                 view.update(width,height);
             }
-        } else if (op=="--key") {
-            if (!keys.contains(key)) throw std::invalid_argument("unknown key: "+key);
-            view.route({keys.at(key),0,0,key=="ShiftTab"});
+        } else if (op=="--key") press(view,key);
+        else if (op=="--type") {
+            if (key.empty()) throw std::invalid_argument("--type requires nonempty text");
+            edit(view,{EditKind::Insert,key});
+        } else if (op=="--compose") {
+            if (mode=="--run") throw std::invalid_argument("--compose requires headless mode");
+            edit(view,{EditKind::Compose,key});
         } else if (op=="--tap") {
             auto x=float(integer(key,0,width-1)),y=float(integer(value,0,height-1));
             view.route({InputKind::Down,x,y});
@@ -189,8 +231,8 @@ int main(int argc,char** argv) try {
             auto row=std::ranges::find(rows,key,&RowSnapshot::key);
             if (row==rows.end() || row->role!=Role::TextField || !view.focus(row->id))
                 throw std::invalid_argument("unavailable SearchBox: "+key);
-            view.editText({EditKind::SelectAll});
-            view.editText({value.empty() ? EditKind::Backspace : EditKind::Insert,value});
+            edit(view,{EditKind::SelectAll});
+            edit(view,{value.empty() ? EditKind::Backspace : EditKind::Insert,value});
         } else if (op!="--wait" && !view.invoke(key)) throw std::invalid_argument("unavailable action: "+key);
         view.update(width,height);
         if (mode!="--run" || op=="--wait") {

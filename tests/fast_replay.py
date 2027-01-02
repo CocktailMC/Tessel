@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory() as temp:
     # publishing a partial file. A graph-only recording cannot supply a view.
     new = root / "unused.tape"
     for extra in [("--size", "420", "810"), ("--set", "runtime", "test"), ("--resize", "420", "810"),
+                  ("--key", "Find"), ("--type", "test"), ("--compose", "test"),
                   ("--click", "identity"), ("--catalog", "catalog", source), ("--advance", "1")]:
         run("lemon", *extra, *offline, error=b"recorded inputs")
     run("lemon", *offline, "--wait", error=b"recorded inputs")

@@ -316,6 +316,28 @@ bool textProbe(Frame,const Snapshot& view,void* ptr) {
         if (t.ui.pending()) return false;
         require(view.rows[1].focused && t.g.read(t.selected.value)==0 && row.editor->caret==2 && row.text=="高山",
                 "Home edited the field instead of navigating pending results");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_F,false,shortcut);
+        sendText("雪🍵山");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_HOME);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_RIGHT);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_END,false,SDL_KMOD_LSHIFT);
+        break;
+    case 31:
+        require(row.focused && row.text=="雪🍵山" && row.editor->anchor==1 && row.editor->caret==3,
+                "Shift+End did not extend the search selection");
+        sendText("yuan",true);
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_DOWN);
+        break;
+    case 32:
+        require(row.focused && row.text=="雪🍵山" && row.editor->preedit=="yuan",
+                "preedit moved focus to a result");
+        sendText("原");
+        push(SDL_EVENT_KEY_DOWN,0,SDLK_HOME,false,SDL_KMOD_LSHIFT);
+        break;
+    case 33:
+        require(row.focused && row.text=="雪原" && row.editor->preedit.empty() &&
+                row.editor->anchor==2 && row.editor->caret==0 && t.g.read(t.selected.value)==0,
+                "IME replacement or Shift+Home lost the search selection");
         ++t.step;
         return true;
     }
@@ -521,7 +543,7 @@ int main(int argc,char** argv) try {
     require(filter.step==4 && filter.g.read(filter.selected.value)==42,"incomplete list filtering test");
     TextTest text;
     detail::runProbed("Text input",320,160,argv[1],text.ui,textProbe,&text);
-    return text.step==31 ? 0 : 1;
+    return text.step==34 ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -84,7 +84,7 @@ def verify(root):
     catalog.write_text("lemon-instances-v1\ninstance 山谷\ninstance 林地\nmods test.jar\n", encoding="utf8")
     session = root / "offline.tape"
     chosen = run(tools / ("tessel-fast" + suffix), sample, "--catalog", "catalog", catalog,
-                 "--go", "Library", "--query", "search", "林", "--key", "Down",
+                 "--go", "Library", "--key", "Find", "--compose", "lin", "--type", "林", "--key", "Down",
                  "--key", "Enter", "--resize", "850", "570", "--record", session, "--svg", stdout=subprocess.PIPE)
     assert "林地".encode() in chosen.stdout and "山谷".encode() not in chosen.stdout
     catalog.unlink()
