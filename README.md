@@ -114,7 +114,7 @@ SDL_VIDEO_DRIVER=x11 ./build/smoke "$FONT"
 SDL_VIDEO_DRIVER=wayland ./build/smoke "$FONT"
 ```
 
-要让 CTest 一并验证桌面输入、Lemon 触控和横竖屏重排，可设置 `-DTESSEL_WINDOW_TEST_FONT="$FONT"`。默认不打开窗口。已有桌面和 Linux Xvfb 的运行命令见 [Fast 窗口测试](docs/fast.md#窗口测试)。
+要让 CTest 一并验证桌面输入、动画唤醒、Lemon 触控和横竖屏重排，可设置 `-DTESSEL_WINDOW_TEST_FONT="$FONT"`。默认不打开窗口。已有桌面和 Linux Xvfb 的运行命令见 [Fast 窗口测试](docs/fast.md#窗口测试)。
 
 ### C23
 

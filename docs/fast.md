@@ -94,17 +94,18 @@ TESSEL_MOBILE=1 ./build/mobile_test examples/fast/lemon.fast "$FONT"
 ```sh
 FONT="$(fc-match -f '%{file}' 'sans-serif:lang=zh-cn:charset=4e2d')"
 cmake -S . -B build -DTESSEL_BUILD_GUI=ON -DBUILD_TESTING=ON -DTESSEL_WINDOW_TEST_FONT="$FONT"
-cmake --build build --target native_test mobile_test -j2
+cmake --build build --target native_test mobile_test window_motion_test -j2
 ctest --test-dir build -L '^window$' --no-tests=error --output-on-failure
 ```
 
 | 用例 | 验证内容 |
 | --- | --- |
 | `window_native` | 桌面模式中触摸和鼠标事件同时到达只计数一次，覆盖键盘、输入法组合文字、指针捕获、列表与热重连 |
+| `window_motion` | 在原生绘制器中收起并重播 MotionLab，验证延迟入场、通知到期和空闲后的唤醒 |
 | `window_mobile` | 在窗口管理器给定的尺寸下运行 Lemon，使用 Fast 原生绘制器和减弱动效模式，回放后比对页面、选择键、首行、通知与 SVG |
 | `window_reflow` | 从 420 × 810 竖窗切到 1337 × 543 横窗再切回。回读两种布局的实例库标签像素，检查按住时改变尺寸、失焦后抬手、再次点按与选择保留 |
 
-CTest 为每个进程单独设置 `TESSEL_MOBILE`。同一次并行测试中，这三个窗口依次使用显示器，每项超时 90 秒。强制全屏的窗口管理器可能拒绝调整尺寸，此时可以用 `-R '^window_mobile$'` 单独测试触控。尺寸切换和 SDL 事件注入无法验证传感器旋转及实体触屏。
+CTest 为每个进程单独设置 `TESSEL_MOBILE`。同一次并行测试中，窗口组依次使用显示器，每项超时 90 秒。强制全屏的窗口管理器可能拒绝调整尺寸，此时可以用 `-R '^window_mobile$'` 单独测试触控。尺寸切换和 SDL 事件注入无法验证传感器旋转及实体触屏。
 
 Linux 没有桌面会话时，用以下命令代替上面的 `ctest` 命令。需要 `xvfb-run`、`xauth`、`dbus-run-session` 和支持 X11 的 Vulkan 驱动，可使用 Mesa lavapipe。
 
@@ -481,6 +482,20 @@ wire playLocal.Click => requested.Set(1);
 | 内容切换 | Change 支持 Crossfade（Image）和 Smooth（Progress） |
 
 布局和命中始终使用稳定的目标矩形。进入时短暂不可见的控件也可以响应输入。悬停中途反向会从当前进度继续。单调时钟驱动视觉变化，重放数据只包含图和输入。要比较动画帧，还需以同样的时间序列对 `sample` 取样。动画结束后，原生循环停止请求动画帧。进度过渡中途改变目标时，从当前显示值重新插值。换图保留上一张与当前图片，下一次换图会替换上一对。加载指示器在可见期间每 1200 毫秒循环，收起或启用减少动态效果后停止请求动画帧。
+
+### 动画何时需要下一帧
+
+原生窗口在只有延迟动效时等到最早的变化再绘制。等待期间，输入、图更新和通知到期仍可提前唤醒窗口。例如，某个控件声明了 `Enter = Rise(450, 100)`，在第 40 毫秒采样，若没有其他动效，窗口还可以等待 60 毫秒。启用减弱动效会直接完成当前入场。重新启用动画后，已显示的控件保持可见，收起再展开时可以重新播放。
+
+自定义宿主在每次 `scene.sample(nowMs)` 或 `sampleMeasured` 后读取 `scene.nextFrameDelay()`。返回值相对于刚才传入的采样时刻。处理输入或更新图后请重新采样。
+
+| 返回值 | `Picture.animating` | 宿主安排 |
+| --- | --- | --- |
+| `-1` | `false` | 动画空闲，首次采样前也返回此值 |
+| `0` | `true` | 有持续变化，等下一次显示刷新 |
+| 正整数 | `true` | 仅有延迟中的变化，按返回的毫秒数设置唤醒时间 |
+
+通知单独使用 [`advanceTime`](#通知管理与时间)。两个接口都给出正等待时间时取较小值。`advanceTime` 返回 0 表示已有事件排队，应先提交下一批图更新。只检查 `Picture.animating` 的旧宿主仍会覆盖整个动画时段。
 
 ## C++20 宿主
 

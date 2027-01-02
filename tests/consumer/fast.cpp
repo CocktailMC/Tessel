@@ -39,5 +39,6 @@ int main() {
     auto history=scene.notifications();
     if (history.size()!=1 || history.front().text!="Opened Example") return 7;
     if (tessel::fast::svg(scene.sample(0,true)).find("Empty")==std::string::npos) return 8;
+    if (scene.nextFrameDelay()!=-1) return 9;
     return g.read(scene.state("openedFlag"))!=0;
 }

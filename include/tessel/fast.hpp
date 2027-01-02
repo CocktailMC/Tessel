@@ -104,5 +104,9 @@ public:
     // Native editing uses the same scalar advances as pointer and IME routing.
     Picture sampleMeasured(std::uint64_t elapsedMs, bool reducedMotion,
                    const std::function<int(int,char32_t,char32_t)>& measure);
+    // Animation scheduling after either sample call, relative to elapsedMs.
+    // -1 = idle, 0 = next display frame, positive = wait this many ms.
+    // Input, graph work and notification timers can wake the host sooner.
+    int nextFrameDelay() const;
 };
 }

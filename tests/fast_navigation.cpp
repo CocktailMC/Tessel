@@ -136,13 +136,16 @@ void notices(const std::string& source) {
     CHECK(s.advanceTime(0)==-1 && s.notifications().empty());
     s.notify("A"); s.notify("B"); w.frame();
     CHECK(s.notifications().front().text=="B" && w.row("notification").text=="A");
-    CHECK(!s.sample(1000,true).animating);
+    CHECK(!s.sample(10,true).animating && s.nextFrameDelay()==-1);
+    // Restoring motion does not restart A. The new toast B still springs in.
+    CHECK(!s.sample(11).animating && s.nextFrameDelay()==-1);
     CHECK(s.advanceTime(30)==3200 && s.advanceTime(3229)==1);
     CHECK(w.ui.invoke("dismissNotice"));
     CHECK(s.advanceTime(3230)==0); // timer racing a manual dismiss
     w.frame();
     CHECK(w.row("notification").text=="B" && s.advanceTime(3230)==3200);
-    CHECK(s.sample(3300).animating && !s.sample(3800).animating);
+    CHECK(s.sample(3300).animating && s.nextFrameDelay()==0);
+    CHECK(!s.sample(3800).animating && s.nextFrameDelay()==-1);
     CHECK(s.advanceTime(6430)==0); w.frame();
     CHECK(!w.ui.invoke("dismissNotice") && s.notifications().size()==2 && s.advanceTime(6430)==-1);
     CHECK(w.row("notices").selected==true);

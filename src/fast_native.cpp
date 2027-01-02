@@ -93,7 +93,14 @@ struct Player final : detail::Animator,detail::FrameTimer {
         charge(std::size_t(result->pitch)*result->h);
         return text.emplace(std::move(key),std::move(result)).first->second;
     }
-    int schedule(std::uint64_t elapsed) override { return scene.advanceTime(elapsed); }
+    int schedule(std::uint64_t elapsed) override {
+        auto notice=scene.advanceTime(elapsed);
+        auto frame=scene.nextFrameDelay();
+        // Active animations already request the next display frame. Only
+        // delayed motion needs to compete with the notification deadline.
+        if (frame>0 && (notice<0 || frame<notice)) return frame;
+        return notice;
+    }
     bool draw(Frame f,const Snapshot&,std::uint64_t elapsed) override {
         const float density=detail::pixelDensity(f.raw);
         auto pic=scene.sampleMeasured(elapsed,options.reducedMotion,[&](int size,char32_t prev,char32_t cp) {
@@ -127,7 +134,7 @@ struct Player final : detail::Animator,detail::FrameTimer {
             else if (cmd.opacity<1) detail::translucent(f.raw,dst,cmd.color,cmd.radius,cmd.opacity);
             else f.fill_rounded(dst,cmd.color,cmd.radius);
         }
-        return pic.animating;
+        return scene.nextFrameDelay()==0;
     }
 };
 }

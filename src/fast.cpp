@@ -43,10 +43,19 @@ Pose evaluate(Motion m,float t) {
 }
 
 namespace {
+struct FramePlan {
+    int delay=-1;
+    void request(int ms=0) {
+        if (ms>=0 && (delay<0 || ms<delay)) delay=ms;
+    }
+    void transition(std::uint64_t elapsed,int wait) {
+        request(elapsed<std::uint64_t(wait) ? wait-int(elapsed) : 0);
+    }
+};
 struct Track {
     float start=0, end=0;
     std::uint64_t changed=0;
-    float update(std::uint64_t time, float target, Transition transition, bool snap, bool& running) {
+    float update(std::uint64_t time, float target, Transition transition, bool snap, FramePlan& frames) {
         auto current=[&] {
             auto elapsed=time-changed;
             if (!transition.duration || elapsed>=std::uint64_t(transition.duration+transition.delay)) return end;
@@ -58,14 +67,14 @@ struct Track {
         if (snap) start=end=target;
         if (end!=target) { start=current(); end=target; changed=time; }
         auto result=current();
-        running|=result!=end;
+        if (result!=end) frames.transition(time-changed,transition.delay);
         return result;
     }
 };
 struct Player {
     Track hover, selection, progress;
     bool shown=false;
-    std::uint64_t entry=0;
+    std::optional<std::uint64_t> entry;
     std::string image, prior;
     std::uint64_t swapped=0;
     Index notification=0;
@@ -113,6 +122,7 @@ struct Scene::Impl {
     std::vector<std::size_t> order;
     detail::LayerStack drawn;
     std::optional<std::uint64_t> last;
+    int frameDelay=-1;
     std::optional<EventOut<Index>> themeInput;
     std::vector<Widget> styled;
     Palette colors;
@@ -423,6 +433,7 @@ struct Scene::Impl {
         auto layout=choose(p,snapshot.width,snapshot.height);
         auto s=scale(p,layout,snapshot.width,snapshot.height);
         appearance(snapshot,layout,s);
+        FramePlan frames;
         Picture pic{snapshot.width,snapshot.height,false,{}};
         pic.commands.reserve(capacity);
         pic.commands.push_back({Command::Kind::Box,{0,0,float(pic.width),float(pic.height)},colors[Tone::Background]});
@@ -477,17 +488,26 @@ struct Scene::Impl {
                 a.image=key;
             }
             auto target=w.progress.empty() ? w.value : g.read(values.at(w.progress));
-            auto progress=a.progress.update(now,float(target)/100,w.change,!a.shown || reduce,pic.animating);
-            auto hover=a.hover.update(now,r.hovered,w.hover,reduce,pic.animating);
-            auto selection=a.selection.update(now,selected,{Motion::Underline,180,0},!a.shown || reduce,pic.animating);
+            // Keep tracks current while entering, but do not wake for changes
+            // that cannot be seen until the entry delay has elapsed.
+            FramePlan tracks;
+            auto progress=a.progress.update(now,float(target)/100,w.change,!a.shown || reduce,tracks);
+            auto hover=a.hover.update(now,r.hovered,w.hover,reduce,tracks);
+            auto selection=a.selection.update(now,selected,{Motion::Underline,180,0},!a.shown || reduce,tracks);
             a.shown=true;
-            auto elapsed=now-a.entry;
             Pose pose{};
-            if (!reduce && w.enter.duration && elapsed<std::uint64_t(w.enter.delay+w.enter.duration)) {
-                pic.animating=true;
-                if (elapsed<std::uint64_t(w.enter.delay)) continue;
-                pose=evaluate(w.enter.motion,float(elapsed-w.enter.delay)/w.enter.duration);
+            if (a.entry) {
+                auto elapsed=now-*a.entry;
+                if (reduce || !w.enter.duration || elapsed>=std::uint64_t(w.enter.delay+w.enter.duration)) {
+                    // Restoring motion must not hide an already revealed item.
+                    a.entry.reset();
+                } else {
+                    frames.transition(elapsed,w.enter.delay);
+                    if (elapsed<std::uint64_t(w.enter.delay)) continue;
+                    pose=evaluate(w.enter.motion,float(elapsed-w.enter.delay)/w.enter.duration);
+                }
             }
+            frames.request(tracks.delay);
             if (!reduce && hover>0) {
                 auto fx=evaluate(w.hover.motion,hover);
                 pose.y+=fx.y; pose.x+=fx.x; pose.scale*=fx.scale; pose.underline=fx.underline;
@@ -500,7 +520,7 @@ struct Scene::Impl {
             item.progress=progress;
             if (!reduce && (w.kind==Kind::Spinner || w.kind==Kind::Skeleton)) {
                 item.phase=float(now%1200)/1200;
-                pic.animating=true;
+                frames.request();
             }
             if (!a.prior.empty()) {
                 auto since=now-a.swapped;
@@ -513,12 +533,14 @@ struct Scene::Impl {
                     old.pose.opacity*=1-alpha;
                     render(pic,w,old,unit,colors);
                     item.pose.opacity*=alpha;
-                    pic.animating=true;
+                    frames.transition(since,w.change.delay);
                 }
             }
             render(pic,w,item,unit,colors);
         }
         capacity=std::max(capacity,pic.commands.size());
+        frameDelay=frames.delay;
+        pic.animating=frameDelay>=0;
         last=now;
         return pic;
     }
@@ -605,6 +627,7 @@ ValueOut<Index> Scene::state(std::string_view key) const { return impl->values.a
 ValueOut<std::string> Scene::text(std::string_view key) const { return impl->strings.at(std::string(key)); }
 EventOut<Unit> Scene::event(std::string_view key) const { return impl->outputs.at(std::string(key)); }
 Picture Scene::sample(std::uint64_t time,bool reduced) { return impl->sample(time,reduced,{}); }
+int Scene::nextFrameDelay() const { return impl->frameDelay; }
 Picture Scene::sampleMeasured(std::uint64_t time,bool reduced,const std::function<int(int,char32_t,char32_t)>& measure) {
     return impl->sample(time,reduced,measure);
 }
