@@ -22,6 +22,8 @@ cmake --build build-graph --target tessel-fast -j2
 ./build-graph/tessel-fast examples/fast/motion.fast --svg --time 600 > build-graph/motion.svg
 ```
 
+用 `tessel-fast` [录制并离线回放](docs/fast.md#无窗口录制与回放)一次跨横竖屏的搜索、选择和通知操作。回放时只需匹配的界面和录制文件，可以断开数据源。
+
 ## P5.1 布局与 Lemon 版本管理预览
 
 [命名布局](docs/boxes.md)支持横排、纵排、网格、嵌套和弹性尺寸。C++20 可以按行键指定矩形，默认列布局与原有接口继续可用。

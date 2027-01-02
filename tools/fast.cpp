@@ -1,4 +1,5 @@
 #include <tessel/fast.hpp>
+#include <tessel/recording.hpp>
 #ifdef TESSEL_FAST_GUI
 #include <tessel/fast_native.hpp>
 #endif
@@ -47,8 +48,10 @@ int main(int argc,char** argv) try {
                    "    [--click ID]... [--time MS] [--reduce-motion] [--asset NAME PATH]...\n"
                    "    [--go PAGE] [--key NAME] [--notify TEXT] [--advance MS] [--tap X Y]\n"
                    "    [--theme NAME] [--progress FIELD 0..100] [--query SEARCHBOX TEXT]\n"
-                   "    [--catalog SOURCE PATH] [--lines SOURCE PATH] [--wait] [--scroll LIST LINES]\\n"
-                   "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n";
+                   "    [--catalog SOURCE PATH] [--lines SOURCE PATH] [--wait] [--scroll LIST LINES]\n"
+                   "    [--set FIELD TEXT] [--display FONT] [--serif FONT] [--mono FONT]\n"
+                   "    [--resize W H]... [--record NEW.tape | --replay FILE.tape] (headless only)\n"
+                   "Recordings include text and list data. Replay uses the recorded size and inputs.\n";
         return argc<2 ? 2 : 0;
     }
     std::ifstream file(argv[1],std::ios::binary|std::ios::ate);
@@ -60,7 +63,9 @@ int main(int argc,char** argv) try {
     std::string mode="--check",font,display,serif,mono;
     fast::Assets files;
     int width=1440,height=900,ms=120000;
-    bool reduce=false;
+    bool reduce=false,sized=false,window=false;
+    std::filesystem::path record,replay;
+    std::vector<std::pair<std::string,std::string>> initial;
     struct Action { std::string op, key, value; };
     std::vector<Action> actions;
     for (int i=2;i<argc;++i) {
@@ -69,23 +74,52 @@ int main(int argc,char** argv) try {
             if (++i>=argc) throw std::invalid_argument("missing argument to "+opt);
             return argv[i];
         };
-        if (opt=="--size") { width=integer(next(),1,16384); height=integer(next(),1,16384); }
+        if (opt=="--size") { sized=true; width=integer(next(),1,16384); height=integer(next(),1,16384); }
         else if (opt=="--check" || opt=="--inspect" || opt=="--svg") mode=opt;
         else if (opt=="--time") ms=integer(next(),0,3600000);
-        else if (opt=="--run") { mode=opt; font=next(); }
+        else if (opt=="--run") { window=true; mode=opt; font=next(); }
+        else if (opt=="--record" || opt=="--replay") {
+            if (!record.empty() || !replay.empty())
+                throw std::invalid_argument("specify only one --record or --replay");
+            auto path=next();
+            if (path.empty()) throw std::invalid_argument("empty recording path");
+            (opt=="--record" ? record : replay)=path;
+        }
         else if (opt=="--display") display=next();
         else if (opt=="--serif") serif=next();
         else if (opt=="--mono") mono=next();
         else if (opt=="--wait") actions.push_back({opt,{},{}});
-        else if (opt=="--catalog" || opt=="--lines" || opt=="--scroll" ||
+        else if (opt=="--catalog" || opt=="--lines" || opt=="--scroll" || opt=="--resize" ||
                  opt=="--progress" || opt=="--query" || opt=="--tap") actions.push_back({opt,next(),next()});
-        else if (opt=="--set") { auto id=next(); scene.graph().set(scene.text(id),next()); }
+        else if (opt=="--set") initial.push_back({next(),next()});
         else if (opt=="--asset") { auto id=next(); files[id]=next(); }
         else if (opt=="--reduce-motion") reduce=true;
         else if (opt=="--click" || opt=="--theme" || opt=="--go" || opt=="--notify" ||
                  opt=="--advance" || opt=="--key") actions.push_back({opt,next(),{}});
         else throw std::invalid_argument("unknown option "+opt);
     }
+    auto output=[&]() {
+        if (mode=="--inspect") return view.inspect(true)+'\n';
+        if (mode=="--svg") return fast::svg(scene.sample(ms,reduce),files);
+        return scene.name()+" OK, "+std::to_string(view.snapshot().rows.size())+" widgets\n";
+    };
+    if (window && (!record.empty() || !replay.empty()))
+        throw std::invalid_argument("--record and --replay require headless mode");
+    if (!replay.empty()) {
+        if (sized || !initial.empty() || !actions.empty())
+            throw std::invalid_argument("--replay uses recorded inputs and size only");
+        view.replay(loadRecording(replay));
+        if (view.pending()) throw std::invalid_argument("recording lacks a final view");
+        std::cout<<output();
+        return 0;
+    }
+    if (!record.empty()) {
+        if (std::filesystem::exists(std::filesystem::symlink_status(record)))
+            throw std::runtime_error("cannot save recording, use a new path");
+        view.record(true);
+    }
+    // --set initializes the first batch regardless of its position among actions.
+    for (const auto& [key,value]:initial) scene.graph().set(scene.text(key),value);
     view.update(width,height);
     std::uint64_t clock=0;
     const std::map<std::string,InputKind> keys{
@@ -117,6 +151,10 @@ int main(int argc,char** argv) try {
             scene.loadAsync(key,[path,catalog=binding.catalog](std::stop_token stop) {
                 return catalog ? catalog->read(path,stop) : ListModel::fromFile(path,stop);
             });
+        } else if (op=="--resize") {
+            if (mode=="--run") throw std::invalid_argument("--resize requires headless mode");
+            width=integer(key,1,16384);
+            height=integer(value,1,16384);
         } else if (op=="--scroll") {
             const auto& rows=view.snapshot().rows;
             auto row=std::ranges::find_if(rows,[&](const auto& r){
@@ -170,9 +208,11 @@ int main(int argc,char** argv) try {
 #else
         throw std::runtime_error("native windows require TESSEL_BUILD_GUI=ON");
 #endif
-    } else if (mode=="--inspect") std::cout<<view.inspect(true)<<'\n';
-    else if (mode=="--svg") std::cout<<fast::svg(scene.sample(ms,reduce),files);
-    else std::cout<<scene.name()<<" OK, "<<view.snapshot().rows.size()<<" widgets\n";
+    } else {
+        auto result=output();
+        if (!record.empty()) saveNewRecording(record,scene.graph().stopRecording());
+        std::cout<<result;
+    }
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

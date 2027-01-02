@@ -37,6 +37,38 @@ ctest --test-dir build-graph -R '^fast' --output-on-failure
 
 默认模式 `--check` 解析、建图、执行首次布局。`--click` 通过 Column 的事件入口激活可见控件，每次激活后提交一批。`--inspect` 输出包含真实值的图与行快照，应避免提供敏感数据。`--svg` 从首帧起按毫秒采样，默认取动画完成态。`--time` 用于无窗口取样。`--reduce-motion` 跳过过渡并保留最终状态。
 
+## 无窗口录制与回放
+
+用临时清单在竖窗搜索“雪”，按 ↓ 聚焦，切到横窗后按回车选中。回到竖窗，等启动提示到期后打开通知中心。移走清单后，新进程仍能还原同一份 SVG。
+
+```sh
+out="$(mktemp -d)"
+fast=./build-graph/tessel-fast
+view=examples/fast/lemon.fast
+printf 'lemon-instances-v1\ninstance 林地\ninstance 雪原\n' > "$out/sample.txt"
+"$fast" "$view" --size 420 810 --theme Dark --catalog catalog "$out/sample.txt" \
+  --go Library --click refresh --query search 雪 --key Down --resize 1337 543 --key Enter \
+  --click playLocal --resize 420 810 --advance 3300 --click notices \
+  --record "$out/launch.tape" --svg > "$out/before.svg"
+mv "$out/sample.txt" "$out/aside.txt"
+"$fast" "$view" --replay "$out/launch.tape" --svg > "$out/after.svg"
+cmp "$out/before.svg" "$out/after.svg"
+"$fast" "$view" --replay "$out/launch.tape" --inspect > "$out/view.json"
+```
+
+`cmp` 应静默通过。检查 `view.json` 的 `rows`，`chosen` 显示“雪原”，`msg0` 显示“启动请求已发出 · 雪原”，焦点在 `closeInbox` 上。预览不会启动游戏。
+
+| 参数 | 行为 |
+| --- | --- |
+| `--size W H`、`--set FIELD TEXT` | 设置首次布局的尺寸和初值，放在命令行末尾也在所有操作之前生效 |
+| `--resize W H` | 按操作顺序重新布局，可多次使用。宽高范围为 1 到 16384，后续 `--tap` 和滚动使用新坐标 |
+| `--record PATH` | 从第一批输入前开始录制，包含初值、操作、异步返回的列表和每次发布的视图。成功后只写新文件。[编码后的单个字段最多 16 MiB，整份记录最多 64 MiB](flow-v1.md#录制超限)，一次列表更新的所有键和标签合用一个字段 |
+| `--replay PATH` | 从相同的初始图回放并校验各次视图。跳过外部加载，使用记录中的尺寸和输入。不可另传 `--size`、`--set` 或任何操作，包括 `--catalog`、`--lines`、`--wait` 和 `--advance` |
+
+`--record` 和 `--replay` 只能选一个，均支持 `--check`、`--inspect`、`--svg`。录制、回放和 `--resize` 仅用于无窗口模式。`--advance` 触发的到期事件会进入录制。回放后可以用 `--time`、`--reduce-motion` 重新采样最终画面，图集路径由 `--asset` 另行提供。要逐字节比较 SVG，请保持这些选项一致。
+
+**录制含有明文输入和列表内容，包括当前屏幕以外的行。** 请只使用可信的本地样本，把文件留在私有目录中。命令行与 `Column::record(true)` 共用格式，回放需要完整的最终视图和匹配的 SDK 与界面。校验范围包括初始图、模型和行快照，颜色、插画等绘制差异请另行比较 SVG。命令行回归测试可用 `ctest --test-dir build-graph -R '^fast_replay$' --output-on-failure` 单独运行。
+
 ## 原生预览
 
 准备好 [桌面依赖](../README.md#linux-快速开始)，在源码根目录执行。无窗口和原生构建请使用不同目录。

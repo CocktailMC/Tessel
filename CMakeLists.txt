@@ -139,6 +139,9 @@ if(BUILD_TESTING)
         add_test(NAME fast_catalog COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fast_catalog.py" $<TARGET_FILE:tessel-fast>
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast/lemon.fast")
+        add_test(NAME fast_replay COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fast_replay.py" $<TARGET_FILE:tessel-fast>
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/fast")
         add_test(NAME lemon_manager COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/lemon_manager.py" $<TARGET_FILE:lemon_manager>)
         add_test(NAME recording_files COMMAND "${Python3_EXECUTABLE}"

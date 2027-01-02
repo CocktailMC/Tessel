@@ -82,10 +82,14 @@ def verify(root):
     assert b"apple" not in matched.stdout and matched.stdout.count(b">lemon<") == 2
     catalog = root / "example catalog.txt"
     catalog.write_text("lemon-instances-v1\ninstance 山谷\ninstance 林地\nmods test.jar\n", encoding="utf8")
+    session = root / "offline.tape"
     chosen = run(tools / ("tessel-fast" + suffix), sample, "--catalog", "catalog", catalog,
                  "--go", "Library", "--query", "search", "林", "--key", "Down",
-                 "--key", "Enter", "--svg", stdout=subprocess.PIPE)
+                 "--key", "Enter", "--resize", "850", "570", "--record", session, "--svg", stdout=subprocess.PIPE)
     assert "林地".encode() in chosen.stdout and "山谷".encode() not in chosen.stdout
+    catalog.unlink()
+    offline = run(tools / ("tessel-fast" + suffix), sample, "--replay", session, "--svg", stdout=subprocess.PIPE)
+    assert offline.stdout == chosen.stdout
     pick(tools / "flow_cpp")
     run(tools / ("search_list" + suffix), "--verify")
     if c23 == "1":
