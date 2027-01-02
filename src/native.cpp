@@ -4,6 +4,7 @@
 #include "animated.hpp"
 #include "access.hpp"
 #include "editor.hpp"
+#include "list_gesture.hpp"
 #ifdef TESSEL_TESTING
 #include "native_test.hpp"
 #endif
@@ -65,18 +66,16 @@ struct Touch {
         SDL_TouchID device;
         SDL_FingerID finger;
         float x,y,anchor;
-        std::string list{};
-        float pitch=0;
+        std::optional<detail::ListGesture> list{};
         bool dragging=false;
     };
     std::optional<Contact> active;
     bool mobile=detail::mobileMode();
-    static const RowSnapshot* hit(const Snapshot& view,float x,float y) {
-        for (auto it=view.rows.rbegin();it!=view.rows.rend();++it) {
-            auto b=it->bounds;
-            if (it->canFocus() && x>=b.x && y>=b.y && x<b.x+b.w && y<b.y+b.h) return &*it;
-        }
-        return nullptr;
+    void sync(const Column& c) {
+        // A dialog can open and close without another finger event. Once
+        // interrupted, the old drag must not resume on the restored page.
+        if (active && active->list && !active->list->matches(c,active->x,active->y))
+            active->list.reset();
     }
     void cancel(Column& c) {
         if (!active) return;
@@ -100,30 +99,23 @@ struct Touch {
         }
         if (down) {
             active=Contact{finger.touchID,finger.fingerID,x,y,y};
-            if (auto row=hit(view,x,y); row && row->position) {
-                active->list=row->key.substr(0,row->key.rfind('/')+1);
-                active->pitch=std::max(1.f,row->bounds.h);
-            }
             detail::TextDrag::route(c,{Down,x,y},metrics(raw),SDL_GetTicks());
+            active->list=detail::ListGesture::pressed(c);
             return true;
         }
         auto& t=*active;
         if (!t.dragging && !detail::TextDrag::held(c) && std::hypot(t.x-x,t.y-y)>8) {
-            if (std::abs(t.x-x)>std::abs(t.y-y) || !c.captured()) t.list.clear();
+            if (std::abs(t.x-x)>std::abs(t.y-y) || !c.captured()) t.list.reset();
             if (c.captured()) c.route({Cancel,0,0,false,true});
             t.dragging=true;
         }
         if (!t.dragging) {
             detail::TextDrag::route(c,{up ? Up : Move,x,y},metrics(raw),SDL_GetTicks());
-        } else if (!t.list.empty()) {
-            auto row=hit(view,t.x,t.y);
-            if (!row || !row->position || !row->key.starts_with(t.list)) t.list.clear();
-            else {
-                int lines=int(std::clamp((t.anchor-y)/t.pitch,-1024.f,1024.f));
-                if (lines) {
-                    c.route({Scroll,t.x,t.y,false,false,lines});
-                    t.anchor-=lines*t.pitch;
-                }
+        } else if (t.list) {
+            int lines=int(std::clamp((t.anchor-y)/t.list->pitch,-1024.f,1024.f));
+            if (lines) {
+                c.route({Scroll,t.x,t.y,false,false,lines});
+                t.anchor-=lines*t.list->pitch;
             }
         }
         if (up) {
@@ -302,6 +294,7 @@ void loop(SDL_Window* win, ct_frame* raw, void* data) {
             int w,h;
             if (!SDL_GetWindowSize(win,&w,&h)) throw std::runtime_error(SDL_GetError());
             const auto& view = c.update(w,h,ct_backend(raw));
+            touch.sync(c);
             syncCapture();
             auto field=c.focusedField();
             session.sync(field);

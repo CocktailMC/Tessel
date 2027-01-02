@@ -6,6 +6,7 @@
 #include "drawing.hpp"
 #include "editor.hpp"
 #include "layers.hpp"
+#include "list_gesture.hpp"
 #include "list_hints.hpp"
 #include "selection_button.hpp"
 #include "two_way.hpp"
@@ -602,6 +603,19 @@ struct Column::State {
         }
         return {};
     }
+    // Wheel and touch drags both target the whole viewport including gaps.
+    // A foreground button or field blocks the list behind it.
+    const Row* scrollTarget(float x,float y) const {
+        if (layoutDirty || boxes.size()!=rows.size()) return nullptr;
+        for (auto i=rows.size();i>0;--i) {
+            const auto& r=rows[i-1];
+            auto b=boxes[i-1];
+            if (!allowed(r) || x<b.x || x>=b.x+b.w || y<b.y || y>=b.y+b.h) continue;
+            if (r.list) return &r;
+            if (r.role==Role::Button || r.field) break;
+        }
+        return nullptr;
+    }
     void indexTargets() {
         targets.clear();
         for (std::size_t i=0; i<view.rows.size(); ++i) {
@@ -905,6 +919,23 @@ void Column::bindSearch(ValueOut<std::string> query,EventOut<std::int64_t> activ
     if (!field || !list) throw std::invalid_argument("expected field value and list activation in this column");
     if (list->search && g.alive(list->search->scope)) throw std::invalid_argument("list already has a search field");
     list->search=State::Search{field->id,field->scope};
+}
+std::optional<detail::ListGesture> detail::ListGesture::pressed(const Column& c) {
+    const auto& s=*c.state;
+    if (!s.capture) return {};
+    const auto& row=s.target(*s.capture);
+    if (!row.list) return {};
+    const auto& items=s.viewports.at(row.id).items;
+    return ListGesture{row.id,row.style.height+s.style.gap,items ? items->identity() : nullptr};
+}
+bool detail::ListGesture::matches(const Column& c,float x,float y) const {
+    const auto& s=*c.state;
+    auto row=s.scrollTarget(x,y);
+    if (!row || row->id!=owner) return false;
+    auto viewport=s.viewports.find(owner);
+    if (viewport==s.viewports.end()) return false;
+    const auto& items=viewport->second.items;
+    return !items || items->identity()==model.lock();
 }
 std::shared_ptr<const detail::ListHints> detail::ListHints::bind(Column& c,const std::string& key) {
     auto& s=*c.state;
@@ -1341,32 +1372,24 @@ void Column::route(Input in) {
             s.tab(in.kind==ArrowUp || in.kind==ListEnd || in.kind==PageUp);
         } else s.navigate(in.kind);
         break;
-    case Scroll:
-        // Wheel events target the list viewport (including gaps). A regular
-        // button painted on top blocks the wheel from reaching a list below.
-        if (in.lines && s.boxes.size()==s.rows.size() && !s.layoutDirty) {
-            for (auto i=s.rows.size(); i>0; --i) {
-                auto& r = s.rows[i-1];
-                auto b = s.boxes[i-1];
-                if (!s.allowed(r) || in.x<b.x || in.x>=b.x+b.w || in.y<b.y || in.y>=b.y+b.h) continue;
-                if (r.list) {
-                    if (s.focus && s.target(*s.focus).id==r.id) s.cancelNavigation();
-                    auto delta=std::int64_t(in.lines);
-                    if (r.height) {
-                        auto it=s.viewports.find(r.id);
-                        if (it==s.viewports.end()) break;
-                        auto& v=it->second;
-                        auto last=v.count-v.page;
-                        auto target=std::clamp(std::min(v.requested,last)+delta,std::int64_t{0},last);
-                        delta=target-v.requested;
-                        v.requested=target;
-                    }
-                    if (delta) s.graph.internalSend(r.list->scroll.erase(),delta);
-                }
-                if (r.role == Role::Button || r.field) break;
-            }
+    case Scroll: {
+        if (!in.lines) break;
+        auto row=s.scrollTarget(in.x,in.y);
+        if (!row) break;
+        if (s.focus && s.target(*s.focus).id==row->id) s.cancelNavigation();
+        auto delta=std::int64_t(in.lines);
+        if (row->height) {
+            auto it=s.viewports.find(row->id);
+            if (it==s.viewports.end()) break;
+            auto& v=it->second;
+            auto last=v.count-v.page;
+            auto target=std::clamp(std::min(v.requested,last)+delta,std::int64_t{0},last);
+            delta=target-v.requested;
+            v.requested=target;
         }
+        if (delta) s.graph.internalSend(row->list->scroll.erase(),delta);
         break;
+    }
     case Move: case Down: case Up:
         s.x = in.x;
         s.y = in.y;

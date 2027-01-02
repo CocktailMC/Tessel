@@ -1,5 +1,6 @@
 #include <tessel/paint.hpp>
 #include <tessel/search_panel.hpp>
+#include "list_gesture.hpp"
 #include <iostream>
 
 using namespace tessel;
@@ -119,6 +120,65 @@ void storage() {
     CHECK(s.ui.stats().layoutPasses==1 && s.ui.stats().generated==3);
 }
 
+void gesture() {
+    Scene s;
+    auto& ui=s.ui;
+    ui.bindHeight("items",s.g.source<float>("viewport",60));
+    s.update();
+    CHECK(!detail::ListGesture::pressed(ui));
+    ui.route({Down,0,0}); // transparent corner of the row
+    CHECK(!detail::ListGesture::pressed(ui));
+    ui.route({Down,60,10});
+    auto press=detail::ListGesture::pressed(ui);
+    CHECK(press && press->pitch==20 && press->matches(ui,60,10));
+    ui.route({Cancel});
+    s.g.set(s.first,Index{1});
+    s.update();
+    CHECK(press->matches(ui,60,10));
+    s.g.set(s.query,std::string("pear"));
+    s.g.set(s.first,Index{0});
+    s.update();
+    CHECK(!press->matches(ui,60,10));
+    ui.route({Down,60,10});
+    auto filtered=detail::ListGesture::pressed(ui);
+    CHECK(filtered && filtered->matches(ui,60,10));
+    // Another one-row slice of the same backing store is a different result.
+    s.g.set(s.query,std::string("apple"));
+    s.update();
+    CHECK(!filtered->matches(ui,60,10));
+    CHECK(!ui.captured() && s.g.read(s.selected.value)==-1);
+    // A fixed-size viewport still occupies its box with no results.
+    ui.route({Down,60,10});
+    auto last=detail::ListGesture::pressed(ui);
+    CHECK(last && last->matches(ui,60,10));
+    s.g.set(s.query,std::string("missing"));
+    s.update();
+    CHECK(!last->matches(ui,60,10));
+
+    Graph g;
+    Column plain(g,{0,6});
+    auto list=plain.virtualList("fixed",50,[](Index){return "row";},{24});
+    g.wire(g.source<Index>("first",0),list.first);
+    plain.button("top","Overlay");
+    auto height=g.source<float>("overlay",0);
+    plain.bindHeight("top",height);
+    plain.setLayout([](int,int,std::span<ct_rect> boxes) {
+        boxes[0]={0,0,150,44};
+        if (boxes[1].h) boxes[1]={0,0,150,44};
+    });
+    plain.update(150,100);
+    // Press the clipped second row. Its stride includes the full row and gap.
+    plain.route({Down,60,37});
+    auto clipped=detail::ListGesture::pressed(plain);
+    CHECK(clipped && clipped->pitch==30 && clipped->matches(plain,60,27));
+    plain.route({Cancel});
+    g.set(height,44.f);
+    plain.update(150,100);
+    CHECK(!clipped->matches(plain,60,37));
+    plain.route({Down,60,37});
+    CHECK(!detail::ListGesture::pressed(plain));
+}
+
 void owners() {
     Graph g;
     Column ui(g,{0,0});
@@ -145,9 +205,13 @@ void owners() {
     g.set(model,ListModel({{1,"B"},{9,"A"}}));
     auto& reversed=ui.update(300,160);
     CHECK(reversed.rows[1].focused && reversed.rows[2].id==original.rows[2].id);
+    ui.route({Down,50,30});
+    auto drag=detail::ListGesture::pressed(ui);
+    CHECK(drag && drag->matches(ui,50,30));
     ui.edit([&]{g.unmount(left.scope);});
     auto& surviving=ui.update(300,160);
     CHECK(surviving.rows.size()==3 && surviving.rows[2].id==b && surviving.rows[2].focused);
+    CHECK(!drag->matches(ui,50,30));
     CHECK(!ui.invoke(a) && ui.invoke(b));
 }
 
@@ -350,6 +414,7 @@ int main() try {
     identity();
     recording();
     storage();
+    gesture();
     owners();
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

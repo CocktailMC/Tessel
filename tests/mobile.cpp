@@ -11,7 +11,14 @@ namespace {
 struct Probe {
     fast::Scene& scene;
     int step=0;
+    ct_rect origin{};
 };
+ListModel catalog(std::uint32_t base) {
+    std::vector<ListItem> rows;
+    for (std::uint32_t i=1;i<=50;++i)
+        rows.push_back({base+i,(i%2 ? "其他" : "示例")+std::to_string(i)});
+    return ListModel(std::move(rows));
+}
 bool probe(Frame f,const Snapshot& view,void* data) {
     auto& test=*static_cast<Probe*>(data);
     auto& scene=test.scene;
@@ -35,6 +42,15 @@ bool probe(Frame f,const Snapshot& view,void* data) {
         SDL_Event e{};
         e.type=type;
         CHECK(SDL_PushEvent(&e));
+    };
+    auto startDrag=[&](const char* key) {
+        test.origin=rect(key);
+        finger(SDL_EVENT_FINGER_DOWN,test.origin);
+        finger(SDL_EVENT_FINGER_MOTION,test.origin,-1.25f*test.origin.h);
+    };
+    auto finishDrag=[&] {
+        finger(SDL_EVENT_FINGER_MOTION,test.origin,-2.5f*test.origin.h);
+        finger(SDL_EVENT_FINGER_UP,test.origin,-2.5f*test.origin.h);
     };
     switch (++test.step) {
     case 1: case 2:
@@ -103,6 +119,85 @@ bool probe(Frame f,const Snapshot& view,void* data) {
     }
     case 9:
         CHECK(scene.notifications().size()==1 && scene.notifications().front().text=="启动请求已发出 · 示例4");
+        scene.navigate("Library");
+        scene.setItems("catalog",catalog(100));
+        break;
+    case 10:
+        startDrag("instances/102");
+        break;
+    case 11:
+        CHECK(value("instances.First")==1 && !ui.captured());
+        finger(SDL_EVENT_FINGER_MOTION,test.origin,-2.5f*test.origin.h);
+        break;
+    case 12:
+        CHECK(value("instances.First")==2);
+        CHECK(std::ranges::find(view.rows,"instances/102",&RowSnapshot::key)==view.rows.end());
+        finger(SDL_EVENT_FINGER_MOTION,test.origin,.25f*test.origin.h);
+        break;
+    case 13:
+        CHECK(value("instances.First")==0 && value("instances.NoSelection"));
+        finger(SDL_EVENT_FINGER_MOTION,test.origin,-1.25f*test.origin.h);
+        break;
+    case 14:
+        CHECK(value("instances.First")==1);
+        // A new model has the same size and the same list key.
+        scene.setItems("catalog",catalog(200));
+        break;
+    case 15:
+        CHECK(value("instances.First")==0);
+        finishDrag();
+        break;
+    case 16:
+        CHECK(value("instances.First")==0 && value("instances.NoSelection"));
+        startDrag("instances/203");
+        break;
+    case 17:
+        CHECK(value("instances.First")==1 && ui.invoke("identity"));
+        break;
+    case 18:
+        CHECK(scene.activeLayer()=="accountMenu" && ui.invoke("changeUser"));
+        break;
+    case 19:
+        CHECK(scene.activeLayer()=="switchPrompt" && ui.invoke("cancelSwitch"));
+        break;
+    case 20:
+        CHECK(scene.activeLayer()=="accountMenu" && ui.invoke("closeAccount"));
+        break;
+    case 21:
+        CHECK(scene.activeLayer().empty() && value("instances.First")==1);
+        // No finger event was delivered while the modal was open.
+        finishDrag();
+        break;
+    case 22:
+        CHECK(value("instances.First")==1 && !ui.captured());
+        startDrag("instances/204");
+        break;
+    case 23:
+        CHECK(value("instances.First")==2 && ui.focusSearch());
+        CHECK(ui.editText({EditKind::Insert,"示例"}));
+        break;
+    case 24:
+        CHECK(value("instances.Count")==25 && value("instances.First")==0);
+        finishDrag();
+        break;
+    case 25:
+        CHECK(value("instances.First")==0 && scene.page()=="Library");
+        test.origin=rect("instances/206");
+        finger(SDL_EVENT_FINGER_DOWN,test.origin);
+        break;
+    case 26: {
+        CHECK(ui.captured());
+        // A query change, source replacement and release share one batch.
+        auto search=std::ranges::find(view.rows,"search",&RowSnapshot::key);
+        CHECK(search!=view.rows.end() && ui.focus(search->id));
+        CHECK(ui.editText({EditKind::SelectAll}) && ui.editText({EditKind::Insert,"其他"}));
+        scene.setItems("catalog",catalog(300));
+        finger(SDL_EVENT_FINGER_UP,test.origin);
+        break;
+    }
+    case 27:
+        CHECK(!ui.captured() && value("instances.NoSelection") && scene.page()=="Library");
+        CHECK(rect("instances/305").h>0);
         return true;
     }
     return false;
@@ -116,15 +211,15 @@ int main(int argc,char** argv) try {
     fast::Scene scene(code);
     Probe test{scene};
     scene.column().record(true);
-    std::vector<ListItem> rows;
-    for (std::uint32_t i=1;i<=50;++i) rows.push_back({i,"示例"+std::to_string(i)});
-    scene.setItems("catalog",ListModel(std::move(rows)));
+    scene.setItems("catalog",catalog(0));
     scene.navigate("Library");
     detail::runProbed("Tessel mobile input",850,570,argv[2],scene.column(),probe,&test);
-    CHECK(test.step==9);
+    CHECK(test.step==27);
     fast::Scene replay(code);
     replay.column().replay(scene.graph().stopRecording());
-    CHECK(replay.notifications()==scene.notifications() && replay.page()=="Home");
+    CHECK(replay.notifications()==scene.notifications() && replay.page()=="Library");
+    CHECK(replay.graph().read(replay.state("instances.First"))==0);
+    CHECK(fast::svg(replay.sample(0,true))==fast::svg(scene.sample(0,true)));
     std::cout<<"Mobile input and replay passed\n";
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
