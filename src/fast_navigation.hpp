@@ -24,7 +24,7 @@ struct Notifications {
     std::optional<ValueOut<Index>> active;
     Index scheduled=0;
     std::uint64_t clock=0,started=0;
-    void build(const Program&,Graph&,States&,Captions&,EventOut<Index>,std::optional<EventOut<std::string>>);
+    void build(const Program&,Column&,States&,Captions&,EventOut<Index>,std::optional<EventOut<std::string>>);
     int advance(Graph&,std::uint64_t,int);
 };
 }

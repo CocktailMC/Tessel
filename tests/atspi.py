@@ -147,6 +147,12 @@ def verify_fast_catalog(window, rows, source):
     assert rows["chosen"].get_name() == "雪原" and not items()
     assert rows["playLocal"].do_action(0)
     wait_for(lambda: rows["ready"].get_name() == "请求已发")
+    # Dismissing the toast leaves the launch record available in the inbox.
+    close = rows["dismissNotice"]
+    wait_for(lambda: state(close, Atspi.StateType.SHOWING))
+    assert close.do_action(0)
+    wait_for(lambda: not state(close, Atspi.StateType.SHOWING))
+    assert not state(close, Atspi.StateType.FOCUSABLE) and not close.do_action(0)
     assert rows["library"].do_action(0)
     target = wait_for(lambda: items().get("instances/51"))
     assert state(target, Atspi.StateType.SELECTED)

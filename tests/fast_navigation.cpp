@@ -168,6 +168,104 @@ void notices(const std::string& source) {
     reject([&]{s.notify(std::string(1025,'a'));});
     reject([&]{s.advanceTime(0);});
 }
+void dismissPresented(const std::string& source) {
+    Window w(source);
+    auto& s=w.scene;
+    auto& ui=w.ui;
+    ui.record(true);
+    for (auto text:{"A","B","C","D"}) s.notify(text);
+    w.size(420,810);
+    CHECK(w.row("notification").text=="A" && s.advanceTime(0)==3200);
+    // The timer is already queued, but the user can still see A.
+    CHECK(s.advanceTime(3200)==0 && ui.invoke("dismissNotice"));
+    w.frame();
+    CHECK(w.row("notification").text=="B" && s.advanceTime(3200)==3200);
+    CHECK(ui.invoke("dismissNotice") && ui.invoke(w.row("dismissNotice").id));
+    w.frame();
+    CHECK(w.row("notification").text=="C" && s.advanceTime(3300)==3200);
+    auto r=w.row("dismissNotice").bounds;
+    float x=r.x+r.w/2,y=r.y+r.h/2;
+    ui.route({InputKind::Down,x,y});
+    w.frame();
+    CHECK(ui.captured() && s.advanceTime(6500)==0);
+    w.frame();
+    CHECK(!ui.captured() && !w.row("dismissNotice").pressed);
+    ui.route({InputKind::Up,x,y});
+    w.frame();
+    CHECK(w.row("notification").text=="D" && s.notifications().size()==4);
+    w.focused("dismissNotice");
+    w.key(InputKind::Enter);
+    CHECK(!w.row("dismissNotice").canInvoke() && s.notifications().size()==4);
+    Window copy(source);
+    copy.ui.replay(s.graph().stopRecording());
+    CHECK(s.notifications()==copy.scene.notifications());
+    CHECK(svg(s.sample(7000,true))==svg(copy.scene.sample(7000,true)));
+}
+
+void dismissQueue() {
+    Window w(R"(view Notices(450,200) {
+        notifications n(2,100);
+        Button close=new(0,0,125,50){Text="Close"};
+        Button clear=new(135,0,125,50){Text="Clear"};
+        Button post=new(270,0,125,50){Text="Post"};
+        Toast message=new(0,60,400,40){Text=n.Message,Visible=n.Showing};
+        wire close.Click=>n.Dismiss();
+        wire clear.Click=>n.Clear();
+        wire post.Click=>n.Post("new");
+    })");
+    auto& ui=w.ui;
+    auto& s=w.scene;
+    w.frame();
+    // No toast was visible, so closing cannot consume a concurrent post.
+    CHECK(ui.invoke("post") && ui.invoke("close")); w.frame();
+    CHECK(w.row("message").text=="new");
+    s.notify("B"); w.frame();
+    s.notify("C"); // full queue, evicts the visible toast
+    CHECK(ui.invoke("close")); w.frame();
+    CHECK(w.row("message").text=="B" && s.notifications().size()==2);
+    CHECK(ui.invoke("clear") && ui.invoke("post") && ui.invoke("close")); w.frame();
+    CHECK(w.row("message").text=="new" && s.notifications().size()==1);
+    s.notify("new"); w.frame();
+    CHECK(s.advanceTime(0)==100 && s.advanceTime(100)==0);
+    s.graph().tick(); // newer committed state, identical label, old snapshot
+    CHECK(ui.invoke("close")); w.frame();
+    CHECK(w.row("message").text=="new" && s.advanceTime(100)==100);
+    CHECK(ui.invoke("close"));
+    s.graph().discardInputs(); w.frame();
+    CHECK(w.row("message").text=="new" && !ui.pending());
+    w.click("close");
+    CHECK(!w.row("message").bounds.h && s.notifications().size()==2);
+}
+
+void dismissSources() {
+    Window w(R"(view Controls(520,280) {
+        source data;
+        notifications n(4,0);
+        SearchBox query=new(0,0,190,44){Text="Search"};
+        ListView rows=new(0,60,190,160){Items=data,RowHeight=40};
+        Button close=new(210,0,120,60){Text="Close",RequiresSelection=rows};
+        Toast message=new(210,80,290,40){Text=n.Message,Visible=n.Showing};
+        wire rows.Activate=>n.Dismiss();
+        wire close.Click=>n.Dismiss();
+        wire query.Submit=>n.Dismiss();
+    })");
+    auto& ui=w.ui;
+    auto& s=w.scene;
+    s.setItems("data",ListModel({{8,"Eight"},{9,"Nine"}}));
+    for (auto text:{"A","B","C","D"}) s.notify(text);
+    w.frame();
+    CHECK(ui.invoke("rows/8") && ui.invoke("rows/9")); w.frame();
+    CHECK(w.row("message").text=="B" && w.row("close").canInvoke());
+    CHECK(ui.invoke("close") && ui.invoke("close")); w.frame();
+    CHECK(w.row("message").text=="C");
+    CHECK(ui.focus(w.row("query").id));
+    ui.route({InputKind::Enter}); ui.route({InputKind::Enter}); w.frame();
+    CHECK(w.row("message").text=="D");
+    CHECK(ui.invoke("close"));
+    s.setItems("data",ListModel({{8,"Eight"}})); w.frame();
+    CHECK(w.row("message").text=="D" && !w.row("close").canInvoke());
+}
+
 void replay(const std::string& source) {
     Window a(source),b(source);
     a.ui.record(true);
@@ -245,6 +343,9 @@ int main(int argc,char** argv) try {
     layers(source);
     history(source);
     notices(source);
+    dismissPresented(source);
+    dismissQueue();
+    dismissSources();
     replay(source);
     minimal();
     malformed();

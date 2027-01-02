@@ -1,4 +1,5 @@
 #include "fast_navigation.hpp"
+#include "action_key.hpp"
 #include "utf8.hpp"
 #include <algorithm>
 
@@ -54,7 +55,7 @@ History navigate(const Program& p,History state,Index op) {
 }
 
 struct NoticeChange {
-    enum Kind { Post, ReadAll, Dismiss, Clear, Expire } kind;
+    enum Kind { Post, ReadAll, Dismiss, Clear } kind;
     std::string text{};
     Index id=0;
 };
@@ -73,12 +74,10 @@ Inbox change(Inbox box,const NoticeChange& action,std::size_t limit) {
         box.items.clear();
         box.pending=0;
         break;
-    case NoticeChange::Expire:
-        // A late timer must never remove the next notification.
-        if (action.id!=box.current()) break;
-        [[fallthrough]];
     case NoticeChange::Dismiss:
-        if (box.pending) --box.pending;
+        // A timer, a click and a repeated activation may all target the same
+        // toast. Never consume its successor, even if the text is identical.
+        if (box.pending && action.id==box.current()) --box.pending;
         break;
     }
     return box;
@@ -143,22 +142,39 @@ std::string noticeText(const std::string& prefix,std::string_view caption) {
     return std::string(prefix).append(caption.substr(0,left)).append(dots).append(caption.substr(right));
 }
 
-void Notifications::build(const Program& p,Graph& g,States& values,Captions& labels,EventOut<Index> triggers,
+void Notifications::build(const Program& p,Column& view,States& values,Captions& labels,EventOut<Index> triggers,
                           std::optional<EventOut<std::string>> captions) {
+    auto& g=view.graph();
     const auto prefix="fast/notifications/";
     post=g.events<std::string>("fast/notifications/post");
     expire=g.events<Index>("fast/notifications/expire");
     auto posted=g.filterMap<std::string,NoticeChange>("fast/notifications/received",
         [](const std::string& text){return NoticeChange{NoticeChange::Post,text};});
     auto expired=g.filterMap<Index,NoticeChange>("fast/notifications/timeout",
-        [](Index id){return NoticeChange{NoticeChange::Expire,{},id};});
-    auto click=g.filterMap<Index,NoticeChange>("fast/notifications/action",[&p](Index i){
+        [](Index id){return NoticeChange{NoticeChange::Dismiss,{},id};});
+    auto action=[&p](Index displayed,Index i) {
         const auto& w=p.wires.at(i);
         if (w.action=="Post") return NoticeChange{NoticeChange::Post,w.message.literal};
-        if (w.action=="Dismiss") return NoticeChange{NoticeChange::Dismiss};
+        if (w.action=="Dismiss") return NoticeChange{NoticeChange::Dismiss,{},displayed};
         if (w.action=="ReadAll") return NoticeChange{NoticeChange::ReadAll};
         return NoticeChange{NoticeChange::Clear};
-    });
+    };
+    std::vector<std::string> dismiss;
+    for (const auto& w:p.wires)
+        if (w.type==Wire::Target::Notices && w.action=="Dismiss") dismiss.push_back(w.source);
+    std::optional<ValueOut<Index>> displayed;
+    auto click=[&]() -> Unary<EventIn<Index>,EventOut<NoticeChange>> {
+        const auto name="fast/notifications/action";
+        // Preserve graph identities for views without a Dismiss wire.
+        if (dismiss.empty())
+            return g.filterMap<Index,NoticeChange>(name,[action](Index i){return action(0,i);});
+        // Current feeds the next presentation. Feeding it directly back
+        // into its own history fold would create a combinational cycle.
+        displayed=g.source<Index>("fast/notifications/dismissTarget",0);
+        auto gate=g.filterMapWith<Index,Index,NoticeChange>(name,action);
+        g.wire(*displayed,gate.left,Policy::Immediate);
+        return {gate.right,gate.out};
+    }();
     auto host=g.merge<NoticeChange>("fast/notifications/host");
     auto inputs=g.merge<NoticeChange>("fast/notifications/input");
     auto state=g.fold<NoticeChange>("fast/notifications/history",Inbox{},
@@ -189,6 +205,7 @@ void Notifications::build(const Program& p,Graph& g,States& values,Captions& lab
         labels.emplace(p.inbox+"."+name,output.out);
     };
     active=number("Current",[](const Inbox& b){return b.current();});
+    for (const auto& key:dismiss) detail::ActionKey{*active,*displayed}.bind(view,key);
     number("Showing",[](const Inbox& b){return b.pending!=0;});
     number("Empty",[](const Inbox& b){return b.items.empty();});
     auto unread=[](const Inbox& b){return std::ranges::count(b.items,true,&Notification::unread);};

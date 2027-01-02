@@ -378,7 +378,7 @@ struct Scene::Impl {
             }
             std::optional<EventOut<std::string>> boundPosts;
             if (!posts.empty()) boundPosts=join(g,"fast/notifications/captions",std::move(posts));
-            notices.build(p,g,values,strings,join(g,"fast/notifications/triggers",alerts),boundPosts);
+            notices.build(p,view,values,strings,join(g,"fast/notifications/triggers",alerts),boundPosts);
         }
         visibility();
         for (const auto& w:p.widgets) {

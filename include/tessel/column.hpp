@@ -68,7 +68,7 @@ struct ListItem {
     std::string label;
     bool operator==(const ListItem&) const = default;
 };
-namespace detail { struct ListHints; struct ListGesture; }
+namespace detail { struct ListHints; struct ListGesture; struct ActionKey; }
 // An immutable value. Copies share the data. Filtering keeps just the selected
 // offsets into the original storage, even when applied to an existing filter.
 class ListModel {
@@ -209,6 +209,7 @@ class Column {
     friend struct detail::LayerRoutes;
     friend struct detail::SearchRoutes;
     friend struct detail::SelectionButton;
+    friend struct detail::ActionKey;
     friend struct detail::ListHints;
     friend struct detail::ListGesture;
     friend struct SearchPanel;

@@ -1,6 +1,7 @@
 #include <tessel/column.hpp>
 #include <algorithm>
 #include <array>
+#include "action_key.hpp"
 #include "boxes.hpp"
 #include "debug_text.hpp"
 #include "drawing.hpp"
@@ -389,6 +390,7 @@ struct Column::State {
         std::int64_t published=-1,next=-1;
     };
     std::map<std::uint64_t,SelectionRoute> selectionButtons;
+    std::map<std::uint64_t,detail::ActionKey> actionKeys;
     std::optional<Navigation> navigation;
     std::vector<std::uint64_t> confirmations;
     bool edited=false;
@@ -624,9 +626,14 @@ struct Column::State {
                 targets.push_back(i);
         }
     }
+    void sendKey(const Row& row) {
+        if (auto it=actionKeys.find(row.id); it!=actionKeys.end())
+            graph.internalSend(it->second.input.erase(),it->second.published);
+    }
     void send(std::size_t i, Action a) {
         auto& r = target(i);
         const bool activate=a==Action::ReleaseInside || a==Action::Keyboard || a==Action::Invoke;
+        if (activate) sendKey(r);
         if (r.list) {
             if (activate) {
                 const auto& row=view.rows[i];
@@ -827,6 +834,12 @@ Button Column::button(std::string key, std::string label, RowStyle style) {
     g.wire(route, recognize.in, Policy::Immediate);
     state->add({state->graph.qualify(key), std::move(label), style, Role::Button, false, {}, route, {},g.scope(),state->nextId++});
     return {recognize.out};
+}
+void detail::ActionKey::bind(Column& view,const std::string& control) const {
+    auto& s=*view.state;
+    const auto& row=s.rows.at(s.keys.at(control));
+    if (!s.actionKeys.emplace(row.id,*this).second)
+        throw std::invalid_argument("duplicate action key: "+control);
 }
 detail::SelectionButton detail::SelectionButton::add(Column& view,const std::string& key,
                                                      std::string label,RowStyle style) {
@@ -1084,6 +1097,7 @@ void Column::synchronize() const {
         if (s.graph.alive(row.scope)) return false;
         if (row.list) s.viewports.erase(row.id);
         s.selectionButtons.erase(row.id);
+        s.actionKeys.erase(row.id);
         return true;
     })) {
         s.keys.clear();
@@ -1429,6 +1443,7 @@ void Column::route(Input in) {
                 s.entry->keys.push_back(in.kind);
             } else if (r.field) {
                 if (in.kind==Enter && s.composition.preedit.empty()) {
+                    s.sendKey(r);
                     s.graph.internalSend(r.field->submit.erase(),Unit{});
                     if (r.changesLayer) s.changingLayer=true;
                 }
@@ -1504,6 +1519,8 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     if (entry) entryId=entry->focus;
     for (auto& [id,button]:s.selectionButtons)
         button.next=std::any_cast<std::int64_t>(s.graph.internalRead(button.key.erase()));
+    for (auto& [id,key]:s.actionKeys)
+        key.next=std::any_cast<std::int64_t>(s.graph.internalRead(key.value.erase()));
     // Owner ranges stay ordered. Only a keyed list may permute its contents.
     // Index that previous visible slice alone, leaving static lists on the merge path.
     std::size_t previous = 0;
@@ -1538,6 +1555,9 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
                 // A press on one selection cannot be released on another.
                 auto button=s.selectionButtons.find(r.id);
                 if (button!=s.selectionButtons.end() && button->second.next!=button->second.published)
+                    held=false;
+                auto action=s.actionKeys.find(r.id);
+                if (action!=s.actionKeys.end() && action->second.next!=action->second.published)
                     held=false;
             }
             bool selected = active && (destination ? id==*destination : old && s.focus==prior);
@@ -1645,6 +1665,7 @@ const Snapshot& Column::display(int width,int height,std::string backend) {
     s.view = std::move(next);
     s.viewports = std::move(viewports);
     for (auto& [id,button]:s.selectionButtons) button.published=button.next;
+    for (auto& [id,key]:s.actionKeys) key.published=key.next;
     s.indexTargets();
     s.stats = stats;
     s.layoutDirty = s.paintDirty = false;

@@ -17,6 +17,7 @@ struct Probe {
     ct_rect origin{};
     int ink=0,area=0;
     Uint64 sampleTime=0;
+    std::int64_t toast=0;
 };
 SDL_Window* onlyWindow() {
     int count=0;
@@ -291,6 +292,24 @@ bool probe(Frame f,const Snapshot& view,void* data) {
     case 36:
         CHECK(scene.layout()=="Phone" && value("instances.Key")==305 && !ui.captured());
         CHECK(scene.page()=="Home" && rect("playLocal").w>0 && scene.notifications().size()==1);
+        scene.notify("第二条");
+        scene.notify("第三条");
+        break;
+    case 37: {
+        // The launch toast may have timed out on a slow compositor. Both
+        // taps hit the same published notification in either case.
+        test.toast=value("inbox.Current");
+        CHECK(test.toast==1 || test.toast==2);
+        auto close=rect("dismissNotice");
+        for (int i=0;i<2;++i) {
+            finger(SDL_EVENT_FINGER_DOWN,close);
+            finger(SDL_EVENT_FINGER_UP,close);
+        }
+        break;
+    }
+    case 38:
+        CHECK(value("inbox.Current")==test.toast+1 && scene.notifications().size()==3);
+        CHECK(!ui.captured() && rect("dismissNotice").w>0);
         return true;
     }
     return false;
@@ -310,11 +329,11 @@ int main(int argc,char** argv) try {
     options.font=argv[2];
     options.reducedMotion=true;
     fast::runProbed(scene,850,570,options,probe,&test);
-    CHECK(test.step==(test.reflow ? 36 : 27));
+    CHECK(test.step==(test.reflow ? 38 : 27));
     fast::Scene replay(code);
     replay.column().replay(scene.graph().stopRecording());
     CHECK(replay.notifications()==scene.notifications() && replay.page()==scene.page());
-    for (auto key : {"instances.Key","instances.First"})
+    for (auto key : {"instances.Key","instances.First","inbox.Current"})
         CHECK(replay.graph().read(replay.state(key))==scene.graph().read(scene.state(key)));
     CHECK(fast::svg(replay.sample(test.sampleTime,true))==fast::svg(scene.sample(test.sampleTime,true)));
     std::cout<<"Mobile input and replay passed\n";
