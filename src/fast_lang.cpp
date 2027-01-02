@@ -117,12 +117,13 @@ class Parser {
         if (kind!=Token::String) fail("expected string literal");
         auto s=token; next(); return s;
     }
-    int number(int lo=0,int hi=16384) {
-        int n=0;
+    Index integer(Index lo,Index hi) {
+        Index n=0;
         if (kind!=Token::Integer || std::from_chars(token.data(),token.data()+token.size(),n).ec!=std::errc{}
             || n<lo || n>hi) fail("expected integer "+std::to_string(lo)+".."+std::to_string(hi));
         next(); return n;
     }
+    int number(int lo=0,int hi=16384) { return int(integer(lo,hi)); }
     std::uint32_t color() {
         if (kind==Token::Word && colors.contains(token)) return colors.at(word());
         if (kind!=Token::Color) fail("expected #RRGGBB or named color");
@@ -189,6 +190,13 @@ class Parser {
     Condition condition() {
         if (source(token) || list(token)) {
             auto key=word(); want(".");
+            if (accept("Count")) {
+                // Compare the existing numeric slot. A keyed model can contain
+                // one row for every distinct 32-bit key, including zero.
+                bool negate=accept("!=");
+                if (!negate) want("==");
+                return {key+".Count",integer(0,Index{1}<<32),negate};
+            }
             bool valid=source(key) ?
                 token=="Loading" || token=="Ready" || token=="Failed" || token=="Cancelled" ||
                 token=="Bound" || token=="Unbound" || token=="Idle" :

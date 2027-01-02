@@ -773,6 +773,63 @@ void adjacent() {
     CHECK(svg(a.s.sample(0,true)).find("row 1")!=std::string::npos);
 }
 
+void countConditions() {
+    App a(R"(view Counts(500,320) {
+        source data;
+        SearchBox query=new(0,0,200,40){Text="Search"};
+        ListView list=new(0,50,200,120){Items=data, Search=query};
+        Button one=new(210,0,120,40){Text="One",Visible=data.Count != 0,Selected=list.Count == 1};
+        Text total=new(210,60,120,40){Text=data.Count,Visible=data.Count == 20000 && list.Count != 0};
+        Text maxRows=new(210,120,120,40){Text="Full",Visible=list.Count == 4294967296};
+    })");
+    a.frame();
+    CHECK(!a.ui.invoke("one") && !a.row("maxRows").bounds.h);
+    auto initial=a.g.stats();
+    a.s.setItems("data",numbers(20000)); a.frame();
+    CHECK(a.row("total").bounds.h && a.row("one").canFocus() && !*a.row("one").selected);
+    a.search("row 20000");
+    CHECK(*a.row("one").selected && a.row("total").name=="20000");
+    a.search("missing");
+    CHECK(!*a.row("one").selected && !a.row("total").bounds.h && a.row("one").canFocus());
+    CHECK(a.g.stats().nodes==initial.nodes && a.g.stats().wires==initial.wires);
+}
+
+void catalogStates(const std::string& code) {
+    App a(code);
+    auto visible=[&](const char* key){return a.row(key).bounds.h>0;};
+    auto check=[&](bool empty,bool unmatched) {
+        CHECK(visible("emptyCatalog")==empty && visible("noMatches")==unmatched);
+        CHECK(!visible("empty") && !a.ui.invoke("noMatches") && !a.ui.invoke("emptyCatalog"));
+    };
+    a.ui.record(true);
+    a.s.navigate("Library");
+    a.s.loadAsync("catalog",[](std::stop_token stop) {
+        while (!stop.stop_requested()) std::this_thread::sleep_for(1ms);
+        return numbers(1);
+    });
+    a.frame(618,1338);
+    CHECK(visible("busy")); check(false,false);
+    a.s.cancelLoad("catalog"); a.drain();
+    CHECK(visible("stopped")); check(false,false);
+    a.s.loadAsync("catalog",[](std::stop_token)->ListModel{throw std::runtime_error("failed");});
+    a.drain();
+    CHECK(visible("error")); check(false,false);
+    a.s.loadAsync("catalog",[](std::stop_token){return ListModel{};});
+    a.drain(); a.search("雪");
+    CHECK(visible("refresh") && a.row("emptyCatalog").name=="清单为空，添加实例后请刷新");
+    check(true,false);
+    a.s.setItems("catalog",numbers(5)); a.frame(1338,618);
+    a.ui.route({InputKind::ArrowDown}); a.frame(1338,618);
+    CHECK(a.row("search").focused && a.value("catalog.Count")==5);
+    check(false,true);
+    a.s.setItems("catalog",ListModel({{8,"雪原"}})); a.frame(618,1338);
+    CHECK(a.row("instances/8").canFocus() && a.row("search").focused);
+    check(false,false);
+    App replay(code);
+    replay.ui.replay(a.g.stopRecording());
+    CHECK(svg(a.s.sample(0,true))==svg(replay.s.sample(0,true)));
+}
+
 void language() {
     for (auto body:{
         "ListView l=new(0,0,80,80);",
@@ -788,12 +845,17 @@ void language() {
         "ListView l=new(0,0,80,80){Items=d}; Text b=new(0,0,80,40){RequiresSelection=l};",
         "Text l=new(0,0,80,80){Text=d.Loading};",
         "Text l=new(0,0,80,80){Visible=d.Selected};",
-        "Text l=new(0,0,80,80){Visible=d.Count};"
+        "Text l=new(0,0,80,80){Visible=d.Count};",
+        "Text l=new(0,0,80,80){Visible=d.Count == -1};",
+        "Text l=new(0,0,80,80){Visible=d.Count != 4294967297};",
+        "Text l=new(0,0,80,80){Visible=d.Count == 9999999999999999999999};",
+        "Text l=new(0,0,80,80){Visible=d.Count == true};",
+        "ListView l=new(0,0,80,80){Items=d}; Text t=new(0,0,80,80){Visible=l.Count == d.Count};"
     }) reject([&]{Scene s(std::string("view Test(100,100){ source d; ")+body+"}");});
 }
 
 void lemon(const std::string& code) {
-    for (auto [w,h]: {std::pair{320,640},{420,810},{850,570},{1024,820},{1440,900},{2160,1350}}) {
+    for (auto [w,h]: {std::pair{320,640},{420,810},{618,1338},{850,570},{1024,820},{1338,618},{1440,900},{2160,1350}}) {
         App a(code);
         auto frame=[&]{a.frame(w,h);};
         auto checkLayout=[&] {
@@ -830,7 +892,10 @@ void lemon(const std::string& code) {
         a.s.setItems("catalog",{}); frame();
         CHECK(a.row("changeUser").focused);
         a.ui.route({InputKind::Cancel}); frame();
-        CHECK(a.row("noMatches").bounds.h && a.value("instances.Key")==-1);
+        CHECK(a.row("emptyCatalog").bounds.h && !a.row("noMatches").bounds.h && a.value("instances.Key")==-1);
+        a.s.setItems("catalog",numbers(1)); frame();
+        CHECK(!a.row("emptyCatalog").bounds.h && a.row("noMatches").bounds.h);
+        CHECK(a.row("noMatches").name=="没有匹配的实例，请更换关键词");
     }
 }
 }
@@ -841,6 +906,8 @@ int main(int argc,char** argv) try {
     language(); scale(); updates(); workers(); adjacent();
     std::string code{std::istreambuf_iterator<char>(file),{}};
     lemon(code);
+    countConditions();
+    catalogStates(code);
     longLabels(code);
     lemonRefresh(code);
     lemonLaunch(code);

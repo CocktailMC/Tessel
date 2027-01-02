@@ -34,13 +34,17 @@ with tempfile.TemporaryDirectory() as temp:
         assert b"failed to load source" in message and b"private" not in message
     path.write_text("lemon-instances-v1\n", encoding="utf8")
     empty = run(*catalog)
-    assert not names(empty) and empty["noMatches"]["bounds"][3] > 0
+    assert not names(empty) and empty["emptyCatalog"]["bounds"][3] > 0
+    assert empty["noMatches"]["bounds"][3] == 0 and empty["refresh"]["bounds"][3] > 0
     lines = [f"instance demo {i}" for i in range(30)]
     lines.extend(["instance 雪原 工坊", "label 1.21.4 Fabric", "saves 森林", "mods mod.jar",
                   "resourcepacks pack.zip", "shaderpacks shader.zip"])
     path.write_bytes(("\ufefflemon-instances-v1\r\n" + "\r\n".join(lines)).encode())
     rows = run(*catalog)
     assert len(names(rows)) == 6 and rows["matches"]["text"] == "31"
+    unmatched = run(*catalog, "--query", "search", "未命中")
+    assert not names(unmatched) and unmatched["noMatches"]["bounds"][3] > 0
+    assert unmatched["emptyCatalog"]["bounds"][3] == 0 and unmatched["matches"]["text"] == "0"
     assert names(run(*catalog, "--scroll", "instances", "200"))[-1] == "雪原 工坊    /    1.21.4 Fabric"
     picked = run(*catalog, "--click", "refresh", "--query", "search", "雪原", "--key", "Down", "--key", "Enter")
     assert picked["chosen"]["text"] == "雪原 工坊    /    1.21.4 Fabric" and not names(picked)

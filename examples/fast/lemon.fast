@@ -105,8 +105,12 @@ view CocktailLemon(2160, 1350) {
     };
     Spinner busy = new(576, 272, 54, 54) { Text = "正在读取清单", Accent = Theme.Ink, Visible = page == Library && catalog.Loading };
     Button stop = new(671, 265, 185, 68) { Text = "取消加载", Size = 24, Visible = page == Library && catalog.Loading };
+    Text emptyCatalog = new(84, 570, 740, 72) {
+        Text = "清单为空，添加实例后请刷新", Ink = Theme.Muted, Visible = page == Library && catalog.Ready && catalog.Count == 0
+    };
     Text noMatches = new(84, 570, 740, 72) {
-        Text = "没有匹配的实例", Ink = Theme.Muted, Visible = page == Library && instances.Empty && catalog.Ready
+        Text = "没有匹配的实例，请更换关键词", Ink = Theme.Muted,
+        Visible = page == Library && catalog.Ready && catalog.Count != 0 && instances.Empty
     };
     Text error = new(84, 1150, 580, 62) {
         Text = "读取失败，请检查清单后刷新", Ink = Theme.Muted, Visible = page == Library && catalog.Failed
@@ -136,7 +140,7 @@ view CocktailLemon(2160, 1350) {
     MenuItem pickWorkshop = new(84, 757, 772, 80) {
         Text = "机械工坊    /    1.20.1    Forge", Filter = search, Visible = page == Library && catalog.Unbound, Selected = profile == 2, Hover = Lift(160)
     };
-    Text empty = new(84, 580, 772, 80) { Text = "没有匹配的实例", Ink = Theme.Muted, EmptyFor = search, Visible = page == Library && catalog.Unbound };
+    Text empty = new(84, 580, 772, 80) { Text = "没有匹配的实例，请更换关键词", Ink = Theme.Muted, EmptyFor = search, Visible = page == Library && catalog.Unbound };
     Link select = new(84, 850, 470, 56) { Text = "返回启动台  ↗", Visible = page == Library && catalog.Unbound, Face = Bold, Hover = Lift(160) };
 
     Chip packs = new(84, 468, 210, 72) { Text = "资源包", Visible = page == Resources, Selected = category == 0 };
@@ -313,7 +317,7 @@ view CocktailLemon(2160, 1350) {
         matches = new(209, 391, 73, 42, 17, Right);
         busy = new(222, 392, 36, 36, Right);
         grid(286, 391, 116, 44, 1, 0, 16, Right) { refresh, stop };
-        noMatches = new(18, 509, 384, 52, 16, Stretch);
+        grid(18, 509, 384, 52, 1, 0, 16, Stretch) { emptyCatalog, noMatches };
         grid(18, 692, 384, 36, 1, 0, 16, Stretch) { error, stopped };
         chosen = new(18, 380, 384, 40, 19, Stretch);
         grid(18, 431, 249, 56, 1, 0, 20, Stretch) { choose, playLocal };
@@ -378,7 +382,7 @@ view CocktailLemon(2160, 1350) {
         matches = new(185, 88, 66, 42, 17, Left);
         busy = new(204, 91, 34, 34, Left);
         grid(260, 130, 116, 42, 1, 0, 16, Left) { refresh, stop };
-        noMatches = new(20, 230, 356, 42, 16, Left);
+        grid(20, 230, 356, 42, 1, 0, 16, Left) { emptyCatalog, noMatches };
         grid(20, 497, 356, 34, 1, 0, 15, Left) { error, stopped };
         chosen = new(20, 292, 356, 44, 18, Left);
         grid(20, 346, 228, 52, 1, 0, 19, Left) { choose, playLocal };

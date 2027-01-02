@@ -6,7 +6,8 @@ int main() {
         int openedFlag=0;
         string caption="Ready";
         Button test=new(0,0,240,80){Text=caption, Hover=Lift(120), Visible=data.Unbound};
-        ListView list=new(0,0,120,80){Items=data, Visible=data.Bound};
+        ListView list=new(0,0,120,80){Items=data, Visible=data.Count != 0};
+        Text empty=new(0,0,120,80){Text="Empty",Visible=data.Ready && data.Count == 0};
         Button open=new(120,0,120,80){Text="Open", RequiresSelection=list};
         event Submit;
         wire test.Click => Submit;
@@ -37,5 +38,6 @@ int main() {
     view.update(240,80);
     auto history=scene.notifications();
     if (history.size()!=1 || history.front().text!="Opened Example") return 7;
+    if (tessel::fast::svg(scene.sample(0,true)).find("Empty")==std::string::npos) return 8;
     return g.read(scene.state("openedFlag"))!=0;
 }

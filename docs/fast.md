@@ -201,9 +201,22 @@ void preview(std::string_view source, std::filesystem::path path) {
 | --- | --- |
 | 源状态 | `files.Unbound`、`files.Loading`、`files.Ready`、`files.Failed`、`files.Cancelled` 互斥。Bound 表示离开初始态，Idle 表示当前没有加载 |
 | 列表状态 | `matches.Empty`、`matches.HasItems`、`matches.HasSelection`、`matches.NoSelection` 可用于 Visible 或 Selected |
+| 数量比较 | `files.Count == 0` 检查完整数据源，`matches.Count != 0` 检查筛选结果。Visible 和 Selected 支持用 `==`、`!=` 与 0 到 4294967296 的整数字面量比较 |
 | 文本 | `files.Count`、`matches.Count`、`matches.Selected` 可绑定 Text |
 | 事件 | `matches.Activate` 可连接语义事件、页面、对话框或其他动作。Fast Lang 动作只消费触发信号，C++ 通过 activated 读取键 |
 | 加载 | `files.Reload()` 和 `files.Cancel()` 只可用于线的目标 |
+
+数量条件复用现有的整数值槽。尚未加载时数量为零，重试期间还可能保留旧数据。要提示用户“清单为空”，应同时检查加载是否成功。Lemon 使用两条互斥的显示条件。
+
+```csharp
+Text emptyCatalog = new(20, 230, 356, 42) {
+    Text = "清单为空，添加实例后请刷新", Visible = catalog.Ready && catalog.Count == 0
+};
+Text noMatches = new(20, 230, 356, 42) {
+    Text = "没有匹配的实例，请更换关键词",
+    Visible = catalog.Ready && catalog.Count != 0 && instances.Empty
+};
+```
 
 刷新失败、取消和筛选保留完整数据和选择。成功替换后按稳定键重新解析选中项，标签变化自动更新，删除即清空，不会因同键再次出现而恢复。匹配结果变化时回到首行。可见行键形如 `matches/42`，随业务键移动。每个键在同一快照内唯一。标签须为单行 UTF-8，每项最多 4096 字节，空标签的行显示为长划线。
 
